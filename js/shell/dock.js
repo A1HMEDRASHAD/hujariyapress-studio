@@ -1,7 +1,7 @@
 // =============================================================================
-// الشريط السفلي الزجاجي القرمزي المغناطيسي وقائمة «المزيد» — استوديو حجرية برس
-// المرحلة 1 — تنقل أيقوني نظيف، حركة مغناطيسية على GPU، والمراسلات السرية مستبعدة منه
-// صفر إيموجي — أيقونات هندسية عبر Lucide فقط
+// الشريط السفلي الزجاجي المتكيّف على مستوى النظام — استوديو حجرية برس
+// يتبدّل تلقائياً حسب الشاشة (تنقل مغناطيسي + شريط أدوات سياقي + لوحة منبثقة)
+// المراسلات السرية مستبعدة منه نهائياً — صفر إيموجي — أيقونات Lucide فقط
 // =============================================================================
 
 import { ROLE_META, STUDIO_ROUTES } from '../config/constants.js';
@@ -24,16 +24,15 @@ import {
   renderIcons,
 } from '../core/ui.js';
 
-// عناصر الشريط السفلي الخمسة (المراسلات السرية مستبعدة نهائياً من الشريط السفلي)
+// عناصر الشريط السفلي الافتراضي (أيقونات متمايزة بوضوح — المراسلات السرية مستبعدة)
 const DOCK_ITEMS = Object.freeze([
-  { id: 'dashboard', label: 'غرفة الأخبار', icon: 'layout-dashboard' },
+  { id: 'dashboard', label: 'غرفة الأخبار', icon: 'home' },
   { id: 'posts', label: 'المنشورات والمراجعة', icon: 'newspaper' },
-  { id: 'notebook', label: 'الدفتر المركّز', icon: 'plus', isCenter: true },
+  { id: 'notebook', label: 'كتابة خبر جديد', icon: 'plus', isCenter: true },
   { id: 'designer', label: 'مونتاج الصور', icon: 'image' },
   { id: 'more', label: 'المزيد', icon: 'layout-grid', isMore: true },
 ]);
 
-// المسارات التي تندرج تحت زر «المزيد» لتلوين التبويب عند زيارتها
 const MORE_BUCKET_ROUTES = new Set([
   'dossiers',
   'live',
@@ -46,9 +45,112 @@ const MORE_BUCKET_ROUTES = new Set([
   'profile',
 ]);
 
+// =============================================================================
+// الحالة المشتركة للشريط السياقي المتكيّف (على مستوى النظام بالكامل)
+// =============================================================================
+
+let activeAdaptiveConfig = null;
+let dockController = null;
+
 /**
- * استخلاص حرفين تعبيريين للعضو عند غياب الصورة الشخصية.
+ * تفعيل الشريط السفلي المتكيّف بأدوات الشاشة الحالية.
  */
+export function setAdaptiveDock(config) {
+  if (!config || typeof config !== 'object') {
+    clearAdaptiveDock();
+    return;
+  }
+
+  activeAdaptiveConfig = {
+    id: String(config.id || 'adaptive'),
+    layout: config.layout === 'actions' ? 'actions' : 'scroll',
+    crimsonTint: Boolean(config.crimsonTint),
+    edgeToEdge: Boolean(config.edgeToEdge),
+    collapsed: Boolean(config.collapsed),
+    revealLabel: String(config.revealLabel || 'أدوات الصفحة'),
+    revealIcon: String(config.revealIcon || 'sliders-horizontal'),
+    pinnedStart: Array.isArray(config.pinnedStart) ? config.pinnedStart : [],
+    items: Array.isArray(config.items) ? config.items : [],
+    pinnedEnd: Array.isArray(config.pinnedEnd) ? config.pinnedEnd : [],
+    popoverHtml: typeof config.popoverHtml === 'string' ? config.popoverHtml : '',
+    onPopoverMount: typeof config.onPopoverMount === 'function' ? config.onPopoverMount : null,
+    onAction: typeof config.onAction === 'function' ? config.onAction : null,
+    onReveal: typeof config.onReveal === 'function' ? config.onReveal : null,
+  };
+
+  if (dockController) {
+    dockController.renderAdaptive({ preserveScroll: true });
+  }
+}
+
+/**
+ * تحديث جزئي للشريط السياقي النشط دون فقدان موضع التمرير الأفقي للأدوات.
+ */
+export function updateAdaptiveDock(patch = {}) {
+  if (!activeAdaptiveConfig || !patch || typeof patch !== 'object') return;
+  activeAdaptiveConfig = {
+    ...activeAdaptiveConfig,
+    ...patch,
+  };
+  if (dockController) {
+    dockController.renderAdaptive({ preserveScroll: true });
+  }
+}
+
+/**
+ * طيّ الشريط السياقي أو إظهاره أثناء الكتابة الحرة.
+ */
+export function setAdaptiveDockCollapsed(collapsed, options = {}) {
+  if (!activeAdaptiveConfig) return;
+  activeAdaptiveConfig = {
+    ...activeAdaptiveConfig,
+    collapsed: Boolean(collapsed),
+    ...(options.revealLabel ? { revealLabel: String(options.revealLabel) } : {}),
+    ...(options.revealIcon ? { revealIcon: String(options.revealIcon) } : {}),
+    ...(collapsed ? { popoverHtml: '', onPopoverMount: null } : {}),
+  };
+  if (dockController) {
+    dockController.renderAdaptive({ preserveScroll: true });
+  }
+}
+
+/**
+ * فتح أو إغلاق الدرج الفرعي المنبثق فوق الشريط المتكيّف (مثل قائمة Aa والأحجام).
+ */
+export function setAdaptiveDockPopover(html = '', onMount = null) {
+  if (!activeAdaptiveConfig) return;
+  activeAdaptiveConfig = {
+    ...activeAdaptiveConfig,
+    collapsed: html ? false : activeAdaptiveConfig.collapsed,
+    popoverHtml: typeof html === 'string' ? html : '',
+    onPopoverMount: typeof onMount === 'function' ? onMount : null,
+  };
+  if (dockController) {
+    dockController.renderPopoverOnly();
+  }
+}
+
+/**
+ * إعادة الشريط السفلي إلى وضع التنقل الرئيسي الافتراضي.
+ */
+export function clearAdaptiveDock(expectedId = null) {
+  if (expectedId && activeAdaptiveConfig && activeAdaptiveConfig.id !== expectedId) {
+    return;
+  }
+  activeAdaptiveConfig = null;
+  if (dockController) {
+    dockController.renderDefault(false);
+  }
+}
+
+export function isAdaptiveDockActive() {
+  return Boolean(activeAdaptiveConfig);
+}
+
+// =============================================================================
+// أدوات مساعدة لبناء الأزرار والهيكل
+// =============================================================================
+
 function buildInitials(name = '', email = '') {
   const cleanName = String(name || '').trim();
   if (cleanName) {
@@ -60,9 +162,6 @@ function buildInitials(name = '', email = '') {
   return cleanEmail ? cleanEmail.slice(0, 2).toUpperCase() : 'ح';
 }
 
-/**
- * تنسيق شارة عدّاد صغيرة على أيقونات الشريط.
- */
 function formatDockBadge(count) {
   const num = Number(count) || 0;
   if (num <= 0) return '';
@@ -70,9 +169,6 @@ function formatDockBadge(count) {
   return `<span class="hp-dock-badge" aria-label="${escapeAttr(text)}">${escapeHtml(text)}</span>`;
 }
 
-/**
- * تحديد زر الشريط النشط حالياً وفق المسار المفتوح وحالة قائمة «المزيد».
- */
 function resolveActiveDockId(currentRoute, moreOpen) {
   if (moreOpen) return 'more';
   if (MORE_BUCKET_ROUTES.has(currentRoute)) return 'more';
@@ -80,10 +176,6 @@ function resolveActiveDockId(currentRoute, moreOpen) {
   return direct ? direct.id : 'dashboard';
 }
 
-/**
- * بناء مجموعات قائمة «المزيد» الزجاجية محكومة بصلاحيات العضو
- * (دون المراسلات السرية المحصورة بالبانر العلوي).
- */
 function buildMoreGroups(state) {
   const canManageStaff =
     isAdmin(state) || hasPermission('canDelegatePermissions', state);
@@ -119,10 +211,7 @@ function buildMoreGroups(state) {
   ].filter((group) => group.items.length > 0);
 }
 
-/**
- * بناء HTML الشريط السفلي الزجاجي القرمزي.
- */
-function buildDockHtml(state, moreOpen) {
+function buildDefaultDockHtml(state, moreOpen) {
   const currentRoute = state.ui?.currentRoute || 'dashboard';
   const activeDockId = resolveActiveDockId(currentRoute, moreOpen);
   const canSeePending = isAdmin(state) || hasPermission('canReview', state);
@@ -167,9 +256,110 @@ function buildDockHtml(state, moreOpen) {
   `;
 }
 
-/**
- * بصمة الحالة التي تستدعي تحديث الشريط السفلي فقط عند تغيّرها.
- */
+function renderAdaptiveItemHtml(item) {
+  if (!item || typeof item !== 'object') return '';
+  if (item.type === 'separator') {
+    return '<span class="hp-dock-ctx-sep" aria-hidden="true"></span>';
+  }
+
+  const classes = ['hp-dock-ctx-btn'];
+  if (item.variant === 'primary') classes.push('is-primary');
+  else if (item.variant === 'soft') classes.push('is-soft');
+  else if (item.variant === 'ghost') classes.push('is-ghost');
+
+  const hasText = Boolean(item.label || item.textBadge);
+  if (item.iconOnly || (!hasText && item.icon)) {
+    classes.push('is-icon-only');
+  }
+  if (item.grow) classes.push('is-grow');
+  if (item.active) classes.push('is-active');
+
+  const ariaLabel = item.ariaLabel || item.title || item.label || item.textBadge || item.id || '';
+  const iconPart = item.icon ? iconHtml(item.icon, 'hp-icon hp-icon-sm') : '';
+  const badgePart = item.textBadge
+    ? `<span class="hp-dock-ctx-text-badge">${escapeHtml(item.textBadge)}</span>`
+    : '';
+  const labelPart = item.label ? `<span>${escapeHtml(item.label)}</span>` : '';
+
+  return `
+    <button
+      type="button"
+      class="${classes.join(' ')}"
+      data-ctx-action="${escapeAttr(item.id || '')}"
+      ${item.preserveFocus ? 'data-preserve-focus="true"' : ''}
+      aria-label="${escapeAttr(ariaLabel)}"
+      title="${escapeAttr(item.title || ariaLabel)}"
+      aria-pressed="${item.active ? 'true' : 'false'}"
+      ${item.disabled ? 'disabled' : ''}
+    >
+      ${iconPart}${badgePart}${labelPart}
+    </button>
+  `;
+}
+
+function buildAdaptiveDockHtml(cfg) {
+  if (cfg.collapsed) {
+    return `
+      <div class="hp-dock-wrap ${cfg.edgeToEdge ? 'is-edge-to-edge' : ''}">
+        <div data-dock-popover-slot hidden></div>
+        <button
+          type="button"
+          class="hp-dock-reveal-pill"
+          data-ctx-reveal="true"
+          aria-label="${escapeAttr(cfg.revealLabel)}"
+        >
+          ${iconHtml(cfg.revealIcon, 'hp-icon hp-icon-sm')}
+          <span>${escapeHtml(cfg.revealLabel)}</span>
+        </button>
+      </div>
+    `;
+  }
+
+  const startHtml = cfg.pinnedStart.map(renderAdaptiveItemHtml).join('');
+  const itemsHtml = cfg.items.map(renderAdaptiveItemHtml).join('');
+  const endHtml = cfg.pinnedEnd.map(renderAdaptiveItemHtml).join('');
+
+  const bodyHtml =
+    cfg.layout === 'actions'
+      ? `
+          <div class="hp-dock-ctx-actions">
+            ${startHtml ? `<div class="hp-dock-ctx-pin">${startHtml}</div>` : ''}
+            ${itemsHtml}
+            ${endHtml ? `<div class="hp-dock-ctx-pin">${endHtml}</div>` : ''}
+          </div>
+        `
+      : `
+          ${startHtml ? `<div class="hp-dock-ctx-pin">${startHtml}</div>` : ''}
+          <div class="hp-dock-ctx-scroll" data-dock-ctx-scroll>${itemsHtml}</div>
+          ${endHtml ? `<div class="hp-dock-ctx-pin">${endHtml}</div>` : ''}
+        `;
+
+  return `
+    <div class="hp-dock-wrap ${cfg.edgeToEdge ? 'is-edge-to-edge' : ''}">
+      <div data-dock-popover-slot ${cfg.popoverHtml ? '' : 'hidden'}></div>
+      <div
+        class="hp-dock is-adaptive ${cfg.crimsonTint ? 'is-crimson-tint' : ''}"
+        role="toolbar"
+        aria-label="أدوات الشاشة الحالية"
+      >
+        ${bodyHtml}
+      </div>
+    </div>
+  `;
+}
+
+function findAdaptiveItemById(cfg, actionId) {
+  if (!cfg || !actionId) return null;
+  const buckets = [cfg.pinnedStart, cfg.items, cfg.pinnedEnd];
+  for (const list of buckets) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item && item.id === actionId) return item;
+    }
+  }
+  return null;
+}
+
 function selectDockRenderKey(state) {
   const s = state.auth?.staff || {};
   return [
@@ -184,25 +374,60 @@ function selectDockRenderKey(state) {
   ].join('|');
 }
 
-/**
- * تركيب الشريط السفلي المغناطيسي وإرجاع دالة تنظيف شاملة.
- */
+// =============================================================================
+// تركيب الشريط السفلي المتكيّف وإرجاع دالة تنظيف شاملة
+// =============================================================================
+
 export function renderStudioDock(dockHost) {
   if (!dockHost) return () => {};
 
   let moreSheetEl = null;
   let moreOpen = false;
   let magnetFrameId = 0;
+  let popoverCleanup = null;
 
-  /**
-   * تحريك الكبسولة الزجاجية المغناطيسية بدقة خلف التبويب النشط.
-   */
+  const cleanupPopover = () => {
+    if (typeof popoverCleanup === 'function') {
+      try {
+        popoverCleanup();
+      } catch {
+        // تجاهل
+      }
+      popoverCleanup = null;
+    }
+  };
+
+  const mountPopoverContent = () => {
+    cleanupPopover();
+    const slot = dockHost.querySelector('[data-dock-popover-slot]');
+    if (!slot) return;
+
+    if (!activeAdaptiveConfig || !activeAdaptiveConfig.popoverHtml || activeAdaptiveConfig.collapsed) {
+      slot.hidden = true;
+      slot.innerHTML = '';
+      return;
+    }
+
+    slot.hidden = false;
+    slot.innerHTML = `<div class="hp-dock-popover">${activeAdaptiveConfig.popoverHtml}</div>`;
+    renderIcons(slot);
+
+    const popoverEl = slot.firstElementChild;
+    if (popoverEl && typeof activeAdaptiveConfig.onPopoverMount === 'function') {
+      const cleanup = activeAdaptiveConfig.onPopoverMount(popoverEl);
+      if (typeof cleanup === 'function') {
+        popoverCleanup = cleanup;
+      }
+    }
+  };
+
   const positionMagnet = (instant = false) => {
+    if (activeAdaptiveConfig) return;
     if (magnetFrameId) window.cancelAnimationFrame(magnetFrameId);
 
     magnetFrameId = window.requestAnimationFrame(() => {
       magnetFrameId = 0;
-      const nav = dockHost.querySelector('.hp-dock');
+      const nav = dockHost.querySelector('.hp-dock:not(.is-adaptive)');
       const magnet = dockHost.querySelector('[data-dock-magnet]');
       if (!nav || !magnet) return;
 
@@ -229,16 +454,12 @@ export function renderStudioDock(dockHost) {
       magnet.classList.add('is-visible');
 
       if (instant) {
-        // إجبار إعادة حساب الإطار قبل إعادة تفعيل الانتقال السلس
         void magnet.offsetWidth;
         magnet.style.transition = '';
       }
     });
   };
 
-  /**
-   * إغلاق قائمة «المزيد» الزجاجية بأمان دون فك قفل التمرير إذا كانت هناك نافذة أخرى مفتوحة.
-   */
   const closeMoreSheet = ({ repaintDock = true } = {}) => {
     if (!moreOpen && !moreSheetEl) return;
     moreOpen = false;
@@ -249,9 +470,10 @@ export function renderStudioDock(dockHost) {
     moreSheetEl = null;
 
     const hasModal = Boolean(document.querySelector('#modal-root .hp-modal-backdrop'));
+    const hasCal = Boolean(document.querySelector('.hp-cal-backdrop'));
     const diagRoot = document.getElementById('diag-root');
     const hasDiag = Boolean(diagRoot && !diagRoot.hidden);
-    if (!hasModal && !hasDiag) {
+    if (!hasModal && !hasCal && !hasDiag) {
       document.body.classList.remove('hp-scroll-locked');
     }
 
@@ -260,9 +482,6 @@ export function renderStudioDock(dockHost) {
     }
   };
 
-  /**
-   * فتح قائمة «المزيد» الزجاجية المنزلقة.
-   */
   const openMoreSheet = () => {
     if (moreOpen) {
       closeMoreSheet();
@@ -423,19 +642,70 @@ export function renderStudioDock(dockHost) {
     moreSheetEl = backdrop;
   };
 
-  /**
-   * إعادة رسم الشريط وتحديث موقع الكبسولة المغناطيسية.
-   */
-  const paint = (currentState = getState(), instantMagnet = false) => {
-    dockHost.innerHTML = buildDockHtml(currentState, moreOpen);
+  const renderAdaptive = ({ preserveScroll = true } = {}) => {
+    if (!activeAdaptiveConfig) {
+      paintDefault(getState(), false);
+      return;
+    }
+
+    if (moreOpen) {
+      closeMoreSheet({ repaintDock: false });
+    }
+
+    const prevScrollEl = dockHost.querySelector('[data-dock-ctx-scroll]');
+    const savedScrollLeft = preserveScroll && prevScrollEl ? prevScrollEl.scrollLeft : 0;
+
+    cleanupPopover();
+    dockHost.innerHTML = buildAdaptiveDockHtml(activeAdaptiveConfig);
+    renderIcons(dockHost);
+    mountPopoverContent();
+
+    if (preserveScroll) {
+      const nextScrollEl = dockHost.querySelector('[data-dock-ctx-scroll]');
+      if (nextScrollEl) {
+        nextScrollEl.scrollLeft = savedScrollLeft;
+      }
+    }
+  };
+
+  const paintDefault = (currentState = getState(), instantMagnet = false) => {
+    cleanupPopover();
+    dockHost.innerHTML = buildDefaultDockHtml(currentState, moreOpen);
     renderIcons(dockHost);
     positionMagnet(instantMagnet);
+  };
+
+  const paint = (currentState = getState(), instantMagnet = false) => {
+    if (activeAdaptiveConfig) {
+      renderAdaptive({ preserveScroll: true });
+      return;
+    }
+    paintDefault(currentState, instantMagnet);
+  };
+
+  dockController = {
+    renderAdaptive,
+    renderPopoverOnly: mountPopoverContent,
+    renderDefault: (instant = false) => paintDefault(getState(), instant),
   };
 
   paint(getState(), true);
 
   // ---------------------------------------------------------------------------
-  // التفاعل المغناطيسي للأزرار (جذب لطيف نحو نقطة اللمس/المؤشر وعودة مرنة)
+  // منع فقدان تحديد النص عند النقر على أزرار التنسيق في الوضع السياقي
+  // ---------------------------------------------------------------------------
+  const onMouseDown = (event) => {
+    const btn =
+      event.target instanceof Element
+        ? event.target.closest('[data-preserve-focus="true"]')
+        : null;
+    if (btn) {
+      event.preventDefault();
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // التفاعل المغناطيسي للشريط الافتراضي
   // ---------------------------------------------------------------------------
   const resetItemMagnet = (item) => {
     if (!(item instanceof HTMLElement)) return;
@@ -458,7 +728,7 @@ export function renderStudioDock(dockHost) {
   };
 
   const onPointerMove = (event) => {
-    if (event.pointerType === 'touch') return;
+    if (activeAdaptiveConfig || event.pointerType === 'touch') return;
     const item =
       event.target instanceof Element ? event.target.closest('.hp-dock-item') : null;
     if (!item) return;
@@ -466,6 +736,7 @@ export function renderStudioDock(dockHost) {
   };
 
   const onPointerDown = (event) => {
+    if (activeAdaptiveConfig) return;
     const item =
       event.target instanceof Element ? event.target.closest('.hp-dock-item') : null;
     if (!item) return;
@@ -473,6 +744,7 @@ export function renderStudioDock(dockHost) {
   };
 
   const onPointerRelease = (event) => {
+    if (activeAdaptiveConfig) return;
     const item =
       event.target instanceof Element ? event.target.closest('.hp-dock-item') : null;
     if (item) {
@@ -483,17 +755,54 @@ export function renderStudioDock(dockHost) {
   };
 
   const onClick = async (event) => {
-    const btn =
-      event.target instanceof Element ? event.target.closest('[data-dock-id]') : null;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (!targetEl) return;
+
+    // 1) زر استعادة الشريط السياقي بعد طيّه
+    const revealBtn = targetEl.closest('[data-ctx-reveal="true"]');
+    if (revealBtn instanceof HTMLButtonElement && activeAdaptiveConfig) {
+      activeAdaptiveConfig = {
+        ...activeAdaptiveConfig,
+        collapsed: false,
+      };
+      renderAdaptive({ preserveScroll: true });
+      if (typeof activeAdaptiveConfig.onReveal === 'function') {
+        activeAdaptiveConfig.onReveal();
+      }
+      return;
+    }
+
+    // 2) أزرار الشريط السياقي المتكيّف
+    const ctxBtn = targetEl.closest('[data-ctx-action]');
+    if (ctxBtn instanceof HTMLButtonElement && activeAdaptiveConfig) {
+      if (ctxBtn.disabled) return;
+      const actionId = ctxBtn.getAttribute('data-ctx-action') || '';
+      const matchedItem = findAdaptiveItemById(activeAdaptiveConfig, actionId);
+
+      try {
+        if (typeof navigator.vibrate === 'function') navigator.vibrate(6);
+      } catch {
+        // تجاهل
+      }
+
+      if (matchedItem && typeof matchedItem.onClick === 'function') {
+        matchedItem.onClick(actionId, ctxBtn, event);
+        return;
+      }
+      if (typeof activeAdaptiveConfig.onAction === 'function') {
+        activeAdaptiveConfig.onAction(actionId, ctxBtn, event);
+      }
+      return;
+    }
+
+    // 3) أزرار الشريط الافتراضي للتنقل الرئيسي
+    const btn = targetEl.closest('[data-dock-id]');
     if (!(btn instanceof HTMLButtonElement)) return;
 
     const dockId = btn.getAttribute('data-dock-id');
 
-    // اهتزاز لمسي خفيف جداً على الهواتف الداعمة
     try {
-      if (typeof navigator.vibrate === 'function') {
-        navigator.vibrate(8);
-      }
+      if (typeof navigator.vibrate === 'function') navigator.vibrate(8);
     } catch {
       // تجاهل
     }
@@ -513,16 +822,33 @@ export function renderStudioDock(dockHost) {
   };
 
   const onResize = () => {
-    positionMagnet(true);
-  };
-
-  const onKeydown = (event) => {
-    if (moreOpen && event.key === 'Escape') {
-      event.preventDefault();
-      closeMoreSheet();
+    if (!activeAdaptiveConfig) {
+      positionMagnet(true);
     }
   };
 
+  const onKeydown = (event) => {
+    if (event.key !== 'Escape') return;
+    if (moreOpen) {
+      event.preventDefault();
+      closeMoreSheet();
+      return;
+    }
+    if (activeAdaptiveConfig && activeAdaptiveConfig.popoverHtml) {
+      event.preventDefault();
+      setAdaptiveDockPopover('');
+    }
+  };
+
+  // إعادة الشريط تلقائياً للوضع الافتراضي عند تبديل المسار بين الشاشات
+  const onRouteWillChange = () => {
+    if (activeAdaptiveConfig) {
+      activeAdaptiveConfig = null;
+      paintDefault(getState(), false);
+    }
+  };
+
+  dockHost.addEventListener('mousedown', onMouseDown);
   dockHost.addEventListener('pointermove', onPointerMove, { passive: true });
   dockHost.addEventListener('pointerdown', onPointerDown, { passive: true });
   dockHost.addEventListener('pointerup', onPointerRelease, { passive: true });
@@ -530,18 +856,24 @@ export function renderStudioDock(dockHost) {
   dockHost.addEventListener('pointerout', onPointerRelease, { passive: true });
   dockHost.addEventListener('click', onClick);
   window.addEventListener('resize', onResize, { passive: true });
+  window.addEventListener('hp:route-will-change', onRouteWillChange);
   document.addEventListener('keydown', onKeydown);
 
   const unsubscribe = subscribeState((nextState) => {
     if (moreOpen) {
       closeMoreSheet({ repaintDock: false });
     }
-    paint(nextState, false);
+    if (!activeAdaptiveConfig) {
+      paintDefault(nextState, false);
+    }
   }, selectDockRenderKey);
 
   return () => {
     if (magnetFrameId) window.cancelAnimationFrame(magnetFrameId);
+    cleanupPopover();
     closeMoreSheet({ repaintDock: false });
+    if (dockController) dockController = null;
+    dockHost.removeEventListener('mousedown', onMouseDown);
     dockHost.removeEventListener('pointermove', onPointerMove);
     dockHost.removeEventListener('pointerdown', onPointerDown);
     dockHost.removeEventListener('pointerup', onPointerRelease);
@@ -549,6 +881,7 @@ export function renderStudioDock(dockHost) {
     dockHost.removeEventListener('pointerout', onPointerRelease);
     dockHost.removeEventListener('click', onClick);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('hp:route-will-change', onRouteWillChange);
     document.removeEventListener('keydown', onKeydown);
     unsubscribe();
   };
