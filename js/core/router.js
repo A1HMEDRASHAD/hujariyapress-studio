@@ -1,7 +1,7 @@
 // =============================================================================
 // النواة المعزولة والموجّه الرئيسي — استوديو حجرية برس (Hujariya Press)
-// إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر + دعم الشريط السفلي المتكيّف
-// تفعيل المراحل 1 (الدفتر الأبيض) + 2 (المنشورات والمراجعة) + 3 (غرفة الأخبار)
+// إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر والمونتاج + الشريط السفلي المتكيّف
+// تفعيل المراحل 1 (الدفتر) + 2 (المنشورات والمراجعة) + 3 (غرفة الأخبار) + 4 (مونتاج الصور)
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
@@ -24,6 +24,7 @@ import {
   hasUnsavedChanges,
   isActiveStaff,
   isActualDeveloper,
+  isAdmin,
   isDeveloper,
   isJournalistPreviewActive,
   markUnsavedChanges,
@@ -68,13 +69,14 @@ const BUILT_ROUTE_MODULES = Object.freeze({
   dashboard: '../views/dashboard/dashboard.js',
   notebook: '../views/notebook/notebook.js',
   posts: '../views/posts/posts.js',
+  designer: '../views/designer/designer.js',
 });
 
 // المسارات التي تفتح افتراضياً بوضع ملء الشاشة (تُخفي البانر العلوي لصالح مساحة العمل)
-const FULLSCREEN_ROUTES = new Set(['notebook']);
+const FULLSCREEN_ROUTES = new Set(['notebook', 'designer']);
 
 // المرحلة الحالية المكتملة في البناء
-const ACTIVE_BUILT_PHASE = 3;
+const ACTIVE_BUILT_PHASE = 4;
 
 // =============================================================================
 // 1. إدارة وضع ملء الشاشة وإشعار الشريط السفلي المتكيّف
@@ -326,6 +328,16 @@ export function canAccessRoute(routeIdOrDef, state = getState()) {
     return false;
   }
 
+  // استوديو مونتاج الصور المستقل محصور بالمطور والإدارة ومن يُمنح صلاحيته فقط
+  if (routeDef.id === 'designer') {
+    return (
+      isDeveloper(state) ||
+      isAdmin(state) ||
+      hasPermission('canUseDesigner', state) ||
+      hasPermission('canManageTemplates', state)
+    );
+  }
+
   if (routeDef.requiredPermission) {
     if (routeDef.requiredPermission === 'canUseSecretChat') {
       const chatFlagEnabled = state.settings?.systemFlags?.secretChatEnabled === true;
@@ -533,7 +545,7 @@ function unmountStudioChrome() {
 }
 
 // =============================================================================
-// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المراحل القادمة (بدءاً من المرحلة 4)
+// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المراحل القادمة (بدءاً من المرحلة 5)
 // =============================================================================
 
 function renderPhaseHubView(container, routeDef) {
@@ -722,7 +734,7 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
     params: latestBeforeRoute.ui.routeParams || {},
   });
 
-  // ضبط وضع ملء الشاشة تلقائياً وفق طبيعة المسار (الدفتر يفتح بملء الشاشة)
+  // ضبط وضع ملء الشاشة تلقائياً وفق طبيعة المسار (الدفتر والمونتاج يفتحان بملء الشاشة)
   setFullscreenMode(FULLSCREEN_ROUTES.has(routeDef.id));
 
   cleanupActiveView();
