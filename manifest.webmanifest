@@ -1,0 +1,61 @@
+{
+  "id": "./",
+  "name": "استوديو حجرية برس",
+  "short_name": "استوديو حجرية",
+  "description": "غرفة الأخبار ومنظومة التحرير الرقمي التابعة لمؤسسة RAWI-YE.COM الإعلامية",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#fff1f2",
+  "theme_color": "#e11d48",
+  "categories": [
+    "news",
+    "productivity",
+    "business"
+  ],
+  "icons": [
+    {
+      "src": "./assets/icons/studio-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icons/studio-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "إنشاء مادة جديدة",
+      "short_name": "مادة جديدة",
+      "description": "فتح الدفتر المركّز لكتابة خبر أو تقرير جديد",
+      "url": "./#notebook",
+      "icons": [
+        {
+          "src": "./assets/icons/studio-icon.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "غرفة الأخبار",
+      "short_name": "غرفة الأخبار",
+      "description": "الانتقال المباشر إلى لوحة غرفة الأخبار الرئيسية",
+      "url": "./#dashboard",
+      "icons": [
+        {
+          "src": "./assets/icons/studio-icon.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    }
+  ]
+}
