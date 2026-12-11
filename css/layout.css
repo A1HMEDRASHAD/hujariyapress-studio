@@ -1,0 +1,723 @@
+/* =============================================================================
+   تنسيقات الهيكل البصري والبانر والشريط السفلي المغناطيسي — استوديو حجرية برس
+   المرحلة 1 — متوافق تماماً مع css/tokens.css ومضبوط لسلاسة اللمس على الجوال
+   ============================================================================= */
+
+:root {
+  --hp-dock-crimson-glass: linear-gradient(
+    135deg,
+    rgba(255, 241, 242, 0.88) 0%,
+    rgba(255, 228, 230, 0.84) 55%,
+    rgba(254, 205, 211, 0.78) 100%
+  );
+  --hp-dock-border: rgba(225, 29, 72, 0.22);
+  --hp-dock-shadow:
+    0 18px 42px rgba(225, 29, 72, 0.18),
+    0 4px 14px rgba(30, 22, 29, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --hp-magnet-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+  --hp-z-sheet: 72;
+}
+
+/* =============================================================================
+   1. البانر العلوي الزجاجي الرسمي (js/shell/header.js)
+   ============================================================================= */
+
+.hp-header-wrap {
+  width: 100%;
+  padding: calc(8px + var(--hp-safe-top)) 12px 6px;
+  pointer-events: none;
+}
+
+.hp-header {
+  pointer-events: auto;
+  width: 100%;
+  max-width: var(--hp-max-width);
+  min-height: 60px;
+  margin: 0 auto;
+  padding: 8px 12px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  box-shadow:
+    0 10px 30px rgba(225, 29, 72, 0.09),
+    0 2px 8px rgba(30, 22, 29, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hp-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+  user-select: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 14px;
+  text-align: right;
+  transition: transform var(--hp-dur-fast) var(--hp-ease);
+}
+
+.hp-header-brand:active {
+  transform: scale(0.98);
+}
+
+.hp-header-logo-box {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  background: var(--hp-white);
+  box-shadow: var(--hp-shadow-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hp-header-logo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hp-header-logo-wide {
+  height: 36px;
+  max-width: 150px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.hp-header-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hp-header-studio-name {
+  font-family: var(--hp-font-heading);
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--hp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hp-header-route-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--hp-crimson);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hp-header-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hp-success);
+  flex-shrink: 0;
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.18);
+}
+
+.hp-header-live-dot.is-offline {
+  background: var(--hp-danger);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.18);
+}
+
+.hp-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hp-header-icon-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  background: rgba(255, 241, 242, 0.75);
+  color: var(--hp-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    transform var(--hp-dur-fast) var(--hp-ease),
+    background-color var(--hp-dur-fast) var(--hp-ease),
+    border-color var(--hp-dur-fast) var(--hp-ease),
+    color var(--hp-dur-fast) var(--hp-ease);
+}
+
+.hp-header-icon-btn:hover {
+  background: var(--hp-rose-100);
+  border-color: rgba(225, 29, 72, 0.3);
+  color: var(--hp-crimson);
+}
+
+.hp-header-icon-btn:active {
+  transform: scale(0.93);
+}
+
+.hp-header-icon-btn.is-active {
+  background: linear-gradient(135deg, var(--hp-crimson-bright), var(--hp-crimson));
+  color: var(--hp-white);
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(225, 29, 72, 0.28);
+}
+
+.hp-header-icon-btn.is-secret {
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--hp-crimson);
+  border-color: rgba(225, 29, 72, 0.26);
+}
+
+.hp-header-badge-count {
+  position: absolute;
+  top: -4px;
+  inset-inline-start: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--hp-radius-pill);
+  background: var(--hp-crimson);
+  color: var(--hp-white);
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  border: 2px solid var(--hp-white);
+  box-shadow: 0 2px 6px rgba(225, 29, 72, 0.35);
+}
+
+.hp-header-avatar-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  border: 2px solid rgba(225, 29, 72, 0.22);
+  background: linear-gradient(135deg, var(--hp-rose-100), #ffffff);
+  color: var(--hp-crimson);
+  font-family: var(--hp-font-heading);
+  font-size: 0.85rem;
+  font-weight: 800;
+  padding: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform var(--hp-dur-fast) var(--hp-ease), border-color var(--hp-dur-fast) var(--hp-ease);
+}
+
+.hp-header-avatar-btn:hover {
+  border-color: var(--hp-crimson);
+}
+
+.hp-header-avatar-btn:active {
+  transform: scale(0.94);
+}
+
+.hp-header-avatar-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* شريط تنبيه وضع معاينة الصحفي (يظهر للمطور فقط عند تفعيل المعاينة) */
+.hp-preview-ribbon {
+  pointer-events: auto;
+  max-width: var(--hp-max-width);
+  margin: 8px auto 0;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: rgba(255, 251, 235, 0.94);
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  color: #92400e;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  box-shadow: var(--hp-shadow-xs);
+}
+
+.hp-preview-ribbon-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* =============================================================================
+   2. الشريط السفلي الزجاجي القرمزي الفاتح بالحركة المغناطيسية (js/shell/dock.js)
+   5 عناصر أيقونية متوازنة — المراسلات السرية مستبعدة منه نهائياً
+   ============================================================================= */
+
+.hp-dock-wrap {
+  width: 100%;
+  padding: 0 12px calc(10px + var(--hp-safe-bottom));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.hp-dock {
+  pointer-events: auto;
+  position: relative;
+  width: 100%;
+  max-width: 448px;
+  height: 64px;
+  padding: 6px 8px;
+  border-radius: 26px;
+  background: var(--hp-dock-crimson-glass);
+  border: 1px solid var(--hp-dock-border);
+  box-shadow: var(--hp-dock-shadow);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  isolation: isolate;
+}
+
+/* الكبسولة المغناطيسية المنزلقة خلف العنصر النشط (معزولة على GPU) */
+.hp-dock-magnet {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  height: 50px;
+  width: 56px;
+  border-radius: 19px;
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.2), rgba(225, 29, 72, 0.14));
+  border: 1px solid rgba(225, 29, 72, 0.24);
+  box-shadow:
+    0 6px 16px rgba(225, 29, 72, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.92);
+  transition:
+    transform 360ms var(--hp-magnet-spring),
+    width 320ms var(--hp-magnet-spring),
+    opacity 180ms ease;
+  will-change: transform, width, opacity;
+}
+
+.hp-dock-magnet.is-visible {
+  opacity: 1;
+}
+
+.hp-dock-item {
+  position: relative;
+  z-index: 1;
+  height: 50px;
+  border: 0;
+  border-radius: 19px;
+  background: transparent;
+  color: var(--hp-ink-secondary);
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0);
+  transition:
+    transform 240ms var(--hp-magnet-spring),
+    color var(--hp-dur-fast) ease;
+  will-change: transform;
+}
+
+.hp-dock-item:active {
+  transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(0.9);
+}
+
+.hp-dock-item .hp-icon {
+  width: 22px;
+  height: 22px;
+  transition: transform 240ms var(--hp-magnet-spring);
+}
+
+.hp-dock-item.is-active {
+  color: var(--hp-crimson);
+}
+
+.hp-dock-item.is-active .hp-icon {
+  transform: translateY(-1px) scale(1.08);
+  stroke-width: 2.35;
+}
+
+/* نقطة مؤشر سفلية دقيقة للعنصر النشط بدلاً من ازدحام النص */
+.hp-dock-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--hp-crimson);
+  opacity: 0;
+  transform: scale(0.3);
+  transition:
+    opacity 200ms ease,
+    transform 260ms var(--hp-magnet-spring);
+}
+
+.hp-dock-item.is-active .hp-dock-dot {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* شارة عدّاد صغيرة على أيقونات الشريط (مثل مواد المراجعة المعلّقة) */
+.hp-dock-badge {
+  position: absolute;
+  top: 4px;
+  inset-inline-start: calc(50% + 7px);
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--hp-radius-pill);
+  background: var(--hp-crimson);
+  color: var(--hp-white);
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  border: 2px solid var(--hp-rose-50);
+  pointer-events: none;
+}
+
+/* زر الإنشاء المركزي البارز (+ الدفتر المركّز) بحركة مغناطيسية خاصة */
+.hp-dock-item-center {
+  width: 54px;
+  height: 54px;
+  margin: -18px auto 0;
+  border-radius: 20px;
+  background: linear-gradient(145deg, var(--hp-crimson-bright) 0%, var(--hp-crimson) 100%);
+  color: var(--hp-white);
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 12px 26px rgba(225, 29, 72, 0.36),
+    0 3px 8px rgba(159, 18, 57, 0.22);
+}
+
+.hp-dock-item-center .hp-icon {
+  width: 25px;
+  height: 25px;
+  stroke-width: 2.5;
+}
+
+.hp-dock-item-center:hover {
+  background: linear-gradient(145deg, var(--hp-crimson) 0%, var(--hp-crimson-hover) 100%);
+}
+
+.hp-dock-item-center.is-active {
+  color: var(--hp-white);
+  box-shadow:
+    0 0 0 4px rgba(244, 63, 94, 0.22),
+    0 14px 30px rgba(225, 29, 72, 0.42);
+}
+
+.hp-dock-item-center.is-active .hp-icon {
+  transform: rotate(45deg) scale(1.06);
+}
+
+/* تلميح نصي يظهر على الشاشات الأكبر عند التمرير دون ازدحام على الجوال */
+.hp-dock-tooltip {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: rgba(30, 22, 29, 0.9);
+  color: var(--hp-white);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease, transform 180ms var(--hp-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hp-dock-item:hover .hp-dock-tooltip {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+/* =============================================================================
+   3. قائمة «المزيد» الزجاجية المنزلقة (More Bottom Sheet)
+   ============================================================================= */
+
+.hp-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--hp-z-sheet);
+  background: rgba(30, 22, 29, 0.34);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 12px calc(12px + var(--hp-safe-bottom));
+  pointer-events: auto;
+  animation: hpFadeIn 180ms var(--hp-ease);
+}
+
+.hp-more-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: min(82dvh, 640px);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(225, 29, 72, 0.2);
+  box-shadow: var(--hp-shadow-lg);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: hpSheetRise 250ms var(--hp-magnet-spring);
+}
+
+@keyframes hpSheetRise {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.hp-more-handle-bar {
+  padding: 10px 0 4px;
+  display: flex;
+  justify-content: center;
+}
+
+.hp-more-handle {
+  width: 42px;
+  height: 4px;
+  border-radius: var(--hp-radius-pill);
+  background: rgba(225, 29, 72, 0.24);
+}
+
+.hp-more-header {
+  padding: 6px 18px 14px;
+  border-bottom: 1px solid var(--hp-divider);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hp-more-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hp-more-user-name {
+  font-family: var(--hp-font-heading);
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--hp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hp-more-user-role {
+  font-size: 0.76rem;
+  color: var(--hp-ink-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hp-more-body {
+  padding: 16px 16px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hp-more-group-title {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--hp-ink-muted);
+  margin-bottom: 8px;
+  padding-inline: 4px;
+}
+
+.hp-more-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hp-more-tile {
+  position: relative;
+  border: 1px solid var(--hp-glass-border);
+  border-radius: 18px;
+  background: linear-gradient(160deg, #ffffff 0%, var(--hp-rose-50) 100%);
+  padding: 14px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+  color: var(--hp-ink);
+  transition:
+    transform var(--hp-dur-fast) var(--hp-ease),
+    border-color var(--hp-dur-fast) ease,
+    background-color var(--hp-dur-fast) ease,
+    box-shadow var(--hp-dur-fast) ease;
+}
+
+.hp-more-tile:hover {
+  border-color: rgba(225, 29, 72, 0.3);
+  box-shadow: var(--hp-shadow-xs);
+}
+
+.hp-more-tile:active {
+  transform: scale(0.96);
+}
+
+.hp-more-tile.is-active {
+  background: linear-gradient(145deg, var(--hp-rose-100), #ffffff);
+  border-color: var(--hp-crimson);
+  color: var(--hp-crimson);
+}
+
+.hp-more-tile-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: var(--hp-white);
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  color: var(--hp-crimson);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 10px rgba(225, 29, 72, 0.08);
+}
+
+.hp-more-tile.is-active .hp-more-tile-icon {
+  background: linear-gradient(135deg, var(--hp-crimson-bright), var(--hp-crimson));
+  color: var(--hp-white);
+  border-color: transparent;
+}
+
+.hp-more-tile-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.hp-more-footer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hp-divider);
+}
+
+/* =============================================================================
+   4. التجاوب مع الشاشات الصغيرة جداً (360px - 420px) وسطح المكتب
+   ============================================================================= */
+
+@media (max-width: 420px) {
+  .hp-header-wrap {
+    padding: calc(6px + var(--hp-safe-top)) 10px 4px;
+  }
+
+  .hp-header {
+    padding: 7px 10px;
+    border-radius: 20px;
+    min-height: 56px;
+  }
+
+  .hp-header-logo-box {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+  }
+
+  .hp-header-studio-name {
+    font-size: 0.88rem;
+  }
+
+  .hp-header-icon-btn,
+  .hp-header-avatar-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 13px;
+  }
+
+  .hp-dock-wrap {
+    padding: 0 10px calc(8px + var(--hp-safe-bottom));
+  }
+
+  .hp-dock {
+    height: 62px;
+    border-radius: 24px;
+    padding: 6px;
+  }
+
+  .hp-dock-item-center {
+    width: 52px;
+    height: 52px;
+    margin-top: -16px;
+    border-radius: 19px;
+  }
+
+  .hp-more-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 900px) {
+  .hp-header-wrap {
+    padding: 12px 20px 6px;
+  }
+
+  .hp-dock-wrap {
+    padding-bottom: 14px;
+  }
+
+  .hp-more-backdrop {
+    align-items: center;
+  }
+}
+
+/* === END OF css/layout.css === */
