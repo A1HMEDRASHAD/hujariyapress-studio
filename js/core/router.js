@@ -1,5 +1,6 @@
 // =============================================================================
 // النواة المعزولة والموجّه الرئيسي — استوديو حجرية برس (Hujariya Press)
+// المرحلة 1 — ربط البانر الرسمي والشريط السفلي المغناطيسي + الدفتر المركّز
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات + SW مؤجّل
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
@@ -59,6 +60,9 @@ let activeCleanup = null;
 let shellHeaderCleanup = null;
 let shellDockCleanup = null;
 let currentShellMode = ''; // '' | 'login' | 'studio'
+let shellChromeMounted = false;
+let shellRenderersLoaded = false;
+let shellRenderersPromise = null;
 let activeRenderToken = 0;
 let historyDepth = 0;
 let suppressNextPopstate = false;
@@ -66,9 +70,17 @@ let popstateBusy = false;
 let swMessageListenerBound = false;
 let lastOnlineState = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
 
-// مقبضان مرنان تسجّلهما وحدات المرحلة 1 (shell/header.js و shell/dock.js) تلقائياً
+// مقبضا الهيكل الرسمي (js/shell/header.js و js/shell/dock.js)
 let customHeaderRenderer = null;
 let customDockRenderer = null;
+
+// مسارات الوحدات المعتمدة والمبنية فعلياً لضمان دقة الاستيراد المرحلي
+const ROUTE_MODULE_OVERRIDES = Object.freeze({
+  notebook: '../views/notebook/notebook.js',
+});
+
+// المرحلة الحالية المكتملة في البناء (لتجنب تسجيل المسارات المستقبلية كأخطاء في الفاحص)
+const ACTIVE_BUILT_PHASE = 1;
 
 // =============================================================================
 // 1. التحميل الكسول المعزول مع كسر ذاكرة الفشل عند إعادة المحاولة (safeImport)
@@ -83,7 +95,10 @@ function appendRetryBust(modulePath) {
  * استيراد وحدة برمجية بشكل كسول ومعزول بحيث لا يُسقط أي خلل فرعي بقية الاستوديو.
  * عند تمرير retryBust: true يتم تجاوز سجل الفشل المؤقت في ES Module Map بالمتصفح.
  */
-export async function safeImport(modulePath, { label = '', retryBust = false } = {}) {
+export async function safeImport(
+  modulePath,
+  { label = '', retryBust = false, quietIfMissing = false } = {}
+) {
   const targetSpecifier = retryBust ? appendRetryBust(modulePath) : modulePath;
 
   try {
@@ -91,12 +106,19 @@ export async function safeImport(modulePath, { label = '', retryBust = false } =
     return { ok: true, module: mod, error: null };
   } catch (err) {
     const detail = err?.message || String(err || 'خطأ غير معروف أثناء تحميل الوحدة');
-    if (typeof window.__HP_BOOT_RECORD__ === 'function') {
-      window.__HP_BOOT_RECORD__(
-        'error',
-        `فشل تحميل الوحدة ${label || modulePath}`,
+    const looksMissing =
+      /Failed to fetch|dynamically imported module|404|not found|Unable to preload/i.test(
         detail
       );
+
+    if (!(quietIfMissing && looksMissing)) {
+      if (typeof window.__HP_BOOT_RECORD__ === 'function') {
+        window.__HP_BOOT_RECORD__(
+          'error',
+          `فشل تحميل الوحدة ${label || modulePath}`,
+          detail
+        );
+      }
     }
 
     return {
@@ -106,8 +128,55 @@ export async function safeImport(modulePath, { label = '', retryBust = false } =
         path: modulePath,
         label: label || modulePath,
         message: detail,
+        looksMissing,
       },
     };
+  }
+}
+
+/**
+ * تحميل وحدتي الهيكل الدائم (البانر العلوي + الشريط السفلي المغناطيسي) مرة واحدة بعزل كامل.
+ */
+async function ensureShellRenderersLoaded() {
+  if (shellRenderersLoaded) return;
+  if (shellRenderersPromise) {
+    await shellRenderersPromise;
+    return;
+  }
+
+  shellRenderersPromise = (async () => {
+    const [headerRes, dockRes] = await Promise.all([
+      safeImport('../shell/header.js', { label: 'البانر العلوي الرسمي' }),
+      safeImport('../shell/dock.js', { label: 'الشريط السفلي المغناطيسي' }),
+    ]);
+
+    if (headerRes.ok) {
+      const fn =
+        typeof headerRes.module.renderStudioHeader === 'function'
+          ? headerRes.module.renderStudioHeader
+          : typeof headerRes.module.default === 'function'
+          ? headerRes.module.default
+          : null;
+      if (fn) customHeaderRenderer = fn;
+    }
+
+    if (dockRes.ok) {
+      const fn =
+        typeof dockRes.module.renderStudioDock === 'function'
+          ? dockRes.module.renderStudioDock
+          : typeof dockRes.module.default === 'function'
+          ? dockRes.module.default
+          : null;
+      if (fn) customDockRenderer = fn;
+    }
+
+    shellRenderersLoaded = true;
+  })();
+
+  try {
+    await shellRenderersPromise;
+  } finally {
+    shellRenderersPromise = null;
   }
 }
 
@@ -271,7 +340,7 @@ export function canAccessRoute(routeIdOrDef, state = getState()) {
 }
 
 // =============================================================================
-// 4. إدارة شريط الطوارئ وهيكل البانر والشريط السفلي (قابل للترقية في المرحلة 1)
+// 4. إدارة شريط الطوارئ وهيكل البانر والشريط السفلي المغناطيسي
 // =============================================================================
 
 export function registerShellRenderers({ header = null, dock = null } = {}) {
@@ -279,14 +348,17 @@ export function registerShellRenderers({ header = null, dock = null } = {}) {
   if (typeof dock === 'function') customDockRenderer = dock;
 
   if (currentShellMode === 'studio') {
-    mountStudioChrome();
+    mountStudioChrome({ forceRemount: true });
   }
 }
 
-export function refreshShellChrome() {
+export function refreshShellChrome({ forceRemount = false } = {}) {
   renderEmergencyBanner();
-  if (currentShellMode === 'studio') {
-    mountStudioChrome();
+  if (currentShellMode !== 'studio') return;
+
+  // البانر والشريط السفلي الرسميّان يشتركان في الحالة ذاتياً؛ لا نُعيد تركيبهما إلا عند الطلب الصريح
+  if (forceRemount || !shellChromeMounted || !customHeaderRenderer) {
+    mountStudioChrome({ forceRemount: true });
   }
 }
 
@@ -319,7 +391,10 @@ function renderEmergencyBanner() {
   renderIcons(host);
 }
 
-function renderPhase0TopBar(headerHost) {
+/**
+ * شريط احتياطي آمن يُعرض فقط إذا تعذر تحميل js/shell/header.js لأي ظرف شبكي طارئ.
+ */
+function renderFallbackTopBar(headerHost) {
   if (typeof shellHeaderCleanup === 'function') {
     shellHeaderCleanup();
     shellHeaderCleanup = null;
@@ -342,7 +417,6 @@ function renderPhase0TopBar(headerHost) {
           role="button"
           tabindex="0"
           aria-label="شعار استوديو حجرية برس"
-          title="استوديو حجرية برس"
         >
           <div class="hp-phase0-brand-mark">
             <img src="${escapeHtml(
@@ -399,16 +473,6 @@ function renderPhase0TopBar(headerHost) {
   const logoEl = headerHost.querySelector('[data-p0-logo]');
   const unbindTap = bindLogoDiagnosticsTap(logoEl, () => openDiagnostics());
 
-  const onLogoKeydown = (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      if (logoEl) logoEl.click();
-    }
-  };
-  if (logoEl) {
-    logoEl.addEventListener('keydown', onLogoKeydown);
-  }
-
   const onHeaderClick = async (event) => {
     const btn =
       event.target instanceof Element ? event.target.closest('[data-p0-action]') : null;
@@ -417,10 +481,7 @@ function renderPhase0TopBar(headerHost) {
     const action = btn.getAttribute('data-p0-action');
     if (action === 'diag') {
       openDiagnostics();
-      return;
-    }
-
-    if (action === 'toggle-preview') {
+    } else if (action === 'toggle-preview') {
       const next = setPreviewAsJournalist(!isJournalistPreviewActive());
       showToast(
         next
@@ -428,10 +489,7 @@ function renderPhase0TopBar(headerHost) {
           : 'تمت العودة إلى صلاحيات مطور المنصة الكاملة.',
         { type: 'info' }
       );
-      return;
-    }
-
-    if (action === 'logout') {
+    } else if (action === 'logout') {
       const confirmed = await confirmModal({
         title: 'تسجيل الخروج من الاستوديو',
         icon: 'log-out',
@@ -446,15 +504,15 @@ function renderPhase0TopBar(headerHost) {
   };
 
   headerHost.addEventListener('click', onHeaderClick);
-
   shellHeaderCleanup = () => {
     unbindTap();
-    if (logoEl) logoEl.removeEventListener('keydown', onLogoKeydown);
     headerHost.removeEventListener('click', onHeaderClick);
   };
 }
 
-function mountStudioChrome() {
+function mountStudioChrome({ forceRemount = false } = {}) {
+  if (shellChromeMounted && !forceRemount) return;
+
   const headerHost = document.getElementById('studio-header-host');
   const dockHost = document.getElementById('studio-dock-host');
 
@@ -466,7 +524,7 @@ function mountStudioChrome() {
     if (typeof customHeaderRenderer === 'function') {
       shellHeaderCleanup = customHeaderRenderer(headerHost) || null;
     } else {
-      renderPhase0TopBar(headerHost);
+      renderFallbackTopBar(headerHost);
     }
   }
 
@@ -481,6 +539,8 @@ function mountStudioChrome() {
       dockHost.innerHTML = '';
     }
   }
+
+  shellChromeMounted = true;
 }
 
 function unmountStudioChrome() {
@@ -496,13 +556,14 @@ function unmountStudioChrome() {
   const dockHost = document.getElementById('studio-dock-host');
   if (headerHost) headerHost.innerHTML = '';
   if (dockHost) dockHost.innerHTML = '';
+  shellChromeMounted = false;
 }
 
 // =============================================================================
-// 5. لوحة التحقق التأسيسية للمرحلة 0 وبوابة توليد مفاتيح VAPID الجديدة
+// 5. لوحة الاستقبال المرحلية للمسارات التي لم تُبنَ شاشاتها بعد
 // =============================================================================
 
-function renderPhase0VerificationView(container, routeDef) {
+function renderPhaseHubView(container, routeDef) {
   let disposed = false;
   const state = getState();
   const staff = state.auth?.staff || {};
@@ -513,7 +574,8 @@ function renderPhase0VerificationView(container, routeDef) {
   const devMode = isDeveloper(state);
   const rootFlag = isRootUser(state);
   const currentOrigin = window.location.origin;
-  const currentHost = window.location.hostname;
+
+  const isFutureRoute = Boolean(routeDef && routeDef.phase > ACTIVE_BUILT_PHASE);
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:16px;">
@@ -523,7 +585,7 @@ function renderPhase0VerificationView(container, routeDef) {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
               <span class="hp-badge hp-badge-success">
                 ${iconHtml('check-circle-2', 'hp-icon hp-icon-sm')}
-                <span>المرحلة 0 نشطة ومستقرة</span>
+                <span>المرحلة 1 نشطة — الهيكل والدفتر المركّز</span>
               </span>
               <span class="hp-badge ${escapeHtml(roleInfo.badgeClass)}">
                 ${iconHtml(roleInfo.icon, 'hp-icon hp-icon-sm')}
@@ -538,25 +600,34 @@ function renderPhase0VerificationView(container, routeDef) {
                   : ''
               }
             </div>
-            <h1 style="font-size:1.3rem;font-weight:800;">
-              أهلاً ${escapeHtml(staff.displayName || user.displayName || 'بك')} في استوديو حجرية برس
-            </h1>
-            <p style="margin-top:6px;font-size:0.9rem;color:var(--hp-ink-secondary);">
-              النواة المعزولة، المصادقة، حوكمة الصلاحيات، الجسر السحابي، والفاحص الجراحي جاهزة للعمل.
+
+            <h1 style="font-size:1.28rem;font-weight:800;">
               ${
-                routeDef && routeDef.phase > 0
-                  ? ` شاشة «${escapeHtml(routeDef.title)}» مجدولة للبناء في المرحلة ${routeDef.phase}.`
-                  : ''
+                isFutureRoute
+                  ? `شاشة «${escapeHtml(routeDef.title)}» مجدولة في المرحلة ${routeDef.phase}`
+                  : `أهلاً ${escapeHtml(staff.displayName || user.displayName || 'بك')} في استوديو حجرية برس`
+              }
+            </h1>
+
+            <p style="margin-top:6px;font-size:0.9rem;color:var(--hp-ink-secondary);">
+              ${
+                isFutureRoute
+                  ? `البانر العلوي والشريط السفلي المغناطيسي و«الدفتر المركّز» تعمل الآن بكفاءة. يمكنك البدء فوراً بالكتابة والنشر السريع عبر زر + في الشريط السفلي أو الزر أدناه.`
+                  : `البنية التحتية والهيكل البصري و«الدفتر المركّز» للكتابة ورفع الصور جاهزة للعمل الآن.`
               }
             </p>
           </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-p0-view="check-bridge">
+            <button type="button" class="hp-btn hp-btn-primary" data-hub-action="open-notebook">
+              ${iconHtml('pen-tool', 'hp-icon')}
+              <span>فتح الدفتر المركّز الآن</span>
+            </button>
+            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-hub-action="check-bridge">
               ${iconHtml('activity', 'hp-icon hp-icon-sm')}
               <span>فحص الجسر</span>
             </button>
-            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-p0-view="open-diag">
+            <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-hub-action="open-diag">
               ${iconHtml('stethoscope', 'hp-icon hp-icon-sm')}
               <span>الفاحص الجراحي</span>
             </button>
@@ -577,7 +648,7 @@ function renderPhase0VerificationView(container, routeDef) {
             )}</span>
           </div>
           <div class="hp-stat-tile">
-            <span class="hp-stat-label">مصفوفة الصلاحيات الفردية</span>
+            <span class="hp-stat-label">مصفوفة الصلاحيات</span>
             <span class="hp-stat-value">${activePermsCount} / ${PERMISSION_KEYS.length} صلاحية مفعّلة</span>
           </div>
           <div class="hp-stat-tile">
@@ -588,58 +659,44 @@ function renderPhase0VerificationView(container, routeDef) {
           </div>
         </div>
 
-        <div style="margin-top:14px;padding:12px 14px;border-radius:14px;background:var(--hp-rose-50);border:1px solid var(--hp-glass-border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <div style="font-size:0.82rem;color:var(--hp-ink-secondary);">
-            <span>نطاق الاستوديو الحالي: </span>
-            <strong dir="ltr" style="font-family:var(--hp-font-mono);color:var(--hp-ink);">${escapeHtml(
-              currentOrigin
-            )}</strong>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-p0-view="copy-origin">
-              ${iconHtml('copy', 'hp-icon hp-icon-sm')}
-              <span>نسخ الرابط</span>
-            </button>
-            <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-p0-view="copy-host">
-              ${iconHtml('globe', 'hp-icon hp-icon-sm')}
-              <span>نسخ النطاق لـ Firebase</span>
-            </button>
-          </div>
-        </div>
-
-        <div id="p0-bridge-status-box" style="margin-top:14px;"></div>
+        <div id="hub-bridge-status-box" style="margin-top:14px;"></div>
       </section>
 
       ${
         devMode
           ? `
-            <section class="hp-card glass-surface-strong">
-              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                <div>
-                  <span class="hp-badge hp-badge-crimson" style="margin-bottom:8px;">
-                    ${iconHtml('bell-ring', 'hp-icon hp-icon-sm')}
-                    <span>تهيئة إشعارات الهاتف الخارجية (Web Push)</span>
-                  </span>
-                  <h2 style="font-size:1.1rem;font-weight:800;">توليد زوج مفاتيح VAPID الجديد ومزامنة الجسر</h2>
-                  <p style="margin-top:6px;font-size:0.88rem;color:var(--hp-ink-secondary);">
-                    لتفعيل إشعارات الهاتف الخارجية للكادر والجمهور، ولّد زوج مفاتيح VAPID جديد عبر الجسر السحابي ثم أضف المفتاح العام كمتغير والمفتاح الخاص كسرّ مشفّر في إعدادات Worker على Cloudflare.
-                  </p>
-                </div>
+            <details class="hp-card glass-surface-strong" style="padding:16px;">
+              <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:800;font-size:0.94rem;">
+                <span style="display:inline-flex;align-items:center;gap:8px;color:var(--hp-crimson);">
+                  ${iconHtml('wrench', 'hp-icon hp-icon-sm')}
+                  <span>أدوات التأسيس السريعة للمطور (CORS و VAPID والنطاق)</span>
+                </span>
+                ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
+              </summary>
 
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-p0-view="generate-vapid">
-                    ${iconHtml('key-round', 'hp-icon hp-icon-sm')}
-                    <span>توليد مفاتيح VAPID</span>
-                  </button>
-                  <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-p0-view="sync-cors">
-                    ${iconHtml('refresh-cw', 'hp-icon hp-icon-sm')}
-                    <span>مزامنة CORS الآن</span>
-                  </button>
+              <div style="margin-top:14px;display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--hp-divider);padding-top:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:0.82rem;color:var(--hp-ink-secondary);">
+                  <span>نطاق الاستوديو: <strong dir="ltr" style="font-family:var(--hp-font-mono);color:var(--hp-ink);">${escapeHtml(
+                    currentOrigin
+                  )}</strong></span>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-hub-action="copy-origin">
+                      ${iconHtml('copy', 'hp-icon hp-icon-sm')}
+                      <span>نسخ الرابط</span>
+                    </button>
+                    <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-hub-action="sync-cors">
+                      ${iconHtml('refresh-cw', 'hp-icon hp-icon-sm')}
+                      <span>مزامنة CORS</span>
+                    </button>
+                    <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-hub-action="generate-vapid">
+                      ${iconHtml('key-round', 'hp-icon hp-icon-sm')}
+                      <span>توليد VAPID جديد</span>
+                    </button>
+                  </div>
                 </div>
+                <div id="hub-vapid-output"></div>
               </div>
-
-              <div id="p0-vapid-output" style="margin-top:14px;"></div>
-            </section>
+            </details>
           `
           : ''
       }
@@ -648,8 +705,8 @@ function renderPhase0VerificationView(container, routeDef) {
 
   renderIcons(container);
 
-  const bridgeStatusBox = container.querySelector('#p0-bridge-status-box');
-  const vapidOutputBox = container.querySelector('#p0-vapid-output');
+  const bridgeStatusBox = container.querySelector('#hub-bridge-status-box');
+  const vapidOutputBox = container.querySelector('#hub-vapid-output');
 
   const runLiveBridgeCheck = async () => {
     if (!bridgeStatusBox || disposed) return;
@@ -668,8 +725,8 @@ function renderPhase0VerificationView(container, routeDef) {
       const checks = health?.checks || {};
       const vapidReady = Boolean(checks.vapidConfigured);
 
-      let vapidKey = '';
-      if (vapidReady) {
+      let vapidKey = getState().bridge?.vapidPublicKey || '';
+      if (vapidReady && !vapidKey) {
         const keyRes = await fetchVapidPublicKey().catch(() => null);
         if (keyRes?.vapidPublicKey) vapidKey = keyRes.vapidPublicKey;
       }
@@ -688,7 +745,7 @@ function renderPhase0VerificationView(container, routeDef) {
               حساب الخدمة: <strong>${checks.serviceAccountConfigured ? 'مفعّل' : 'غير مضبوط'}</strong> |
               مخزن R2: <strong>${checks.r2BucketBound ? 'مربوط' : 'غير مربوط'}</strong> |
               نطاقات CORS: <strong>${Number(checks.corsOriginsCount || 0)}</strong> |
-              مفاتيح VAPID: <strong>${vapidReady ? 'مفعّلة وجاهزة' : 'بانتظار التوليد والإضافة'}</strong>
+              مفاتيح VAPID: <strong>${vapidReady ? 'مفعّلة وجاهزة' : 'بانتظار الإضافة'}</strong>
             </div>
           </div>
         </div>
@@ -715,10 +772,15 @@ function renderPhase0VerificationView(container, routeDef) {
 
   const onViewClick = async (event) => {
     const btn =
-      event.target instanceof Element ? event.target.closest('[data-p0-view]') : null;
+      event.target instanceof Element ? event.target.closest('[data-hub-action]') : null;
     if (!(btn instanceof HTMLButtonElement)) return;
 
-    const action = btn.getAttribute('data-p0-view');
+    const action = btn.getAttribute('data-hub-action');
+
+    if (action === 'open-notebook') {
+      await navigateTo('notebook');
+      return;
+    }
 
     if (action === 'open-diag') {
       openDiagnostics();
@@ -730,21 +792,11 @@ function renderPhase0VerificationView(container, routeDef) {
       return;
     }
 
-    if (action === 'copy-host') {
-      await copyToClipboard(
-        currentHost,
-        'تم نسخ اسم النطاق؛ أضفه في Authorized Domains داخل Firebase Auth.'
-      );
-      return;
-    }
-
     if (action === 'check-bridge') {
       setButtonBusy(btn, true, 'جارٍ الفحص...');
       try {
         await runLiveBridgeCheck();
-        if (!disposed) {
-          showToast('اكتمل فحص الجسر السحابي.', { type: 'success' });
-        }
+        if (!disposed) showToast('اكتمل فحص الجسر السحابي.', { type: 'success' });
       } finally {
         if (!disposed) setButtonBusy(btn, false);
       }
@@ -762,9 +814,7 @@ function renderPhase0VerificationView(container, routeDef) {
           await runLiveBridgeCheck();
         }
       } catch (err) {
-        if (!disposed) {
-          showToast(err?.message || 'تعذّرت مزامنة نطاقات CORS.', { type: 'error' });
-        }
+        if (!disposed) showToast(err?.message || 'تعذّرت مزامنة نطاقات CORS.', { type: 'error' });
       } finally {
         if (!disposed) setButtonBusy(btn, false);
       }
@@ -772,67 +822,49 @@ function renderPhase0VerificationView(container, routeDef) {
     }
 
     if (action === 'generate-vapid') {
+      const ok = await confirmModal({
+        title: 'توليد زوج مفاتيح VAPID جديد',
+        icon: 'key-round',
+        tone: 'warning',
+        message:
+          'توليد مفاتيح جديدة يستلزم تحديث VAPID_PUBLIC_KEY وVAPID_PRIVATE_KEY في Cloudflare. هل تريد المتابعة؟',
+        confirmText: 'توليد مفاتيح جديدة',
+        cancelText: 'إلغاء',
+      });
+      if (!ok || disposed) return;
+
       setButtonBusy(btn, true, 'جارٍ التوليد...');
       try {
         const keys = await generateVapidKeysOnBridge();
-        if (disposed) return;
+        if (disposed || !vapidOutputBox) return;
 
-        if (vapidOutputBox) {
-          vapidOutputBox.innerHTML = `
-            <div style="padding:14px;border-radius:16px;background:var(--hp-rose-50);border:1px solid var(--hp-glass-border-strong);display:flex;flex-direction:column;gap:12px;">
-              <div style="font-size:0.86rem;font-weight:700;color:var(--hp-crimson);">
-                تم توليد زوج المفاتيح بنجاح. انسخ كل قيمة وأضفها في إعدادات Worker (hujariyapress-bridge) على Cloudflare ثم اضغط Deploy:
-              </div>
-
-              <div>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
-                  <strong style="font-size:0.82rem;">1. المتغير العام: VAPID_PUBLIC_KEY (Type: Variable)</strong>
-                  <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-copy-vapid="pub">
-                    ${iconHtml('copy', 'hp-icon hp-icon-sm')}
-                    <span>نسخ المفتاح العام</span>
-                  </button>
-                </div>
-                <div class="hp-code-box" style="margin-bottom:0;">${escapeHtml(
-                  keys.vapidPublicKey
-                )}</div>
-              </div>
-
-              <div>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
-                  <strong style="font-size:0.82rem;">2. السر المشفّر: VAPID_PRIVATE_KEY (Type: Secret)</strong>
-                  <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-copy-vapid="priv">
-                    ${iconHtml('copy', 'hp-icon hp-icon-sm')}
-                    <span>نسخ المفتاح الخاص</span>
-                  </button>
-                </div>
-                <div class="hp-code-box" style="margin-bottom:0;">${escapeHtml(
-                  keys.vapidPrivateKey
-                )}</div>
-              </div>
+        vapidOutputBox.innerHTML = `
+          <div style="padding:12px;border-radius:14px;background:var(--hp-rose-50);border:1px solid var(--hp-glass-border-strong);display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:0.8rem;">VAPID_PUBLIC_KEY</strong>
+              <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-copy-vapid="pub">نسخ المفتاح العام</button>
             </div>
-          `;
-          renderIcons(vapidOutputBox);
-
-          const pubBtn = vapidOutputBox.querySelector('[data-copy-vapid="pub"]');
-          const privBtn = vapidOutputBox.querySelector('[data-copy-vapid="priv"]');
-
-          if (pubBtn) {
-            pubBtn.addEventListener('click', () =>
-              copyToClipboard(keys.vapidPublicKey, 'تم نسخ VAPID_PUBLIC_KEY.')
-            );
-          }
-          if (privBtn) {
-            privBtn.addEventListener('click', () =>
-              copyToClipboard(keys.vapidPrivateKey, 'تم نسخ VAPID_PRIVATE_KEY.')
-            );
-          }
-        }
-
-        showToast('تم توليد زوج مفاتيح VAPID الجديد بنجاح.', { type: 'success' });
+            <div class="hp-code-box" style="margin-bottom:0;">${escapeHtml(keys.vapidPublicKey)}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:0.8rem;">VAPID_PRIVATE_KEY</strong>
+              <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-copy-vapid="priv">نسخ المفتاح الخاص</button>
+            </div>
+            <div class="hp-code-box" style="margin-bottom:0;">${escapeHtml(keys.vapidPrivateKey)}</div>
+          </div>
+        `;
+        vapidOutputBox
+          .querySelector('[data-copy-vapid="pub"]')
+          ?.addEventListener('click', () =>
+            copyToClipboard(keys.vapidPublicKey, 'تم نسخ VAPID_PUBLIC_KEY.')
+          );
+        vapidOutputBox
+          .querySelector('[data-copy-vapid="priv"]')
+          ?.addEventListener('click', () =>
+            copyToClipboard(keys.vapidPrivateKey, 'تم نسخ VAPID_PRIVATE_KEY.')
+          );
+        showToast('تم توليد زوج مفاتيح VAPID الجديد.', { type: 'success' });
       } catch (err) {
-        if (!disposed) {
-          showToast(err?.message || 'تعذّر توليد مفاتيح VAPID.', { type: 'error' });
-        }
+        if (!disposed) showToast(err?.message || 'تعذّر توليد مفاتيح VAPID.', { type: 'error' });
       } finally {
         if (!disposed) setButtonBusy(btn, false);
       }
@@ -875,8 +907,8 @@ function renderIsolatedRouteError(container, routeDef, importError) {
           <span>فتح الفاحص الجراحي</span>
         </button>
         <button type="button" class="hp-btn hp-btn-ghost" data-route-err="home">
-          ${iconHtml('layout-dashboard', 'hp-icon')}
-          <span>العودة للرئيسية</span>
+          ${iconHtml('pen-tool', 'hp-icon')}
+          <span>فتح الدفتر المركّز</span>
         </button>
       </div>
     </div>
@@ -895,7 +927,7 @@ function renderIsolatedRouteError(container, routeDef, importError) {
     } else if (action === 'diag') {
       openDiagnostics();
     } else if (action === 'home') {
-      navigateTo('dashboard');
+      navigateTo('notebook');
     }
   };
 
@@ -941,20 +973,26 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
     return;
   }
 
-  // 2) تثبيت هيكل الاستوديو للمستخدم النشط
+  // 2) تحميل وتثبيت البانر العلوي والشريط السفلي المغناطيسي مرة واحدة عند دخول الاستوديو
+  if (!shellRenderersLoaded) {
+    await ensureShellRenderersLoaded();
+    if (myToken !== activeRenderToken) return;
+  }
+
   if (currentShellMode !== 'studio') {
     currentShellMode = 'studio';
     shell.hidden = false;
-    mountStudioChrome();
-  } else if (forceReload) {
-    mountStudioChrome();
+    mountStudioChrome({ forceRemount: true });
+  } else if (forceReload && !customHeaderRenderer) {
+    mountStudioChrome({ forceRemount: true });
   }
 
-  const requestedId = state.ui.currentRoute || 'dashboard';
+  const latestBeforeRoute = getState();
+  const requestedId = latestBeforeRoute.ui.currentRoute || 'dashboard';
   const routeDef = STUDIO_ROUTES[requestedId] || STUDIO_ROUTES.dashboard;
 
   // التحقق من صلاحية الوصول للمسار المطلوب
-  if (!canAccessRoute(routeDef, state)) {
+  if (!canAccessRoute(routeDef, latestBeforeRoute)) {
     showToast(`لا تملك صلاحية الوصول إلى شاشة «${routeDef.title}».`, { type: 'warning' });
     if (requestedId !== 'dashboard') {
       await navigateTo('dashboard', {}, { replace: true, skipGuard: true });
@@ -972,9 +1010,13 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
     </div>
   `;
 
-  const imported = await safeImport(routeDef.modulePath, {
+  const resolvedModulePath = ROUTE_MODULE_OVERRIDES[routeDef.id] || routeDef.modulePath;
+  const isFutureUnbuiltPhase = Number(routeDef.phase || 0) > ACTIVE_BUILT_PHASE;
+
+  const imported = await safeImport(resolvedModulePath, {
     label: routeDef.title,
     retryBust,
+    quietIfMissing: isFutureUnbuiltPhase,
   });
 
   // إذا حدث تنقل أحدث أو خروج أثناء الاستيراد، نُجهض هذا الرسم فوراً لمنع التداخل
@@ -984,14 +1026,10 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
   if (!isActiveStaff(latestState)) return;
 
   if (!imported.ok) {
-    const isNotBuiltYet =
-      routeDef.phase >= 1 &&
-      /Failed to fetch|dynamically imported module|404|not found|Unable to preload/i.test(
-        imported.error?.message || ''
-      );
+    const showPhaseHub = isFutureUnbuiltPhase && imported.error?.looksMissing;
 
-    activeCleanup = isNotBuiltYet
-      ? renderPhase0VerificationView(mainEl, routeDef)
+    activeCleanup = showPhaseHub
+      ? renderPhaseHubView(mainEl, routeDef)
       : renderIsolatedRouteError(mainEl, routeDef, imported.error);
     return;
   }
@@ -1006,7 +1044,7 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
 
   if (!renderFn) {
     activeCleanup = renderIsolatedRouteError(mainEl, routeDef, {
-      path: routeDef.modulePath,
+      path: resolvedModulePath,
       message: 'الملف البرمجي لا يصدّر دالة رسم صالحة (export default).',
     });
     return;
@@ -1023,7 +1061,7 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
   } catch (err) {
     if (myToken !== activeRenderToken) return;
     activeCleanup = renderIsolatedRouteError(mainEl, routeDef, {
-      path: routeDef.modulePath,
+      path: resolvedModulePath,
       message: err?.message || 'حدث خطأ أثناء تشغيل الشاشة.',
     });
   }
@@ -1103,7 +1141,6 @@ export async function navigateTo(
     routeParams: nextParams,
   });
 
-  // تمرير فوري نظيف للأعلى دون مزاحمة لمس الهاتف
   window.scrollTo(0, 0);
   await renderCurrentRoute({ forceReload: false });
   return true;
@@ -1145,7 +1182,6 @@ function installHistoryNavigationListener() {
       const prevParams = state.ui.routeParams || {};
 
       if (hasUnsavedChanges() && parsed.routeId !== prevRoute) {
-        // إعادة تثبيت المسار الحالي مؤقتاً في السجل حتى يقرر الصحفي
         const restoreHash = buildHashForRoute(prevRoute, prevParams);
         suppressNextPopstate = true;
         window.history.pushState(
@@ -1202,7 +1238,6 @@ async function bootstrapStudio() {
     installHistoryNavigationListener();
     applyEmergencyToDom(getState().settings.emergency);
 
-    // تحديد المسار الابتدائي من الرابط أو من آخر مسار محفوظ
     const fromHash = parseRouteFromHash(window.location.hash);
     let initialRouteId = fromHash.routeId;
 
@@ -1239,10 +1274,10 @@ async function bootstrapStudio() {
       (s) => `${s.auth.status}|${s.auth.user?.uid || ''}|${s.ui.previewAsJournalist}`
     );
 
-    // مراقبة تغيّر إعدادات الطوارئ والهوية والبانر لحظياً
+    // مراقبة تغيّر إعدادات الطوارئ والهوية لحظياً
     subscribeState(
       () => {
-        refreshShellChrome();
+        refreshShellChrome({ forceRemount: false });
       },
       (s) =>
         `${s.settings.emergency.active}|${s.settings.emergency.themeId}|${s.settings.emergency.title}|${s.settings.emergency.message}|${s.settings.branding.studioName}|${s.settings.branding.logoMode}|${s.settings.branding.squareLogoUrl}|${s.settings.branding.horizontalLogoUrl}`
@@ -1271,7 +1306,6 @@ async function bootstrapStudio() {
     updateSection('boot', { status: 'ready' });
     markBooted();
 
-    // تسجيل عامل الخدمة المحصّن بعد اكتمال إقلاع النواة بنجاح
     registerServiceWorkerDeferred();
   } catch (err) {
     updateSection('boot', { status: 'error' });
