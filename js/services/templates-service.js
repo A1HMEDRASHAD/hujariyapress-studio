@@ -1,6 +1,7 @@
 // =============================================================================
-// خدمة محرك القوالب ومونتاج الصور عالي الدقة — استوديو حجرية برس (Hujariya Press)
+// خدمة محرك القوالب ومونتاج الصور عالي الدقة — استوديو حجرية برس
 // حزمة القوالب المثبّتة + دمج قوالب Firestore + عقد JSON لاستيراد أكواد Gemini
+// شارة عاجل فخمة وبارزة + هوية «حجرية برس» النقية (بدون أي إشارة لهوية أخرى)
 // رسم حي على Canvas + تحكم كامل بالنص والصورة والإطار والخطوط + تحميل ومشاركة فورية
 // =============================================================================
 
@@ -23,7 +24,7 @@ import { getState } from '../core/state.js';
 const TEMPLATES_COLLECTION = COLLECTIONS?.TEMPLATES || 'templates';
 const USER_PINNED_TPL_KEY = 'hp_user_pinned_templates_v1';
 
-// ذاكرة مؤقتة خفيفة للصور المفكوكة لتسريع السحب المباشر على شاشة الهاتف
+// ذاكرة مؤقتة خفيفة للصور المفكوكة لتسريع السحب والتعديل الحي على شاشة الهاتف
 const decodedImageCache = new Map();
 const MAX_IMAGE_CACHE_SIZE = 16;
 
@@ -31,14 +32,14 @@ const MAX_IMAGE_CACHE_SIZE = 16;
 // 1. مواصفة الكود الخارجي القياسية (عقد JSON لإنشاء قوالب عبر Gemini)
 // =============================================================================
 
-export const TEMPLATE_SCHEMA_VERSION = '1.0';
+export const TEMPLATE_SCHEMA_VERSION = '1.1';
 
 /**
  * نص الأمر الجاهز للنسخ وإرساله إلى Gemini عند الرغبة في توليد كود قالب جديد للاستوديو.
  */
 export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب إخباري لاستوديو «حجرية برس» بصيغة JSON صالحة فقط (بدون أي شرح خارج كود JSON) وفق هذا العقد القياسي تماماً:
 {
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "name": "اسم القالب المختصر بالعربية",
   "category": "عاجل | بطاقة | تقرير | ميداني | بيان | إنفوجرافيك",
   "tags": ["عاجل", "الحجرية", "تصميم"],
@@ -46,15 +47,15 @@ export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب 
   "isPinned": false,
   "width": 1080,
   "height": 1080,
-  "thumbGradient": ["#e11d48", "#881337"],
+  "thumbGradient": ["#d91b3e", "#7a0920"],
   "theme": {
-    "background": "#120c14",
-    "backgroundEnd": "#28111c",
-    "accent": "#e11d48",
+    "background": "#140910",
+    "backgroundEnd": "#3b0718",
+    "accent": "#d91b3e",
     "accentSecondary": "#f43f5e",
     "textColor": "#ffffff",
     "subtitleColor": "#ffe4e6",
-    "badgeBg": "#e11d48",
+    "badgeBg": "#d91b3e",
     "badgeText": "#ffffff"
   },
   "photo": {
@@ -66,29 +67,30 @@ export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب 
     "radius": 0,
     "borderWidth": 0,
     "borderColor": "#ffffff",
-    "overlayOpacity": 0.72,
+    "overlayOpacity": 0.74,
     "overlayStyle": "bottom-gradient | full-tint | top-bottom | none"
   },
   "badge": {
     "defaultText": "عاجل",
+    "style": "breaking | editorial",
     "x": 0.92,
-    "y": 0.08,
+    "y": 0.065,
     "align": "right | center | left"
   },
   "headline": {
     "x": 0.92,
-    "y": 0.68,
+    "y": 0.62,
     "maxWidth": 0.84,
     "align": "right | center | left",
     "fontFamily": "Alexandria",
-    "fontSize": 58,
+    "fontSize": 60,
     "lineHeight": 1.38,
     "maxLines": 4,
     "accentBar": true
   },
   "subtitle": {
     "defaultText": "حجرية برس — متابعة خاصة",
-    "yOffset": 34,
+    "yOffset": 30,
     "fontSize": 28
   },
   "brandBar": {
@@ -129,31 +131,31 @@ export function getAvailableTemplateFonts() {
 }
 
 // =============================================================================
-// 3. حزمة القوالب الأساسية المثبّتة من الإدارة (تعمل فوراً دون إنترنت أيضاً)
+// 3. حزمة القوالب الأساسية المثبّتة من الإدارة (تعمل فوراً حتى بدون إنترنت)
 // =============================================================================
 
 export const BUILTIN_TEMPLATES = Object.freeze([
   {
     id: 'tpl-breaking-crimson',
-    schemaVersion: '1.0',
+    schemaVersion: '1.1',
     source: 'builtin',
     name: 'عاجل — قرمزي',
     category: 'عاجل',
     tags: ['عاجل', 'خبر سريع', 'طارئ', 'هام', 'قرمزي', 'حجرية برس'],
-    description: 'قالب الأخبار العاجلة الرسمي بشارة علوية بارزة وتدرّج سفلي لقراءة فورية.',
+    description: 'قالب الأخبار العاجلة الرسمي بشارة عاجل فخمة وبارزة وتدرّج سفلي لقراءة فورية.',
     isPinned: true,
     adminPinned: true,
     width: 1080,
     height: 1080,
-    thumbGradient: ['#e11d48', '#881337'],
+    thumbGradient: ['#d91b3e', '#7a0920'],
     theme: {
-      background: '#190b12',
-      backgroundEnd: '#4c0519',
-      accent: '#e11d48',
-      accentSecondary: '#fb7185',
+      background: '#16080f',
+      backgroundEnd: '#470618',
+      accent: '#d91b3e',
+      accentSecondary: '#f43f5e',
       textColor: '#ffffff',
       subtitleColor: '#ffe4e6',
-      badgeBg: '#e11d48',
+      badgeBg: '#d91b3e',
       badgeText: '#ffffff',
     },
     photo: {
@@ -170,13 +172,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     badge: {
       defaultText: 'عاجل',
+      style: 'breaking',
       x: 0.92,
-      y: 0.08,
+      y: 0.065,
       align: 'right',
     },
     headline: {
       x: 0.92,
-      y: 0.65,
+      y: 0.62,
       maxWidth: 0.84,
       align: 'right',
       fontFamily: 'Alexandria',
@@ -186,8 +189,8 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       accentBar: true,
     },
     subtitle: {
-      defaultText: 'حجرية برس — متابعة عاجلة',
-      yOffset: 30,
+      defaultText: 'متابعة عاجلة',
+      yOffset: 28,
       fontSize: 28,
     },
     brandBar: {
@@ -198,7 +201,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-quote-portrait',
-    schemaVersion: '1.0',
+    schemaVersion: '1.1',
     source: 'builtin',
     name: 'بطاقة تصريح',
     category: 'بطاقة',
@@ -208,23 +211,23 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     adminPinned: true,
     width: 1080,
     height: 1080,
-    thumbGradient: ['#f43f5e', '#be123c'],
+    thumbGradient: ['#e11d48', '#9f1239'],
     theme: {
       background: '#fff1f2',
       backgroundEnd: '#ffe4e6',
-      accent: '#e11d48',
+      accent: '#d91b3e',
       accentSecondary: '#f43f5e',
       textColor: '#1e161d',
       subtitleColor: '#9f1239',
-      badgeBg: '#e11d48',
+      badgeBg: '#d91b3e',
       badgeText: '#ffffff',
     },
     photo: {
       mode: 'circle',
       x: 0.5,
-      y: 0.25,
-      w: 0.34,
-      h: 0.34,
+      y: 0.22,
+      w: 0.32,
+      h: 0.32,
       radius: 999,
       borderWidth: 10,
       borderColor: '#ffffff',
@@ -233,13 +236,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     badge: {
       defaultText: 'تصريح خاص',
+      style: 'editorial',
       x: 0.5,
-      y: 0.48,
+      y: 0.42,
       align: 'center',
     },
     headline: {
       x: 0.5,
-      y: 0.58,
+      y: 0.53,
       maxWidth: 0.82,
       align: 'center',
       fontFamily: 'Alexandria',
@@ -250,7 +254,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     subtitle: {
       defaultText: 'اسم المتحدث أو الصفة',
-      yOffset: 30,
+      yOffset: 28,
       fontSize: 28,
     },
     brandBar: {
@@ -261,7 +265,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-report-feature',
-    schemaVersion: '1.0',
+    schemaVersion: '1.1',
     source: 'builtin',
     name: 'غلاف تقرير خاص',
     category: 'تقرير',
@@ -275,7 +279,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     theme: {
       background: '#ffffff',
       backgroundEnd: '#fff1f2',
-      accent: '#e11d48',
+      accent: '#d91b3e',
       accentSecondary: '#1e293b',
       textColor: '#1e161d',
       subtitleColor: '#64748b',
@@ -285,24 +289,25 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     photo: {
       mode: 'top-card',
       x: 0.05,
-      y: 0.05,
+      y: 0.045,
       w: 0.9,
-      h: 0.5,
+      h: 0.46,
       radius: 34,
       borderWidth: 0,
       borderColor: '#ffffff',
-      overlayOpacity: 0.12,
+      overlayOpacity: 0.14,
       overlayStyle: 'bottom-gradient',
     },
     badge: {
       defaultText: 'تقرير خاص',
+      style: 'editorial',
       x: 0.92,
-      y: 0.59,
+      y: 0.535,
       align: 'right',
     },
     headline: {
       x: 0.92,
-      y: 0.67,
+      y: 0.63,
       maxWidth: 0.84,
       align: 'right',
       fontFamily: 'Alexandria',
@@ -312,7 +317,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       accentBar: true,
     },
     subtitle: {
-      defaultText: 'حجرية برس — وحدة التقارير',
+      defaultText: 'وحدة التقارير والتحقيقات',
       yOffset: 24,
       fontSize: 26,
     },
@@ -324,12 +329,12 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-field-pulse',
-    schemaVersion: '1.0',
+    schemaVersion: '1.1',
     source: 'builtin',
     name: 'نبض الميدان',
     category: 'ميداني',
     tags: ['ميداني', 'تغطية', 'الحجرية', 'تعز', 'التربة', 'صورة', 'خبر'],
-    description: 'إطار ميداني بحدود قرمزية ناعمة يبرز الصورة الميدانية مع عنوان سفلي محكم.',
+    description: 'إطار ميداني بحدود ناعمة يبرز الصورة الميدانية مع عنوان سفلي محكم.',
     isPinned: true,
     adminPinned: true,
     width: 1080,
@@ -338,7 +343,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     theme: {
       background: '#0f172a',
       backgroundEnd: '#1e293b',
-      accent: '#f43f5e',
+      accent: '#d91b3e',
       accentSecondary: '#14b8a6',
       textColor: '#ffffff',
       subtitleColor: '#e2e8f0',
@@ -359,13 +364,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     badge: {
       defaultText: 'نبض الميدان',
+      style: 'editorial',
       x: 0.88,
-      y: 0.11,
+      y: 0.095,
       align: 'right',
     },
     headline: {
       x: 0.88,
-      y: 0.65,
+      y: 0.62,
       maxWidth: 0.76,
       align: 'right',
       fontFamily: 'Alexandria',
@@ -387,7 +393,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-official-statement',
-    schemaVersion: '1.0',
+    schemaVersion: '1.1',
     source: 'builtin',
     name: 'بيان وتنويه',
     category: 'بيان',
@@ -397,15 +403,15 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     adminPinned: false,
     width: 1080,
     height: 1080,
-    thumbGradient: ['#fb7185', '#e11d48'],
+    thumbGradient: ['#e11d48', '#881337'],
     theme: {
       background: '#ffffff',
       backgroundEnd: '#ffe4e6',
-      accent: '#e11d48',
+      accent: '#d91b3e',
       accentSecondary: '#f43f5e',
       textColor: '#1e161d',
       subtitleColor: '#6d5866',
-      badgeBg: '#e11d48',
+      badgeBg: '#d91b3e',
       badgeText: '#ffffff',
     },
     photo: {
@@ -422,13 +428,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     badge: {
       defaultText: 'تنويه هام',
+      style: 'breaking',
       x: 0.5,
-      y: 0.18,
+      y: 0.14,
       align: 'center',
     },
     headline: {
       x: 0.5,
-      y: 0.36,
+      y: 0.31,
       maxWidth: 0.8,
       align: 'center',
       fontFamily: 'Alexandria',
@@ -438,8 +445,8 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       accentBar: false,
     },
     subtitle: {
-      defaultText: 'مؤسسة حجرية برس الإعلامية',
-      yOffset: 40,
+      defaultText: 'بيان إعلامي',
+      yOffset: 36,
       fontSize: 28,
     },
     brandBar: {
@@ -450,7 +457,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-stat-highlight',
-    schemaVersion: '1.0',
+    schemaVersion: '1.1',
     source: 'builtin',
     name: 'إنفوجرافيك رقمي',
     category: 'إنفوجرافيك',
@@ -464,11 +471,11 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     theme: {
       background: '#1e161d',
       backgroundEnd: '#3b0a20',
-      accent: '#f43f5e',
+      accent: '#d91b3e',
       accentSecondary: '#fbbf24',
       textColor: '#ffffff',
       subtitleColor: '#fecdd3',
-      badgeBg: '#f43f5e',
+      badgeBg: '#d91b3e',
       badgeText: '#ffffff',
     },
     photo: {
@@ -485,13 +492,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     badge: {
       defaultText: 'في أرقام',
+      style: 'editorial',
       x: 0.5,
-      y: 0.22,
+      y: 0.17,
       align: 'center',
     },
     headline: {
       x: 0.5,
-      y: 0.42,
+      y: 0.35,
       maxWidth: 0.82,
       align: 'center',
       fontFamily: 'Alexandria',
@@ -501,7 +509,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       accentBar: false,
     },
     subtitle: {
-      defaultText: 'رصد حجرية برس الاقتصادي',
+      defaultText: 'رصد اقتصادي وميداني',
       yOffset: 34,
       fontSize: 28,
     },
@@ -615,15 +623,15 @@ export function validateAndNormalizeTemplateJson(input) {
     thumbGradient:
       Array.isArray(obj.thumbGradient) && obj.thumbGradient.length >= 2
         ? [String(obj.thumbGradient[0]), String(obj.thumbGradient[1])]
-        : [String(theme.accent || '#e11d48'), String(theme.backgroundEnd || '#4c0519')],
+        : [String(theme.accent || '#d91b3e'), String(theme.backgroundEnd || '#4c0519')],
     theme: {
-      background: String(theme.background || '#190b12'),
-      backgroundEnd: String(theme.backgroundEnd || theme.background || '#4c0519'),
-      accent: String(theme.accent || '#e11d48'),
+      background: String(theme.background || '#16080f'),
+      backgroundEnd: String(theme.backgroundEnd || theme.background || '#470618'),
+      accent: String(theme.accent || '#d91b3e'),
       accentSecondary: String(theme.accentSecondary || '#f43f5e'),
       textColor: String(theme.textColor || '#ffffff'),
       subtitleColor: String(theme.subtitleColor || '#ffe4e6'),
-      badgeBg: String(theme.badgeBg || theme.accent || '#e11d48'),
+      badgeBg: String(theme.badgeBg || theme.accent || '#d91b3e'),
       badgeText: String(theme.badgeText || '#ffffff'),
     },
     photo: {
@@ -642,13 +650,14 @@ export function validateAndNormalizeTemplateJson(input) {
     },
     badge: {
       defaultText: String(badge.defaultText || obj.category || 'حجرية برس').slice(0, 42),
+      style: badge.style === 'breaking' ? 'breaking' : 'editorial',
       x: Number.isFinite(Number(badge.x)) ? Number(badge.x) : 0.92,
-      y: Number.isFinite(Number(badge.y)) ? Number(badge.y) : 0.08,
+      y: Number.isFinite(Number(badge.y)) ? Number(badge.y) : 0.065,
       align: allowedAlign.has(badge.align) ? badge.align : 'right',
     },
     headline: {
       x: Number.isFinite(Number(headline.x)) ? Number(headline.x) : 0.92,
-      y: Number.isFinite(Number(headline.y)) ? Number(headline.y) : 0.65,
+      y: Number.isFinite(Number(headline.y)) ? Number(headline.y) : 0.62,
       maxWidth: Math.max(0.4, Math.min(0.94, Number(headline.maxWidth) || 0.84)),
       align: allowedAlign.has(headline.align) ? headline.align : 'right',
       fontFamily: String(headline.fontFamily || 'Alexandria'),
@@ -697,7 +706,7 @@ export async function listStudioTemplates() {
       }
     }
   } catch {
-    // في حال عدم توفر الشبكة أو عدم إنشاء المجموعة بعد، نعرض القوالب المدمجة بسلاسة
+    // عند عدم توفر الشبكة أو قبل إضافة قوالب سحابية تُعرض القوالب المدمجة بسلاسة
   }
 
   const combined = [...customList, ...BUILTIN_TEMPLATES.map((t) => ({ ...t }))].map((tpl) => {
@@ -757,7 +766,7 @@ export async function deleteCustomTemplate(templateId) {
 }
 
 // =============================================================================
-// 5. محرك الرسم الحي عالي الدقة على HTML5 Canvas (أدوات المونتاج الكاملة)
+// 5. محرك الرسم الحي عالي الدقة على HTML5 Canvas (شارة عاجل فخمة + هوية نقية)
 // =============================================================================
 
 function loadImageCached(src) {
@@ -788,6 +797,18 @@ function loadImageCached(src) {
 
     img.src = src;
   });
+}
+
+/**
+ * توليد درجة أغمق أو أفتح من أي لون Hex لصناعة تدرّج فخم ومتناغم تلقائياً.
+ */
+function shiftHexColor(hex, factor = 0.72) {
+  const clean = String(hex || '').trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#880d25';
+  const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+  return `rgb(${r}, ${g}, ${b})`;
 }
 
 function drawRoundedRectPath(ctx, x, y, w, h, r) {
@@ -856,20 +877,172 @@ function wrapArabicLines(ctx, text, maxWidth, maxLines = 4) {
 }
 
 /**
+ * استخلاص اسم الهوية النظيف للعرض في شريط القالب (حجرية برس فقط دون أي هوية أخرى).
+ */
+function resolveCleanPublicBrandName() {
+  const branding = getState().settings?.branding || {};
+  const customPublic = String(branding.publicBrandName || branding.templateBrandName || '').trim();
+  return customPublic || ORG_INFO.defaultAuthorName;
+}
+
+/**
+ * استخلاص شعار أو جملة فرعية اختيارية لشريط القالب فقط إذا أضافتها الإدارة يدوياً.
+ */
+function resolveOptionalBrandTagline() {
+  const branding = getState().settings?.branding || {};
+  return String(branding.templateBrandTagline || '').trim();
+}
+
+/**
+ * رسم شارة فخمة وبارزة بطراز نشرات الأخبار (كبيرة ومهيبة لـ «عاجل» وأنيقة لبقية الشارات).
+ */
+function drawLuxuryBadge(
+  ctx,
+  {
+    W,
+    H,
+    tpl,
+    badgeText,
+    accent,
+    badgeTextColor,
+    fontFamilyStack,
+    align,
+  }
+) {
+  const isBreakingStyle =
+    tpl.badge?.style === 'breaking' ||
+    tpl.category === 'عاجل' ||
+    /(عاجل|طارئ|هام|مباشر|الآن|فوري)/.test(badgeText);
+
+  ctx.save();
+  ctx.direction = 'rtl';
+
+  const badgeFontSize = isBreakingStyle ? 44 : 34;
+  ctx.font = `800 ${badgeFontSize}px ${fontFamilyStack}`;
+  const textWidth = ctx.measureText(badgeText).width;
+
+  const dotSpace = isBreakingStyle ? 44 : 26;
+  const padStart = isBreakingStyle ? 34 : 28;
+  const padEnd = isBreakingStyle ? 36 : 30;
+  const minW = isBreakingStyle ? 228 : 176;
+  const pillW = Math.min(W * 0.82, Math.max(minW, textWidth + dotSpace + padStart + padEnd));
+  const pillH = isBreakingStyle ? 82 : 66;
+  const radius = isBreakingStyle ? 22 : 18;
+
+  const badgeY = Math.round(H * (Number(tpl.badge?.y) || 0.065));
+  let pillX;
+  if (align === 'center') {
+    pillX = Math.round((W - pillW) / 2);
+  } else if (align === 'left') {
+    pillX = Math.round(W * 0.08);
+  } else {
+    pillX = Math.round(W * (Number(tpl.badge?.x) || 0.92) - pillW);
+  }
+
+  // ضمان بقاء الشارة داخل حدود التصميم بأمان
+  pillX = Math.max(36, Math.min(W - pillW - 36, pillX));
+
+  // 1) الظل العميق والتدرج اللوني الفخم
+  const badgeGrad = ctx.createLinearGradient(pillX, badgeY, pillX + pillW, badgeY + pillH);
+  badgeGrad.addColorStop(0, shiftHexColor(accent, 1.14));
+  badgeGrad.addColorStop(0.52, accent);
+  badgeGrad.addColorStop(1, shiftHexColor(accent, 0.62));
+
+  ctx.save();
+  ctx.shadowColor = isBreakingStyle ? 'rgba(0, 0, 0, 0.42)' : 'rgba(0, 0, 0, 0.28)';
+  ctx.shadowBlur = isBreakingStyle ? 28 : 20;
+  ctx.shadowOffsetY = isBreakingStyle ? 10 : 7;
+  drawRoundedRectPath(ctx, pillX, badgeY, pillW, pillH, radius);
+  ctx.fillStyle = badgeGrad;
+  ctx.fill();
+  ctx.restore();
+
+  // 2) لمعة زجاجية علوية ناعمة داخل الشارة (Glass Specular Highlight)
+  ctx.save();
+  drawRoundedRectPath(ctx, pillX, badgeY, pillW, pillH, radius);
+  ctx.clip();
+  const glossGrad = ctx.createLinearGradient(0, badgeY, 0, badgeY + pillH * 0.55);
+  glossGrad.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+  glossGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = glossGrad;
+  ctx.fillRect(pillX, badgeY, pillW, pillH * 0.55);
+
+  // شريط زخرفي جانبي مشرق على الحافة اليمنى لإبراز طابع «عاجل»
+  if (isBreakingStyle) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillRect(pillX + pillW - 9, badgeY, 9, pillH);
+  }
+  ctx.restore();
+
+  // 3) إطار خارجي رفيع حاد يزيد الفخامة
+  ctx.save();
+  drawRoundedRectPath(ctx, pillX, badgeY, pillW, pillH, radius);
+  ctx.lineWidth = isBreakingStyle ? 2.5 : 1.8;
+  ctx.strokeStyle = isBreakingStyle ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 255, 255, 0.32)';
+  ctx.stroke();
+  ctx.restore();
+
+  // 4) نقطة النبض المضيئة على يمين النص + نص الشارة البارز
+  const centerY = badgeY + pillH / 2;
+  const dotX = pillX + pillW - (isBreakingStyle ? 34 : 26);
+
+  if (isBreakingStyle) {
+    // هالة نبض مزدوجة بيضاء
+    ctx.beginPath();
+    ctx.arc(dotX, centerY, 15, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(dotX, centerY, 10, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(dotX, centerY, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(dotX, centerY, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fill();
+  }
+
+  // نص الشارة بوضوح عالٍ وظل خفيف
+  const textAreaRight = dotX - (isBreakingStyle ? 22 : 16);
+  const textAreaLeft = pillX + padEnd * 0.65;
+  const textCenterX = (textAreaLeft + textAreaRight) / 2;
+  const maxInnerTextW = Math.max(80, textAreaRight - textAreaLeft);
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = badgeTextColor || '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, textCenterX, centerY + 2, maxInnerTextW);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+/**
  * استخراج الإعدادات الافتراضية القابلة للتعديل لقالب معيّن (لربط أزرار وشرائط المونتاج).
  */
 export function buildDefaultEditorStateForTemplate(template, { title = '', source = '' } = {}) {
   const tpl = template || BUILTIN_TEMPLATES[0];
   return {
     headlineText: String(title || '').trim(),
-    badgeText: tpl.badge?.defaultText || tpl.category || 'حجرية برس',
+    badgeText: tpl.badge?.defaultText || tpl.category || 'عاجل',
     subtitleText: String(source || tpl.subtitle?.defaultText || ORG_INFO.defaultAuthorName).trim(),
     fontFamily: tpl.headline?.fontFamily || 'Alexandria',
     fontSize: Number(tpl.headline?.fontSize) || 56,
-    textYPercent: Math.round((Number(tpl.headline?.y) || 0.65) * 100),
+    textYPercent: Math.round((Number(tpl.headline?.y) || 0.62) * 100),
     textAlign: tpl.headline?.align || 'right',
     textColor: tpl.theme?.textColor || '#ffffff',
-    accentColor: tpl.theme?.accent || '#e11d48',
+    accentColor: tpl.theme?.accent || '#d91b3e',
     photoFrame: tpl.photo?.mode || 'full',
     photoScale: 100,
     photoOffsetX: 0,
@@ -897,19 +1070,19 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   if (!ctx) return;
 
   const theme = tpl.theme || {};
-  const accent = editorState.accentColor || theme.accent || '#e11d48';
+  const accent = editorState.accentColor || theme.accent || '#d91b3e';
   const textColor = editorState.textColor || theme.textColor || '#ffffff';
   const subtitleColor = theme.subtitleColor || textColor;
   const frameMode = editorState.photoFrame || tpl.photo?.mode || 'full';
   const overlayAlpha = Math.max(
     0,
-    Math.min(1, (Number(editorState.overlayOpacity ?? (tpl.photo?.overlayOpacity ?? 0.72) * 100)) / 100)
+    Math.min(1, Number(editorState.overlayOpacity ?? (tpl.photo?.overlayOpacity ?? 0.72) * 100) / 100)
   );
 
   // 1) الخلفية المتدرجة الأساسية
   const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, theme.background || '#190b12');
-  bgGrad.addColorStop(1, theme.backgroundEnd || theme.background || '#4c0519');
+  bgGrad.addColorStop(0, theme.background || '#16080f');
+  bgGrad.addColorStop(1, theme.backgroundEnd || theme.background || '#470618');
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
@@ -931,9 +1104,9 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   let photoBox = { x: 0, y: 0, w: W, h: H, radius: 0, isCircle: false, borderWidth: 0 };
 
   if (frameMode === 'circle') {
-    const size = Math.round(W * (tpl.photo?.mode === 'circle' ? tpl.photo.w || 0.34 : 0.34));
+    const size = Math.round(W * (tpl.photo?.mode === 'circle' ? tpl.photo.w || 0.32 : 0.32));
     const cx = Math.round(W * (tpl.photo?.mode === 'circle' ? tpl.photo.x || 0.5 : 0.5));
-    const cy = Math.round(H * (tpl.photo?.mode === 'circle' ? tpl.photo.y || 0.25 : 0.25));
+    const cy = Math.round(H * (tpl.photo?.mode === 'circle' ? tpl.photo.y || 0.22 : 0.22));
     photoBox = {
       x: cx - size / 2,
       y: cy - size / 2,
@@ -946,10 +1119,10 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   } else if (frameMode === 'top-card') {
     photoBox = {
       x: Math.round(W * 0.05),
-      y: Math.round(H * 0.05),
+      y: Math.round(H * 0.045),
       w: Math.round(W * 0.9),
-      h: Math.round(H * 0.49),
-      radius: 36,
+      h: Math.round(H * 0.46),
+      radius: 34,
       isCircle: false,
       borderWidth: 2,
     };
@@ -988,7 +1161,6 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     if (photoImg) {
       drawPhotoCover(ctx, photoImg, photoBox.x, photoBox.y, photoBox.w, photoBox.h, scale, offX, offY);
     } else if (frameMode === 'circle' || frameMode === 'top-card') {
-      // خلفية بديلة أنيقة داخل الإطار قبل اختيار الصورة
       const phGrad = ctx.createLinearGradient(
         photoBox.x,
         photoBox.y,
@@ -1001,14 +1173,18 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
     }
 
-    // طبقة التدرج/التعتيم لحماية وضوح النص فوق الصورة
     const overlayStyle = tpl.photo?.overlayStyle || 'bottom-gradient';
     if (overlayAlpha > 0 && frameMode !== 'circle') {
       if (overlayStyle === 'full-tint') {
         ctx.fillStyle = `rgba(18, 10, 16, ${overlayAlpha.toFixed(2)})`;
         ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
       } else if (overlayStyle !== 'none') {
-        const ovGrad = ctx.createLinearGradient(0, photoBox.y + photoBox.h * 0.22, 0, photoBox.y + photoBox.h);
+        const ovGrad = ctx.createLinearGradient(
+          0,
+          photoBox.y + photoBox.h * 0.22,
+          0,
+          photoBox.y + photoBox.h
+        );
         ovGrad.addColorStop(0, 'rgba(15, 8, 14, 0.04)');
         ovGrad.addColorStop(0.55, `rgba(15, 8, 14, ${(overlayAlpha * 0.58).toFixed(2)})`);
         ovGrad.addColorStop(1, `rgba(15, 8, 14, ${Math.min(0.95, overlayAlpha + 0.14).toFixed(2)})`);
@@ -1018,7 +1194,6 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     }
     ctx.restore();
 
-    // رسم الإطار الخارجي للصورة (الدائري أو المنحني)
     if (photoBox.borderWidth > 0) {
       ctx.save();
       ctx.lineWidth = photoBox.borderWidth;
@@ -1041,7 +1216,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     }
   }
 
-  // 3) رسم الشارة (مثل: عاجل / تصريح خاص / تقرير خاص)
+  // 3) رسم الشارة الفخمة البارزة (عاجل / تصريح / تقرير / حسب التخصيص)
   const fontsList = getAvailableTemplateFonts();
   const selectedFontObj =
     fontsList.find((f) => f.id === editorState.fontFamily) || fontsList[0];
@@ -1049,41 +1224,19 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
 
   const showBadge = editorState.showBadge !== false;
   const badgeText = String(editorState.badgeText || '').trim();
+  const textAlign = editorState.textAlign || tpl.headline?.align || 'right';
 
   if (showBadge && badgeText) {
-    ctx.save();
-    ctx.direction = 'rtl';
-    const badgeFontSize = 28;
-    ctx.font = `800 ${badgeFontSize}px ${fontFamilyStack}`;
-    const textMetrics = ctx.measureText(badgeText);
-    const padX = 28;
-    const pillW = Math.min(W * 0.72, Math.max(120, textMetrics.width + padX * 2));
-    const pillH = 54;
-
-    const badgeAlign = editorState.textAlign || tpl.badge?.align || 'right';
-    const badgeY = Math.round(H * (Number(tpl.badge?.y) || 0.08));
-    let pillX;
-    if (badgeAlign === 'center') {
-      pillX = Math.round((W - pillW) / 2);
-    } else if (badgeAlign === 'left') {
-      pillX = Math.round(W * 0.08);
-    } else {
-      pillX = Math.round(W * (Number(tpl.badge?.x) || 0.92) - pillW);
-    }
-
-    drawRoundedRectPath(ctx, pillX, badgeY, pillW, pillH, 16);
-    ctx.fillStyle = accent;
-    ctx.shadowColor = 'rgba(0,0,0,0.22)';
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetY = 6;
-    ctx.fill();
-
-    ctx.shadowColor = 'transparent';
-    ctx.fillStyle = theme.badgeText || '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(badgeText, pillX + pillW / 2, badgeY + pillH / 2 + 1);
-    ctx.restore();
+    drawLuxuryBadge(ctx, {
+      W,
+      H,
+      tpl,
+      badgeText,
+      accent,
+      badgeTextColor: theme.badgeText || '#ffffff',
+      fontFamilyStack,
+      align: editorState.textAlign || tpl.badge?.align || 'right',
+    });
   }
 
   // 4) رسم العنوان الرئيسي بتحكم كامل (الموضع، الحجم، المحاذاة، الخط، واللون)
@@ -1091,9 +1244,8 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     String(editorState.headlineText || '').trim() || 'اكتب عنوان الخبر ليظهر هنا مباشرة';
   const fontSize = Math.max(26, Math.min(96, Number(editorState.fontSize) || 56));
   const lineHeightPx = Math.round(fontSize * (Number(tpl.headline?.lineHeight) || 1.38));
-  const textAlign = editorState.textAlign || tpl.headline?.align || 'right';
   const maxTextW = Math.round(W * (Number(tpl.headline?.maxWidth) || 0.84));
-  const startY = Math.round((Math.max(12, Math.min(84, Number(editorState.textYPercent) || 65)) / 100) * H);
+  const startY = Math.round((Math.max(12, Math.min(84, Number(editorState.textYPercent) || 62)) / 100) * H);
 
   ctx.save();
   ctx.direction = 'rtl';
@@ -1111,15 +1263,14 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   // شريط قرمزي جانبي أنيق بجانب العنوان في القوالب ذات المحاذاة اليمنى
   if (tpl.headline?.accentBar && textAlign === 'right' && lines.length > 0) {
     const barH = Math.max(lineHeightPx, lines.length * lineHeightPx - 8);
-    drawRoundedRectPath(ctx, anchorX + 18, startY + 6, 9, barH, 5);
+    drawRoundedRectPath(ctx, anchorX + 18, startY + 6, 10, barH, 5);
     ctx.fillStyle = accent;
     ctx.fill();
   }
 
-  // ظل لطيف يحمي وضوح النص الأبيض فوق الصور دون تشويه القوالب البيضاء
   const isLightText = textColor.toLowerCase() === '#ffffff' || textColor.toLowerCase() === '#fff';
   if (isLightText) {
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.44)';
     ctx.shadowBlur = 14;
     ctx.shadowOffsetY = 4;
   }
@@ -1133,8 +1284,9 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   // 5) السطر الثانوي (المصدر أو اسم المتحدث)
   const subtitleText = String(editorState.subtitleText || '').trim();
   if (subtitleText) {
-    const subY = startY + Math.max(1, lines.length) * lineHeightPx + (Number(tpl.subtitle?.yOffset) || 24);
-    if (subY < H - 76) {
+    const subY =
+      startY + Math.max(1, lines.length) * lineHeightPx + (Number(tpl.subtitle?.yOffset) || 24);
+    if (subY < H - 84) {
       ctx.save();
       ctx.direction = 'rtl';
       const subSize = Number(tpl.subtitle?.fontSize) || 26;
@@ -1147,54 +1299,81 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     }
   }
 
-  // 6) شريط الهوية الرسمي في الأسفل (حجرية برس — RAWI-YE.COM)
+  // 6) شريط الهوية الرسمي النقي في الأسفل («حجرية برس» فقط دون أي اسم أو رابط خارجي)
   if (editorState.showBrandBar !== false) {
-    const brandName = getState().settings?.branding?.studioName
-      ? ORG_INFO.defaultAuthorName
-      : ORG_INFO.defaultAuthorName;
+    const brandName = resolveCleanPublicBrandName();
+    const optionalTagline = resolveOptionalBrandTagline();
     const brandStyle = tpl.brandBar?.style || 'strip';
 
     ctx.save();
     ctx.direction = 'rtl';
 
     if (brandStyle === 'strip') {
-      ctx.fillStyle = accent;
-      ctx.fillRect(0, H - 64, W, 64);
+      const stripH = 68;
+      const stripGrad = ctx.createLinearGradient(0, H - stripH, W, H);
+      stripGrad.addColorStop(0, shiftHexColor(accent, 0.72));
+      stripGrad.addColorStop(0.5, accent);
+      stripGrad.addColorStop(1, shiftHexColor(accent, 0.85));
+      ctx.fillStyle = stripGrad;
+      ctx.fillRect(0, H - stripH, W, stripH);
+
+      // خط علوي رفيع أنيق يفصل الشريط عن التصميم
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+      ctx.fillRect(0, H - stripH, W, 2);
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = `800 24px ${fontFamilyStack}`;
+      ctx.font = `800 28px ${fontFamilyStack}`;
       ctx.textBaseline = 'middle';
-      ctx.textAlign = 'right';
-      ctx.fillText(brandName, W - 44, H - 32);
 
-      ctx.font = `700 21px ${fontFamilyStack}`;
-      ctx.textAlign = 'left';
-      ctx.globalAlpha = 0.92;
-      ctx.fillText('hujariyapress.rawi-ye.com', 44, H - 32);
+      if (optionalTagline) {
+        ctx.textAlign = 'right';
+        ctx.fillText(brandName, W - 46, H - stripH / 2 + 1);
+        ctx.font = `700 22px ${fontFamilyStack}`;
+        ctx.textAlign = 'left';
+        ctx.globalAlpha = 0.92;
+        ctx.fillText(optionalTagline, 46, H - stripH / 2 + 1);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(brandName, W / 2, H - stripH / 2 + 1);
+      }
     } else if (brandStyle === 'pill') {
-      const pillW = 330;
-      const pillH = 48;
+      ctx.font = `800 25px ${fontFamilyStack}`;
+      const displayLabel = optionalTagline ? `${brandName}  •  ${optionalTagline}` : brandName;
+      const measuredW = ctx.measureText(displayLabel).width;
+      const pillW = Math.min(W * 0.72, Math.max(220, measuredW + 76));
+      const pillH = 52;
       const pillX = (W - pillW) / 2;
       const pillY = H - 76;
-      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 24);
-      ctx.fillStyle = accent;
+
+      const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
+      pillGrad.addColorStop(0, shiftHexColor(accent, 1.08));
+      pillGrad.addColorStop(1, shiftHexColor(accent, 0.74));
+
+      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 26);
+      ctx.fillStyle = pillGrad;
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = `800 22px ${fontFamilyStack}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${brandName}  •  RAWI-YE`, W / 2, pillY + pillH / 2 + 1);
+      ctx.fillText(displayLabel, W / 2, pillY + pillH / 2 + 1, pillW - 32);
     } else {
       ctx.fillStyle = textColor;
-      ctx.globalAlpha = 0.72;
-      ctx.font = `800 22px ${fontFamilyStack}`;
+      ctx.globalAlpha = 0.82;
+      ctx.font = `800 24px ${fontFamilyStack}`;
       ctx.textBaseline = 'middle';
-      ctx.textAlign = 'right';
-      ctx.fillText(brandName, W - 52, H - 36);
-      ctx.textAlign = 'left';
-      ctx.fillText('RAWI-YE.COM', 52, H - 36);
+      if (optionalTagline) {
+        ctx.textAlign = 'right';
+        ctx.fillText(brandName, W - 52, H - 36);
+        ctx.textAlign = 'left';
+        ctx.font = `700 21px ${fontFamilyStack}`;
+        ctx.fillText(optionalTagline, 52, H - 36);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(brandName, W / 2, H - 36);
+      }
     }
+
     ctx.restore();
   }
 }
@@ -1271,7 +1450,6 @@ export async function shareCanvasImage(
     return { shared: true, downloaded: false };
   }
 
-  // بديل نظيف عند غياب دعم مشاركة الملفات
   await downloadCanvasImage(canvas, baseName);
   return { shared: false, downloaded: true };
 }
