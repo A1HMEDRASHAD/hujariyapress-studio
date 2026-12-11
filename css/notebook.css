@@ -1,515 +1,537 @@
 /* =============================================================================
-   تنسيقات «الدفتر المركّز» للكتابة والنشر السريع — استوديو حجرية برس
-   المرحلة 1 — مضبوط للكتابة المريحة على شاشات الهواتف (384px) وسطح المكتب
-   تمرير موحّد على النافذة الرئيسية فقط — صفر إيموجي
+   تنسيقات «الدفتر الأبيض بملء الشاشة» وخطوات النشر الثلاث — استوديو حجرية برس
+   الخطوة 1: دفتر أبيض حر (Samsung Notes style) + أدوات تنسيق كاملة فوق الشريط
+   الخطوة 2: تفاصيل مختصرة + التقويم الذكي + سرية الكاتب (بلا إعلانات للمحررين)
+   الخطوة 3: بحث ذكي + بطاقات قوالب مربعة منحنية + محرر صورة حي وتحميل ومشاركة
+   صفر إيموجي — تمرير موحّد على النافذة الرئيسية فقط
    ============================================================================= */
 
-.nb-shell {
+.nb-app {
+  min-height: 100dvh;
+  background: #ffffff;
+  color: var(--hp-ink, #1e161d);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding-bottom: 12px;
+}
+
+.nb-app.is-step-details,
+.nb-app.is-step-media {
+  background: linear-gradient(180deg, #ffffff 0%, var(--hp-rose-50, #fff1f2) 100%);
 }
 
 /* =============================================================================
-   1. الشريط العلوي المختصر لحالة المسودة وعدد الكلمات
+   1. الشريط العلوي النحيف للدفتر (سهم الرجوع + العنوان بدون حدود + إجراءات خفيفة)
    ============================================================================= */
 
-.nb-topbar {
-  border-radius: 20px;
-  padding: 12px 14px;
+.nb-top {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(30, 22, 29, 0.06);
+  padding: calc(8px + var(--hp-safe-top, 0px)) 10px 8px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 6px;
+  transition: transform 200ms var(--hp-ease, ease), opacity 180ms ease;
 }
 
-.nb-topbar-info {
-  display: flex;
+.nb-top-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  border: 0;
+  background: transparent;
+  color: var(--hp-ink, #1e161d);
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.nb-top-icon-btn:hover {
+  background: var(--hp-rose-50, #fff1f2);
+  color: var(--hp-crimson, #e11d48);
+}
+
+.nb-top-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.nb-top-icon-btn.is-active {
+  background: var(--hp-rose-100, #ffe4e6);
+  color: var(--hp-crimson, #e11d48);
+}
+
+.nb-top-title-wrap {
+  flex: 1;
   min-width: 0;
-}
-
-.nb-save-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border-radius: var(--hp-radius-pill);
-  font-size: 0.76rem;
-  font-weight: 700;
-  background: var(--hp-rose-50);
-  color: var(--hp-ink-secondary);
-  border: 1px solid var(--hp-glass-border);
-}
-
-.nb-save-pill.is-saved {
-  background: var(--hp-success-bg);
-  color: var(--hp-success);
-  border-color: var(--hp-success-border);
-}
-
-.nb-save-pill.is-dirty {
-  background: var(--hp-warning-bg);
-  color: var(--hp-warning);
-  border-color: var(--hp-warning-border);
-}
-
-.nb-save-pill.is-saving {
-  background: var(--hp-info-bg);
-  color: var(--hp-info);
-  border-color: var(--hp-info-border);
-}
-
-.nb-metrics-strip {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: var(--hp-ink-muted);
-}
-
-.nb-metric-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.nb-topbar-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 
-/* تنبيه وضع المراجعة الإلزامية أو المراسل */
-.nb-governance-notice {
-  border-radius: 16px;
-  padding: 11px 14px;
-  background: var(--hp-warning-bg);
-  border: 1px solid var(--hp-warning-border);
-  color: #92400e;
-  font-size: 0.83rem;
-  font-weight: 700;
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-}
-
-/* شريط سياق التسليم من التغطية الحية أو القضية أو التعديل */
-.nb-context-banner {
-  border-radius: 16px;
-  padding: 10px 14px;
-  background: var(--hp-info-bg);
-  border: 1px solid var(--hp-info-border);
-  color: #075985;
-  font-size: 0.82rem;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-/* =============================================================================
-   2. شبكة الدفتر (عمود واحد مركز على الجوال، وعمودان متوازنان على الشاشات الكبيرة)
-   ============================================================================= */
-
-.nb-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  align-items: start;
-}
-
-.nb-main-col,
-.nb-side-col {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-
-/* =============================================================================
-   3. بطاقة الكتابة الرئيسية (العنوان، المقدمة، شريط التنسيق، والمتن)
-   ============================================================================= */
-
-.nb-editor-card {
-  border-radius: 24px;
-  padding: 18px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.nb-field-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.nb-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.nb-label {
-  font-size: 0.82rem;
-  font-weight: 800;
-  color: var(--hp-ink-secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.nb-label-hint {
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: var(--hp-ink-muted);
-}
-
-.nb-title-input {
+.nb-top-title-input {
   width: 100%;
-  border: 1px solid transparent;
-  border-bottom: 1.5px solid var(--hp-glass-border);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.75);
-  padding: 12px 14px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 6px 4px;
   font-family: var(--hp-font-heading);
-  font-size: 1.24rem;
+  font-size: 1.12rem;
   font-weight: 800;
-  line-height: 1.45;
-  color: var(--hp-ink);
-  resize: none;
-  overflow: hidden;
-  min-height: 58px;
-  transition: border-color var(--hp-dur-fast) ease, background-color var(--hp-dur-fast) ease, box-shadow var(--hp-dur-fast) ease;
+  color: var(--hp-ink, #1e161d);
+  line-height: 1.35;
 }
 
-.nb-title-input:focus {
-  outline: none;
-  background: #ffffff;
-  border-color: var(--hp-crimson);
-  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.1);
+.nb-top-title-input::placeholder {
+  color: #a99aa3;
+  font-weight: 600;
 }
 
-.nb-title-input::placeholder,
-.nb-lead-input::placeholder,
-.nb-body-input::placeholder,
-.nb-input::placeholder {
-  color: #a68f9e;
-  font-weight: 400;
-}
-
-.nb-lead-input {
-  width: 100%;
-  border: 1px solid var(--hp-glass-border);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.78);
-  padding: 11px 14px;
+.nb-top-step-title {
+  font-family: var(--hp-font-heading);
   font-size: 1rem;
-  font-weight: 700;
-  line-height: 1.6;
-  color: var(--hp-ink-secondary);
-  resize: vertical;
-  min-height: 78px;
-  transition: border-color var(--hp-dur-fast) ease, background-color var(--hp-dur-fast) ease, box-shadow var(--hp-dur-fast) ease;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.nb-lead-input:focus {
-  outline: none;
-  background: #ffffff;
-  border-color: var(--hp-crimson);
-  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.1);
-}
-
-/* شريط التنسيق المدمج النظيف (أيقونات Lucide فقط) */
-.nb-toolbar {
+.nb-top-actions {
   display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* مؤشر الخطوات الثلاث النحيف (الكتابة • التفاصيل • الصورة) */
+.nb-step-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px 4px;
+  background: transparent;
+}
+
+.nb-step-pill {
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--hp-ink-muted, #87717f);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 7px;
-  border-radius: 15px;
-  background: var(--hp-rose-50);
-  border: 1px solid var(--hp-glass-border);
-  overflow-x: auto;
-  scrollbar-width: none;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
 }
 
-.nb-toolbar::-webkit-scrollbar {
-  display: none;
+.nb-step-pill.is-current {
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 5px 14px rgba(225, 29, 72, 0.24);
 }
 
-.nb-tool-btn {
+.nb-step-pill.is-done {
+  background: var(--hp-rose-50, #fff1f2);
+  border-color: rgba(225, 29, 72, 0.24);
+  color: var(--hp-crimson, #e11d48);
+}
+
+.nb-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(30, 22, 29, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.nb-step-pill.is-current .nb-step-num {
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+/* شريط حالة مصغّر جداً فوق الورقة البيضاء (لا يأخذ مساحة) */
+.nb-micro-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 18px 2px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #a3959e;
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.nb-micro-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nb-micro-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #cbd5e1;
+}
+
+.nb-micro-dot.is-saved {
+  background: var(--hp-success, #059669);
+}
+
+.nb-micro-dot.is-dirty {
+  background: var(--hp-warning, #d97706);
+}
+
+/* =============================================================================
+   2. الخطوة 1 — الورقة البيضاء الكاملة للكتابة الحرة (Samsung Notes Canvas)
+   ============================================================================= */
+
+.nb-paper-wrap {
+  flex: 1;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 6px 18px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nb-paper-title-area {
+  width: 100%;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  padding: 4px 0 8px;
+  font-family: var(--hp-font-heading);
+  font-size: 1.48rem;
+  font-weight: 800;
+  line-height: 1.42;
+  color: var(--hp-ink, #1e161d);
+  min-height: 48px;
+}
+
+.nb-paper-title-area::placeholder {
+  color: #c2b6be;
+  font-weight: 700;
+}
+
+.nb-paper-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(30, 22, 29, 0.08), transparent);
+  margin: 0 0 6px;
+}
+
+/* محرر النص الغني بملء الشاشة (بدون حدود أو صناديق) */
+.nb-paper-editor {
+  flex: 1;
+  min-height: 58dvh;
+  width: 100%;
+  outline: none;
+  border: 0;
+  background: transparent;
+  font-family: var(--hp-font-body);
+  font-size: var(--nb-editor-font-size, 17px);
+  line-height: 1.9;
+  color: var(--hp-ink, #1e161d);
+  word-break: break-word;
+  white-space: pre-wrap;
+  padding-bottom: 64px;
+}
+
+.nb-paper-editor:empty::before {
+  content: attr(data-placeholder);
+  color: #bfb3bb;
+  pointer-events: none;
+  display: block;
+}
+
+.nb-paper-editor h2 {
+  font-family: var(--hp-font-heading);
+  font-size: 1.32em;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  margin: 14px 0 8px;
+  line-height: 1.4;
+}
+
+.nb-paper-editor h3 {
+  font-family: var(--hp-font-heading);
+  font-size: 1.14em;
+  font-weight: 800;
+  color: var(--hp-crimson, #e11d48);
+  margin: 12px 0 6px;
+}
+
+.nb-paper-editor p,
+.nb-paper-editor div {
+  margin-bottom: 8px;
+}
+
+.nb-paper-editor blockquote {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-inline-start: 3.5px solid var(--hp-crimson, #e11d48);
+  background: var(--hp-rose-50, #fff1f2);
+  border-radius: 10px;
+  color: var(--hp-ink-secondary, #5b4855);
+  font-weight: 700;
+}
+
+.nb-paper-editor ul,
+.nb-paper-editor ol {
+  margin: 8px 0 12px;
+  padding-inline-start: 24px;
+}
+
+.nb-paper-editor li {
+  margin-bottom: 5px;
+}
+
+.nb-paper-editor a {
+  color: var(--hp-crimson, #e11d48);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.nb-paper-editor hr {
+  border: 0;
+  height: 1.5px;
+  background: rgba(225, 29, 72, 0.16);
+  margin: 16px 0;
+}
+
+/* قائمة مهام داخل الدفتر */
+.nb-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.nb-check-item input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 6px;
+  accent-color: var(--hp-crimson, #e11d48);
   flex-shrink: 0;
+  cursor: pointer;
+}
+
+.nb-check-item.is-checked .nb-check-text {
+  text-decoration: line-through;
+  color: #9e8d97;
+}
+
+/* صورة مدرجة داخل متن الدفتر */
+.nb-inline-figure {
+  margin: 14px 0;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(30, 22, 29, 0.08);
+  background: #fafafa;
+}
+
+.nb-inline-figure img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.nb-inline-figure figcaption {
+  padding: 8px 12px;
+  font-size: 0.8rem;
+  color: var(--hp-ink-muted, #87717f);
+}
+
+/* معاينة القراءة السريعة */
+.nb-read-preview {
+  padding: 6px 0 32px;
+  font-size: 1.02rem;
+  line-height: 1.9;
+  color: var(--hp-ink, #1e161d);
+}
+
+/* =============================================================================
+   3. أدوات اللوحة المنبثقة فوق الشريط السفلي المتكيّف (Aa / الخط / الألوان / الإدراج)
+   ============================================================================= */
+
+.nb-pop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nb-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--hp-ink-muted, #87717f);
+}
+
+.nb-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nb-pop-btn {
   min-width: 38px;
   height: 36px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 11px;
-  border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.88);
-  color: var(--hp-ink-secondary);
-  font-size: 0.78rem;
-  font-weight: 700;
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  background: var(--hp-rose-50, #fff1f2);
+  color: var(--hp-ink, #1e161d);
+  font-size: 0.8rem;
+  font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   cursor: pointer;
-  transition:
-    background-color var(--hp-dur-fast) ease,
-    border-color var(--hp-dur-fast) ease,
-    color var(--hp-dur-fast) ease,
-    transform var(--hp-dur-fast) ease;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
 }
 
-.nb-tool-btn:hover {
-  background: #ffffff;
-  border-color: rgba(225, 29, 72, 0.25);
-  color: var(--hp-crimson);
+.nb-pop-btn:active {
+  transform: scale(0.94);
 }
 
-.nb-tool-btn:active {
-  transform: scale(0.95);
+.nb-pop-btn.is-active {
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
+  border-color: transparent;
+  color: #ffffff;
 }
 
-.nb-tool-btn.is-accent {
-  background: var(--hp-rose-100);
-  color: var(--hp-crimson);
-  border-color: rgba(225, 29, 72, 0.2);
+.nb-pop-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.nb-tool-sep {
-  width: 1px;
-  height: 22px;
-  background: var(--hp-glass-border-strong);
-  margin: 0 2px;
-  flex-shrink: 0;
+.nb-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid rgba(30, 22, 29, 0.14);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 130ms ease, border-color 130ms ease;
 }
 
-/* متن الخبر أو التقرير */
-.nb-body-input {
-  width: 100%;
-  border: 1px solid var(--hp-glass-border);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.92);
-  padding: 14px;
-  font-size: 1rem;
-  line-height: 1.85;
-  color: var(--hp-ink);
-  min-height: 280px;
-  resize: vertical;
-  transition: border-color var(--hp-dur-fast) ease, box-shadow var(--hp-dur-fast) ease;
+.nb-swatch:active {
+  transform: scale(0.9);
 }
 
-.nb-body-input:focus {
-  outline: none;
-  background: #ffffff;
-  border-color: var(--hp-crimson);
-  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.1);
-}
-
-/* معاينة سريعة للتنسيق داخل الدفتر */
-.nb-preview-box {
-  border-radius: 16px;
-  padding: 16px;
-  background: #ffffff;
-  border: 1px solid var(--hp-glass-border-strong);
-  font-size: 0.98rem;
-  line-height: 1.85;
-  color: var(--hp-ink);
-}
-
-.nb-preview-box h2,
-.nb-preview-box h3 {
-  color: var(--hp-crimson);
-  margin: 14px 0 8px;
-}
-
-.nb-preview-box p {
-  margin-bottom: 12px;
-}
-
-.nb-preview-box blockquote {
-  margin: 12px 0;
-  padding: 10px 14px;
-  border-inline-start: 3px solid var(--hp-crimson);
-  background: var(--hp-rose-50);
-  border-radius: 10px;
-  color: var(--hp-ink-secondary);
-  font-weight: 700;
-}
-
-.nb-preview-box ul {
-  margin: 10px 0 12px;
-  padding-inline-start: 20px;
-}
-
-.nb-preview-box figure {
-  margin: 14px 0;
-  border-radius: 14px;
-  overflow: hidden;
-  border: 1px solid var(--hp-glass-border);
-  background: var(--hp-rose-50);
-}
-
-.nb-preview-box figure img {
-  width: 100%;
-  height: auto;
-}
-
-.nb-preview-box figcaption {
-  padding: 8px 12px;
-  font-size: 0.8rem;
-  color: var(--hp-ink-muted);
+.nb-swatch.is-none {
+  background: linear-gradient(135deg, #ffffff 44%, #e11d48 45%, #e11d48 55%, #ffffff 56%);
 }
 
 /* =============================================================================
-   4. بطاقة الصورة البارزة (الضغط والرفع الذكي إلى R2)
+   4. الخطوة 2 — شاشة التفاصيل المبسّطة والتقويم الذكي
    ============================================================================= */
+
+.nb-step-body {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 12px 14px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 
 .nb-card {
   border-radius: 22px;
   padding: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(225, 29, 72, 0.13);
+  box-shadow: 0 8px 24px rgba(225, 29, 72, 0.06);
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.nb-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .nb-card-title {
-  font-size: 0.96rem;
+  font-family: var(--hp-font-heading);
+  font-size: 0.94rem;
   font-weight: 800;
-  color: var(--hp-ink);
+  color: var(--hp-ink, #1e161d);
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .nb-card-title .hp-icon {
-  color: var(--hp-crimson);
+  color: var(--hp-crimson, #e11d48);
 }
 
-.nb-upload-zone {
-  position: relative;
-  border: 1.8px dashed rgba(225, 29, 72, 0.34);
-  border-radius: 18px;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), var(--hp-rose-50));
-  padding: 22px 14px;
-  text-align: center;
-  cursor: pointer;
+.nb-field {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transition: border-color var(--hp-dur-fast) ease, background-color var(--hp-dur-fast) ease, transform var(--hp-dur-fast) ease;
+  gap: 6px;
 }
 
-.nb-upload-zone:hover {
-  border-color: var(--hp-crimson);
-  background: var(--hp-rose-50);
-}
-
-.nb-upload-zone:active {
-  transform: scale(0.99);
-}
-
-.nb-upload-zone.is-busy {
-  pointer-events: none;
-  opacity: 0.8;
-}
-
-.nb-upload-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 15px;
-  background: var(--hp-rose-100);
-  color: var(--hp-crimson);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.nb-upload-title {
-  font-size: 0.9rem;
+.nb-label {
+  font-size: 0.8rem;
   font-weight: 800;
-  color: var(--hp-ink);
-}
-
-.nb-upload-sub {
-  font-size: 0.76rem;
-  color: var(--hp-ink-muted);
-}
-
-.nb-cover-preview {
-  position: relative;
-  border-radius: 16px;
-  overflow: hidden;
-  border: 1px solid var(--hp-glass-border-strong);
-  background: var(--hp-rose-50);
-}
-
-.nb-cover-preview img {
-  width: 100%;
-  max-height: 260px;
-  object-fit: cover;
-}
-
-.nb-cover-meta-bar {
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.94);
-  border-top: 1px solid var(--hp-glass-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 0.74rem;
-  color: var(--hp-ink-muted);
-}
-
-.nb-cover-actions {
-  display: flex;
+  color: var(--hp-ink-secondary, #5b4855);
+  display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-/* =============================================================================
-   5. حقول البيانات التحريرية، المصادر السريعة، الوسوم، ومفاتيح التبديل
-   ============================================================================= */
-
 .nb-input,
-.nb-select {
+.nb-select,
+.nb-textarea {
   width: 100%;
   min-height: 44px;
-  border-radius: 13px;
-  border: 1px solid var(--hp-glass-border-strong);
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: 14px;
+  border: 1px solid rgba(225, 29, 72, 0.18);
+  background: #ffffff;
   padding: 10px 12px;
+  font-family: var(--hp-font-body);
   font-size: 1rem;
-  color: var(--hp-ink);
-  transition: border-color var(--hp-dur-fast) ease, box-shadow var(--hp-dur-fast) ease;
+  color: var(--hp-ink, #1e161d);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.nb-textarea {
+  min-height: 76px;
+  resize: vertical;
+  line-height: 1.65;
 }
 
 .nb-input:focus,
-.nb-select:focus {
+.nb-select:focus,
+.nb-textarea:focus {
   outline: none;
-  background: #ffffff;
-  border-color: var(--hp-crimson);
+  border-color: var(--hp-crimson, #e11d48);
   box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.1);
 }
 
@@ -523,25 +545,27 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 4px;
 }
 
 .nb-chip-btn {
-  border: 1px solid var(--hp-glass-border);
-  border-radius: var(--hp-radius-pill);
-  background: var(--hp-rose-50);
-  color: var(--hp-ink-secondary);
-  padding: 5px 10px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  border-radius: 999px;
+  background: var(--hp-rose-50, #fff1f2);
+  color: var(--hp-ink-secondary, #5b4855);
+  padding: 5px 11px;
   font-size: 0.75rem;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color var(--hp-dur-fast) ease, color var(--hp-dur-fast) ease, border-color var(--hp-dur-fast) ease;
 }
 
 .nb-chip-btn:hover {
-  background: var(--hp-rose-100);
-  border-color: rgba(225, 29, 72, 0.3);
-  color: var(--hp-crimson);
+  background: var(--hp-rose-100, #ffe4e6);
+  color: var(--hp-crimson, #e11d48);
+}
+
+.nb-tag-row {
+  display: flex;
+  gap: 8px;
 }
 
 .nb-tag-pill {
@@ -549,10 +573,9 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border-radius: var(--hp-radius-pill);
-  background: var(--hp-rose-100);
-  color: var(--hp-crimson);
-  border: 1px solid rgba(225, 29, 72, 0.22);
+  border-radius: 999px;
+  background: var(--hp-rose-100, #ffe4e6);
+  color: var(--hp-crimson, #e11d48);
   font-size: 0.78rem;
   font-weight: 700;
 }
@@ -564,52 +587,84 @@
   padding: 0;
   cursor: pointer;
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.nb-tag-input-row {
+/* زر التقويم الذكي (بديل حقل المتصفح التقليدي) */
+.nb-cal-trigger {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 15px;
+  border: 1px solid rgba(225, 29, 72, 0.2);
+  background: linear-gradient(135deg, #ffffff 0%, var(--hp-rose-50, #fff1f2) 100%);
+  padding: 10px 14px;
   display: flex;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: right;
+  color: var(--hp-ink, #1e161d);
+  transition: border-color 150ms ease, transform 120ms ease;
 }
 
-/* مفتاح التبديل الزجاجي (Switch) لسرية اسم الكاتب والعاجل والرعاية */
+.nb-cal-trigger:active {
+  transform: scale(0.99);
+}
+
+.nb-cal-trigger.is-scheduled {
+  border-color: var(--hp-crimson, #e11d48);
+  background: var(--hp-rose-50, #fff1f2);
+}
+
+.nb-cal-trigger-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.nb-cal-trigger-label {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+}
+
+.nb-cal-trigger-sub {
+  font-size: 0.74rem;
+  color: var(--hp-ink-muted, #87717f);
+}
+
+/* مفاتيح التبديل الزجاجية */
 .nb-switch-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 11px 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.76);
-  border: 1px solid var(--hp-glass-border);
+  border-radius: 15px;
+  background: rgba(255, 241, 242, 0.45);
+  border: 1px solid rgba(225, 29, 72, 0.12);
 }
 
 .nb-switch-row.is-highlighted {
-  background: var(--hp-rose-50);
-  border-color: rgba(225, 29, 72, 0.28);
-}
-
-.nb-switch-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  background: var(--hp-rose-50, #fff1f2);
+  border-color: rgba(225, 29, 72, 0.3);
 }
 
 .nb-switch-title {
   font-size: 0.86rem;
   font-weight: 800;
-  color: var(--hp-ink);
+  color: var(--hp-ink, #1e161d);
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
 .nb-switch-desc {
-  font-size: 0.75rem;
-  color: var(--hp-ink-muted);
+  font-size: 0.74rem;
+  color: var(--hp-ink-muted, #87717f);
   line-height: 1.45;
+  margin-top: 2px;
 }
 
 .nb-switch {
@@ -617,12 +672,12 @@
   width: 48px;
   height: 28px;
   flex-shrink: 0;
-  border-radius: var(--hp-radius-pill);
+  border-radius: 999px;
   border: 1px solid rgba(225, 29, 72, 0.24);
-  background: rgba(30, 22, 29, 0.12);
+  background: rgba(30, 22, 29, 0.14);
   cursor: pointer;
   padding: 0;
-  transition: background-color 200ms var(--hp-ease), border-color 200ms var(--hp-ease);
+  transition: background-color 180ms ease;
 }
 
 .nb-switch::after {
@@ -635,11 +690,11 @@
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 2px 6px rgba(30, 22, 29, 0.18);
-  transition: transform 220ms var(--hp-magnet-spring);
+  transition: transform 200ms var(--hp-magnet-spring, cubic-bezier(0.34, 1.42, 0.64, 1));
 }
 
 .nb-switch[aria-checked="true"] {
-  background: linear-gradient(135deg, var(--hp-crimson-bright), var(--hp-crimson));
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
   border-color: transparent;
 }
 
@@ -647,99 +702,413 @@
   transform: translateX(-20px);
 }
 
-/* =============================================================================
-   6. شريط إجراءات النشر والحفظ السريع
-   ============================================================================= */
-
-.nb-publish-card {
-  border-radius: 22px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.nb-publish-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.nb-publish-secondary-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-/* قائمة قابلة للطي للإعدادات المتقدمة حتى يبقى الدفتر خفيفاً على الجوال */
-.nb-details {
-  border-radius: 18px;
-  border: 1px solid var(--hp-glass-border);
-  background: rgba(255, 255, 255, 0.72);
+.nb-details-fold {
+  border-radius: 16px;
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  background: rgba(255, 255, 255, 0.82);
   overflow: hidden;
 }
 
-.nb-details summary {
+.nb-details-fold summary {
   list-style: none;
   cursor: pointer;
-  padding: 13px 14px;
-  font-size: 0.88rem;
+  padding: 12px 14px;
+  font-size: 0.84rem;
   font-weight: 800;
-  color: var(--hp-ink);
+  color: var(--hp-ink-secondary, #5b4855);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  user-select: none;
 }
 
-.nb-details summary::-webkit-details-marker {
+.nb-details-fold summary::-webkit-details-marker {
   display: none;
 }
 
-.nb-details-body {
-  padding: 0 14px 14px;
+.nb-details-fold-body {
+  padding: 12px 14px 14px;
+  border-top: 1px solid rgba(225, 29, 72, 0.08);
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border-top: 1px solid var(--hp-divider);
-  padding-top: 12px;
 }
 
 /* =============================================================================
-   7. التجاوب مع الشاشات الصغيرة والكبيرة
+   5. الخطوة 3 — الصورة، البحث الذكي، بطاقات القوالب المربعة، ومحرر المونتاج
    ============================================================================= */
 
-@media (max-width: 480px) {
+.nb-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(225, 29, 72, 0.16);
+}
+
+.nb-mode-tab {
+  height: 42px;
+  border-radius: 14px;
+  border: 0;
+  background: transparent;
+  color: var(--hp-ink-secondary, #5b4855);
+  font-family: var(--hp-font-heading);
+  font-size: 0.84rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.nb-mode-tab.is-active {
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(225, 29, 72, 0.25);
+}
+
+/* شريط البحث الذكي في القوالب */
+.nb-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nb-search-icon {
+  position: absolute;
+  inset-inline-start: 13px;
+  color: var(--hp-crimson, #e11d48);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.nb-search-input {
+  width: 100%;
+  height: 46px;
+  border-radius: 16px;
+  border: 1px solid rgba(225, 29, 72, 0.22);
+  background: #ffffff;
+  padding-inline-start: 42px;
+  padding-inline-end: 40px;
+  font-size: 0.95rem;
+  color: var(--hp-ink, #1e161d);
+}
+
+.nb-search-input:focus {
+  outline: none;
+  border-color: var(--hp-crimson, #e11d48);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.11);
+}
+
+.nb-search-clear {
+  position: absolute;
+  inset-inline-end: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--hp-rose-50, #fff1f2);
+  color: var(--hp-crimson, #e11d48);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* صفّ بطاقات القوالب المربعة الأنيقة بزوايا منحنية (واحد جنب واحد) */
+.nb-tpl-rail {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.nb-tpl-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.nb-tpl-card {
+  flex: 0 0 112px;
+  scroll-snap-align: start;
+  border-radius: 20px;
+  border: 2px solid rgba(225, 29, 72, 0.14);
+  background: #ffffff;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  text-align: center;
+  transition:
+    transform 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.nb-tpl-card:active {
+  transform: scale(0.95);
+}
+
+.nb-tpl-card.is-selected {
+  border-color: var(--hp-crimson, #e11d48);
+  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.22);
+  background: var(--hp-rose-50, #fff1f2);
+}
+
+.nb-tpl-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 8px;
+  color: #ffffff;
+}
+
+.nb-tpl-pin-badge {
+  position: absolute;
+  top: 6px;
+  inset-inline-start: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--hp-crimson, #e11d48);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+.nb-tpl-thumb-tag {
+  align-self: flex-start;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(4px);
+}
+
+.nb-tpl-thumb-lines {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nb-tpl-thumb-lines span {
+  display: block;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.nb-tpl-thumb-lines span:last-child {
+  width: 68%;
+  opacity: 0.72;
+}
+
+.nb-tpl-name {
+  font-family: var(--hp-font-heading);
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding: 0 2px 2px;
+}
+
+/* منصة معاينة القالب الحيّة (Canvas عالي الدقة) */
+.nb-canvas-stage {
+  position: relative;
+  width: 100%;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(225, 29, 72, 0.18);
+  background: #18131a;
+  box-shadow: 0 12px 30px rgba(30, 22, 29, 0.14);
+}
+
+.nb-canvas-stage canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.nb-studio-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.nb-studio-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.nb-studio-tab {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  background: #ffffff;
+  color: var(--hp-ink-secondary, #5b4855);
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.nb-studio-tab.is-active {
+  background: var(--hp-rose-100, #ffe4e6);
+  border-color: var(--hp-crimson, #e11d48);
+  color: var(--hp-crimson, #e11d48);
+}
+
+.nb-range-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nb-range-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--hp-ink-secondary, #5b4855);
+}
+
+.nb-range {
+  width: 100%;
+  accent-color: var(--hp-crimson, #e11d48);
+  height: 28px;
+}
+
+/* أزرار التصدير: اعتماد للخبر، تحميل للهاتف، مشاركة فورية */
+.nb-export-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 0.85fr));
+  gap: 8px;
+}
+
+/* منطقة رفع الصورة المباشرة */
+.nb-upload-drop {
+  width: 100%;
+  border: 1.8px dashed rgba(225, 29, 72, 0.34);
+  border-radius: 20px;
+  background: linear-gradient(155deg, #ffffff 0%, var(--hp-rose-50, #fff1f2) 100%);
+  padding: 26px 16px;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.nb-upload-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--hp-rose-100, #ffe4e6);
+  color: var(--hp-crimson, #e11d48);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nb-cover-ready {
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(225, 29, 72, 0.2);
+  background: #ffffff;
+}
+
+.nb-cover-ready img {
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  display: block;
+}
+
+.nb-cover-ready-foot {
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  color: var(--hp-ink-muted, #87717f);
+}
+
+/* بطاقة إشعار المراجعة الإلزامية */
+.nb-governance-pill {
+  border-radius: 16px;
+  padding: 10px 14px;
+  background: var(--hp-warning-bg, #fffbeb);
+  border: 1px solid var(--hp-warning-border, #fde68a);
+  color: #92400e;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* =============================================================================
+   6. التجاوب مع الشاشات الصغيرة جداً وسطح المكتب
+   ============================================================================= */
+
+@media (max-width: 420px) {
+  .nb-paper-wrap {
+    padding: 4px 14px 36px;
+  }
+
+  .nb-paper-title-area {
+    font-size: 1.32rem;
+  }
+
   .nb-two-cols {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .nb-editor-card {
-    padding: 14px 12px;
-    border-radius: 20px;
+  .nb-export-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .nb-title-input {
-    font-size: 1.12rem;
-    padding: 10px 12px;
+  .nb-export-bar > :first-child {
+    grid-column: 1 / -1;
   }
 
-  .nb-body-input {
-    min-height: 240px;
-    padding: 12px;
+  .nb-tpl-card {
+    flex: 0 0 104px;
   }
 }
 
-@media (min-width: 960px) {
-  .nb-grid {
-    grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.95fr);
-    gap: 18px;
-  }
-
-  .nb-side-col {
-    position: sticky;
-    top: 86px;
+@media (min-width: 860px) {
+  .nb-step-body {
+    max-width: 760px;
+    padding: 18px 20px 36px;
   }
 }
 
