@@ -1,0 +1,888 @@
+/* =============================================================================
+   تنسيقات «استوديو مونتاج الصور الاحترافي» — استوديو حجرية برس (Hujariya Press)
+   منصة سحب مباشر باللمس + خطوط إرشاد + فلاتر صور + طبقات عناوين متعددة + شعار مستقل
+   هوية نهارية زجاجية قرمزية — صفر إيموجي — تمرير موحّد على النافذة الرئيسية فقط
+   ============================================================================= */
+
+.ds-app {
+  min-height: 100dvh;
+  background: linear-gradient(180deg, #ffffff 0%, var(--hp-rose-50, #fff1f2) 100%);
+  color: var(--hp-ink, #1e161d);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 26px;
+}
+
+/* =============================================================================
+   1. الشريط العلوي الاحترافي للاستوديو (تراجع/إعادة، شبكة، سحب خبر، مشاريع، قوالب)
+   ============================================================================= */
+
+.ds-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 34;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(225, 29, 72, 0.12);
+  padding: calc(7px + var(--hp-safe-top, 0px)) 10px 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ds-topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ds-top-title-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ds-top-title {
+  font-family: var(--hp-font-heading);
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-top-sub {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--hp-crimson, #e11d48);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  background: #ffffff;
+  color: var(--hp-ink, #1e161d);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.ds-icon-btn:hover:not(:disabled) {
+  background: var(--hp-rose-50, #fff1f2);
+  border-color: rgba(225, 29, 72, 0.3);
+  color: var(--hp-crimson, #e11d48);
+}
+
+.ds-icon-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.ds-icon-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.ds-icon-btn.is-active {
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 5px 14px rgba(225, 29, 72, 0.24);
+}
+
+/* =============================================================================
+   2. شبكة العمل (عمود واحد على الجوال + عمودان جنباً إلى جنب على سطح المكتب)
+   ============================================================================= */
+
+.ds-workspace {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 10px 12px 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+/* =============================================================================
+   3. منصة التصميم الحيّة (Canvas Stage) + التثبيت الذكي + السحب المباشر باللمس
+   ============================================================================= */
+
+.ds-stage-column {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ds-stage-column.is-pinned-stage {
+  position: sticky;
+  top: calc(52px + var(--hp-safe-top, 0px));
+  z-index: 22;
+}
+
+.ds-stage-shell {
+  border-radius: 24px;
+  padding: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(225, 29, 72, 0.18);
+  box-shadow:
+    0 14px 34px rgba(30, 22, 29, 0.1),
+    0 2px 8px rgba(225, 29, 72, 0.06);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ds-stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-drag-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--hp-rose-50, #fff1f2);
+  border: 1px solid rgba(225, 29, 72, 0.18);
+  color: var(--hp-crimson, #e11d48);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.ds-stage-mini-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ds-mini-pill-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  background: #ffffff;
+  color: var(--hp-ink-secondary, #5b4855);
+  font-size: 0.72rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.ds-mini-pill-btn.is-active {
+  background: var(--hp-rose-100, #ffe4e6);
+  border-color: var(--hp-crimson, #e11d48);
+  color: var(--hp-crimson, #e11d48);
+}
+
+/* إطار اللوحة القابلة للسحب باللمس */
+.ds-canvas-viewport {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(225, 29, 72, 0.14), transparent 55%),
+    #181118;
+  border: 1px solid rgba(30, 22, 29, 0.12);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.ds-canvas-viewport.is-dragging {
+  cursor: grabbing;
+  box-shadow: 0 0 0 2.5px var(--hp-crimson, #e11d48);
+}
+
+.ds-canvas-viewport canvas {
+  display: block;
+  max-width: 100%;
+  max-height: min(46dvh, 420px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.ds-stage-column.is-pinned-stage .ds-canvas-viewport canvas {
+  max-height: min(35dvh, 300px);
+}
+
+/* شبكة خطوط الإرشاد والمغناطيس المركزي فوق الـ Canvas */
+.ds-guide-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.ds-guide-grid.is-visible {
+  opacity: 1;
+}
+
+.ds-guide-grid::before,
+.ds-guide-grid::after {
+  content: "";
+  position: absolute;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+/* خط المنتصف العمودي */
+.ds-guide-grid::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  border-inline-start: 1px dashed rgba(244, 63, 94, 0.78);
+  background: transparent;
+}
+
+/* خط المنتصف الأفقي */
+.ds-guide-grid::after {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  border-top: 1px dashed rgba(244, 63, 94, 0.78);
+  background: transparent;
+}
+
+.ds-safe-frame {
+  position: absolute;
+  inset: 6%;
+  border: 1px dashed rgba(255, 255, 255, 0.36);
+  border-radius: 10px;
+}
+
+/* مؤشر الإحداثيات الحي أثناء السحب باللمس */
+.ds-drag-coords {
+  position: absolute;
+  bottom: 8px;
+  inset-inline-start: 8px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: rgba(20, 12, 18, 0.8);
+  color: #ffffff;
+  font-family: var(--hp-font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 130ms ease;
+}
+
+.ds-canvas-viewport.is-dragging .ds-drag-coords {
+  opacity: 1;
+}
+
+/* شريط اختيار الطبقة النشطة للسحب المباشر (العنوان / الشارة / الشعار / الصورة / عناوين إضافية) */
+.ds-layer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 1px;
+}
+
+.ds-layer-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-layer-chip {
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  background: #ffffff;
+  color: var(--hp-ink-secondary, #5b4855);
+  font-size: 0.74rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.ds-layer-chip:active {
+  transform: scale(0.94);
+}
+
+.ds-layer-chip.is-active {
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 5px 14px rgba(225, 29, 72, 0.25);
+}
+
+.ds-layer-chip.is-add {
+  background: var(--hp-rose-50, #fff1f2);
+  border-style: dashed;
+  border-color: rgba(225, 29, 72, 0.34);
+  color: var(--hp-crimson, #e11d48);
+}
+
+/* =============================================================================
+   4. عمود أدوات التحرير الاحترافية (التبويبات + البطاقات + الأشرطة)
+   ============================================================================= */
+
+.ds-tools-column {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+}
+
+.ds-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 5px;
+  border-radius: 19px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  box-shadow: 0 6px 18px rgba(30, 22, 29, 0.05);
+}
+
+.ds-tabs-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-tab-btn {
+  flex: 1 0 auto;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 0;
+  background: transparent;
+  color: var(--hp-ink-secondary, #5b4855);
+  font-family: var(--hp-font-heading);
+  font-size: 0.8rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.ds-tab-btn.is-active {
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
+  color: #ffffff;
+  box-shadow: 0 6px 15px rgba(225, 29, 72, 0.24);
+}
+
+.ds-panel {
+  border-radius: 22px;
+  padding: 15px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  box-shadow: 0 8px 24px rgba(30, 22, 29, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.ds-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-panel-title {
+  font-family: var(--hp-font-heading);
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ds-panel-title .hp-icon {
+  color: var(--hp-crimson, #e11d48);
+}
+
+.ds-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--hp-ink-secondary, #5b4855);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-input,
+.ds-select,
+.ds-textarea {
+  width: 100%;
+  min-height: 42px;
+  border-radius: 13px;
+  border: 1px solid rgba(225, 29, 72, 0.18);
+  background: #ffffff;
+  padding: 9px 12px;
+  font-family: var(--hp-font-body);
+  font-size: 0.96rem;
+  color: var(--hp-ink, #1e161d);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ds-textarea {
+  min-height: 68px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.ds-input:focus,
+.ds-select:focus,
+.ds-textarea:focus {
+  outline: none;
+  border-color: var(--hp-crimson, #e11d48);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.1);
+}
+
+.ds-two-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* أشرطة السحب الاحترافية (Sliders) */
+.ds-range-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ds-range-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--hp-ink-secondary, #5b4855);
+}
+
+.ds-range-val {
+  font-family: var(--hp-font-mono);
+  font-size: 0.74rem;
+  color: var(--hp-crimson, #e11d48);
+}
+
+.ds-range {
+  width: 100%;
+  accent-color: var(--hp-crimson, #e11d48);
+  height: 26px;
+}
+
+/* رقائق الخيارات والألوان */
+.ds-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ds-chip {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  background: var(--hp-rose-50, #fff1f2);
+  color: var(--hp-ink-secondary, #5b4855);
+  font-size: 0.76rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.ds-chip:active {
+  transform: scale(0.95);
+}
+
+.ds-chip.is-active {
+  background: linear-gradient(135deg, var(--hp-crimson-bright, #f43f5e), var(--hp-crimson, #e11d48));
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.ds-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgba(30, 22, 29, 0.16);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 130ms ease, border-color 130ms ease;
+}
+
+.ds-swatch.is-active {
+  border-color: var(--hp-crimson, #e11d48);
+  transform: scale(1.12);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.16);
+}
+
+.ds-swatch.is-none {
+  background: linear-gradient(135deg, #ffffff 44%, #e11d48 45%, #e11d48 55%, #ffffff 56%);
+}
+
+.ds-color-picker {
+  width: 34px;
+  height: 30px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid rgba(225, 29, 72, 0.24);
+  background: #ffffff;
+  cursor: pointer;
+}
+
+/* =============================================================================
+   5. القوالب المربعة + البحث الذكي + فلاتر الصور السريعة + مدير العناوين المتعددة
+   ============================================================================= */
+
+.ds-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ds-search-icon {
+  position: absolute;
+  inset-inline-start: 12px;
+  color: var(--hp-crimson, #e11d48);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.ds-search-input {
+  width: 100%;
+  height: 44px;
+  border-radius: 15px;
+  border: 1px solid rgba(225, 29, 72, 0.2);
+  background: #ffffff;
+  padding-inline-start: 40px;
+  padding-inline-end: 38px;
+  font-size: 0.92rem;
+  color: var(--hp-ink, #1e161d);
+}
+
+.ds-search-input:focus {
+  outline: none;
+  border-color: var(--hp-crimson, #e11d48);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.1);
+}
+
+.ds-search-clear {
+  position: absolute;
+  inset-inline-end: 7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--hp-rose-50, #fff1f2);
+  color: var(--hp-crimson, #e11d48);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* صف بطاقات القوالب المربعة بزوايا منحنية */
+.ds-tpl-rail {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.ds-tpl-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-tpl-card {
+  flex: 0 0 108px;
+  scroll-snap-align: start;
+  border-radius: 20px;
+  border: 2px solid rgba(225, 29, 72, 0.14);
+  background: #ffffff;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  text-align: center;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ds-tpl-card:active {
+  transform: scale(0.95);
+}
+
+.ds-tpl-card.is-selected {
+  border-color: var(--hp-crimson, #e11d48);
+  background: var(--hp-rose-50, #fff1f2);
+  box-shadow: 0 8px 18px rgba(225, 29, 72, 0.2);
+}
+
+.ds-tpl-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 7px;
+  color: #ffffff;
+}
+
+.ds-tpl-pin {
+  position: absolute;
+  top: 5px;
+  inset-inline-start: 5px;
+  width: 21px;
+  height: 21px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--hp-crimson, #e11d48);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ds-tpl-tag {
+  align-self: flex-start;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.ds-tpl-lines {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ds-tpl-lines span {
+  display: block;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.ds-tpl-lines span:last-child {
+  width: 65%;
+  opacity: 0.72;
+}
+
+.ds-tpl-name {
+  font-family: var(--hp-font-heading);
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* شريط فلاتر الصور السريعة (Photoshop Presets) */
+.ds-preset-rail {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.ds-preset-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-preset-btn {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  background: #ffffff;
+  color: var(--hp-ink-secondary, #5b4855);
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ds-preset-btn.is-active {
+  background: var(--hp-rose-100, #ffe4e6);
+  border-color: var(--hp-crimson, #e11d48);
+  color: var(--hp-crimson, #e11d48);
+}
+
+/* بطاقة كل عنوان إضافي ضمن العناوين المتعددة */
+.ds-extra-title-card {
+  border-radius: 16px;
+  padding: 11px;
+  background: var(--hp-rose-50, #fff1f2);
+  border: 1px solid rgba(225, 29, 72, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ds-extra-title-card.is-selected {
+  border-color: var(--hp-crimson, #e11d48);
+  box-shadow: 0 6px 16px rgba(225, 29, 72, 0.12);
+}
+
+.ds-extra-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* بطاقات السحب من المنشورات والمشاريع المحفوظة */
+.ds-mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ds-mini-row {
+  border-radius: 15px;
+  padding: 10px 12px;
+  border: 1px solid rgba(225, 29, 72, 0.14);
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ds-mini-row-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ds-mini-row-title {
+  font-family: var(--hp-font-heading);
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-mini-row-meta {
+  font-size: 0.72rem;
+  color: var(--hp-ink-muted, #87717f);
+}
+
+.ds-divider {
+  height: 1px;
+  background: var(--hp-divider, rgba(225, 29, 72, 0.1));
+}
+
+/* =============================================================================
+   6. التجاوب مع الشاشات الصغيرة جداً وسطح المكتب
+   ============================================================================= */
+
+@media (max-width: 420px) {
+  .ds-two-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ds-workspace {
+    padding: 8px 10px 18px;
+  }
+
+  .ds-tpl-card {
+    flex: 0 0 100px;
+  }
+}
+
+@media (min-width: 920px) {
+  .ds-workspace {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: 16px;
+    padding: 14px 18px 24px;
+  }
+
+  .ds-stage-column {
+    position: sticky;
+    top: 66px;
+  }
+
+  .ds-canvas-viewport canvas,
+  .ds-stage-column.is-pinned-stage .ds-canvas-viewport canvas {
+    max-height: min(68dvh, 560px);
+  }
+}
+
+/* === END OF css/designer.css === */
