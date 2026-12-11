@@ -1,71 +1,76 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="أيقونة استوديو حجرية برس">
   <defs>
     
-    <linearGradient id="hpStudioBg" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#fb7185" />
-      <stop offset="48%" stop-color="#f43f5e" />
-      <stop offset="100%" stop-color="#e11d48" />
+    <linearGradient id="hpCrimsonBg" x1="40" y1="24" x2="472" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d91b3e" />
+      <stop offset="52%" stop-color="#b31231" />
+      <stop offset="100%" stop-color="#7a0920" />
     </linearGradient>
 
     
-    <radialGradient id="hpStudioGlow" cx="30%" cy="22%" r="65%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34" />
-      <stop offset="55%" stop-color="#ffe4e6" stop-opacity="0.1" />
-      <stop offset="100%" stop-color="#e11d48" stop-opacity="0" />
+    <radialGradient id="hpCrimsonGlow" cx="26%" cy="20%" r="64%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="58%" stop-color="#d91b3e" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#7a0920" stop-opacity="0" />
     </radialGradient>
 
     
-    <linearGradient id="hpGlassCard" x1="96" y1="84" x2="416" y2="428" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24" />
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08" />
+    <linearGradient id="hpGlassCard" x1="88" y1="80" x2="424" y2="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06" />
+    </linearGradient>
+
+    <linearGradient id="hpGlassStroke" x1="88" y1="80" x2="424" y2="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.46" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.14" />
     </linearGradient>
 
     
-    <linearGradient id="hpGlassStroke" x1="96" y1="84" x2="416" y2="428" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.58" />
-      <stop offset="100%" stop-color="#ffe4e6" stop-opacity="0.22" />
-    </linearGradient>
+    <filter id="hpIconShadow" x="-18%" y="-18%" width="136%" height="136%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#450412" flood-opacity="0.38" />
+    </filter>
 
     
-    <filter id="hpSoftShadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#9f1239" flood-opacity="0.28" />
+    <filter id="hpPenShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="-4" dy="8" stdDeviation="9" flood-color="#450412" flood-opacity="0.36" />
     </filter>
   </defs>
 
   
-  <rect x="0" y="0" width="512" height="512" fill="url(#hpStudioBg)" />
-  <rect x="0" y="0" width="512" height="512" fill="url(#hpStudioGlow)" />
+  <rect x="0" y="0" width="512" height="512" fill="url(#hpCrimsonBg)" />
+  <rect x="0" y="0" width="512" height="512" fill="url(#hpCrimsonGlow)" />
 
   
-  <rect x="76" y="76" width="360" height="360" rx="92" fill="url(#hpGlassCard)" stroke="url(#hpGlassStroke)" stroke-width="4" />
+  <rect x="68" y="68" width="376" height="376" rx="92" fill="url(#hpGlassCard)" stroke="url(#hpGlassStroke)" stroke-width="4" />
 
   
-  <circle cx="374" cy="138" r="22" fill="#ffe4e6" opacity="0.28" />
-  <circle cx="374" cy="138" r="11" fill="#ffffff" />
+  <g filter="url(#hpIconShadow)">
+    <rect x="122" y="130" width="218" height="256" rx="30" fill="#ffffff" />
+
+    
+    <rect x="208" y="168" width="102" height="22" rx="11" fill="#b31231" />
+    <rect x="152" y="168" width="40" height="40" rx="10" fill="#b31231" opacity="0.2" />
+
+    
+    <rect x="224" y="202" width="86" height="11" rx="5.5" fill="#7a0920" opacity="0.34" />
+
+    
+    <rect x="152" y="236" width="158" height="14" rx="7" fill="#7a0920" opacity="0.26" />
+    <rect x="152" y="266" width="158" height="14" rx="7" fill="#7a0920" opacity="0.26" />
+    <rect x="184" y="296" width="126" height="14" rx="7" fill="#7a0920" opacity="0.26" />
+    <rect x="224" y="326" width="86" height="14" rx="7" fill="#b31231" opacity="0.45" />
+  </g>
 
   
-  <g filter="url(#hpSoftShadow)">
+  <g filter="url(#hpPenShadow)" transform="translate(348 274) rotate(36)">
     
-    <path d="M 342 174 Q 370 214 342 254" fill="none" stroke="#ffe4e6" stroke-width="14" stroke-linecap="round" />
-    <path d="M 372 146 Q 416 214 372 282" fill="none" stroke="#ffe4e6" stroke-opacity="0.72" stroke-width="14" stroke-linecap="round" />
-
+    <rect x="-22" y="-108" width="44" height="144" rx="14" fill="#ffffff" />
     
-    <path d="M 170 174 Q 142 214 170 254" fill="none" stroke="#ffe4e6" stroke-width="14" stroke-linecap="round" />
-    <path d="M 140 146 Q 96 214 140 282" fill="none" stroke="#ffe4e6" stroke-opacity="0.72" stroke-width="14" stroke-linecap="round" />
-
+    <rect x="-22" y="-76" width="44" height="13" fill="#b31231" />
     
-    <rect x="216" y="138" width="80" height="128" rx="40" fill="#ffffff" />
-
+    <path d="M -22 36 L 22 36 L 0 84 Z" fill="#ffffff" />
     
-    <rect x="236" y="176" width="40" height="7" rx="3.5" fill="#e11d48" opacity="0.88" />
-    <rect x="236" y="196" width="40" height="7" rx="3.5" fill="#e11d48" opacity="0.88" />
-    <rect x="236" y="216" width="40" height="7" rx="3.5" fill="#e11d48" opacity="0.88" />
-
-    
-    <path d="M 188 214 C 188 264 216 294 256 294 C 296 294 324 264 324 214" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round" />
-
-    
-    <line x1="256" y1="294" x2="256" y2="348" stroke="#ffffff" stroke-width="18" stroke-linecap="round" />
-    <line x1="204" y1="348" x2="308" y2="348" stroke="#ffffff" stroke-width="18" stroke-linecap="round" />
+    <line x1="0" y1="84" x2="0" y2="50" stroke="#99102b" stroke-width="4.5" stroke-linecap="round" />
+    <circle cx="0" cy="48" r="5.5" fill="#99102b" />
   </g>
 </svg>
