@@ -1,6 +1,7 @@
 // =============================================================================
 // النواة المعزولة والموجّه الرئيسي — استوديو حجرية برس (Hujariya Press)
 // إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر + دعم الشريط السفلي المتكيّف
+// تفعيل المرحلة 1 (الدفتر الأبيض) + المرحلة 2 (المنشورات وغرفة المراجعة واستوديو المنشور)
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
@@ -16,7 +17,6 @@ import {
   ROLE_META,
   STORAGE_KEYS,
   STUDIO_ROUTES,
-  STUDIO_VERSION,
 } from '../config/constants.js';
 import { renderLoginView } from '../views/login.js';
 import { initAuthSystem, logoutStudio } from './auth.js';
@@ -72,16 +72,17 @@ let lastOnlineState = typeof navigator !== 'undefined' ? navigator.onLine !== fa
 let customHeaderRenderer = null;
 let customDockRenderer = null;
 
-// مسارات الوحدات المعتمدة والمبنية فعلياً
-const ROUTE_MODULE_OVERRIDES = Object.freeze({
+// خريطة المسارات المبنية فعلياً (تمنع أي محاولة تحميل لمسار لم تُبنَ مرحلته بعد)
+const BUILT_ROUTE_MODULES = Object.freeze({
   notebook: '../views/notebook/notebook.js',
+  posts: '../views/posts/posts.js',
 });
 
 // المسارات التي تفتح افتراضياً بوضع ملء الشاشة (تُخفي البانر العلوي لصالح مساحة العمل)
 const FULLSCREEN_ROUTES = new Set(['notebook']);
 
 // المرحلة الحالية المكتملة في البناء
-const ACTIVE_BUILT_PHASE = 1;
+const ACTIVE_BUILT_PHASE = 2;
 
 // =============================================================================
 // 1. إدارة وضع ملء الشاشة وإشعار الشريط السفلي المتكيّف
@@ -553,7 +554,7 @@ function renderPhaseHubView(container, routeDef) {
   const activePermsCount = PERMISSION_KEYS.filter((k) => hasPermission(k, state)).length;
   const devMode = isDeveloper(state);
   const rootFlag = isRootUser(state);
-  const isFutureRoute = Boolean(routeDef && routeDef.phase > ACTIVE_BUILT_PHASE);
+  const isFutureRoute = Boolean(routeDef && routeDef.id !== 'dashboard' && !BUILT_ROUTE_MODULES[routeDef.id]);
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:14px;">
@@ -575,23 +576,29 @@ function renderPhaseHubView(container, routeDef) {
               }
             </div>
 
-            <h1 style="font-size:1.28rem;font-weight:800;">
+            <h1 style="font-size:1.24rem;font-weight:800;">
               ${
                 isFutureRoute
-                  ? `قسم «${escapeHtml(routeDef.title)}» قيد التجهيز في المرحلة ${routeDef.phase}`
+                  ? `قسم «${escapeHtml(routeDef.title)}» قيد التجهيز في المرحلة ${routeDef.phase || ACTIVE_BUILT_PHASE + 1}`
                   : `أهلاً ${escapeHtml(staff.displayName || user.displayName || 'بك')} في استوديو حجرية برس`
               }
             </h1>
 
-            <p style="margin-top:6px;font-size:0.9rem;color:var(--hp-ink-secondary);">
-              اضغط زر <strong>+</strong> في الأسفل أو الزر المباشر أدناه لفتح الدفتر الأبيض والبدء بكتابة ونشر الأخبار فوراً.
+            <p style="margin-top:6px;font-size:0.88rem;color:var(--hp-ink-secondary);">
+              استوديو النشر السريع «الدفتر الأبيض» وشاشة المنشورات وغرفة المراجعة جاهزان للعمل الآن.
             </p>
           </div>
 
-          <button type="button" class="hp-btn hp-btn-primary" data-hub-action="open-notebook">
-            ${iconHtml('pen-tool', 'hp-icon')}
-            <span>كتابة خبر جديد</span>
-          </button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-hub-action="open-notebook">
+              ${iconHtml('pen-tool', 'hp-icon hp-icon-sm')}
+              <span>كتابة خبر جديد</span>
+            </button>
+            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-hub-action="open-posts">
+              ${iconHtml('newspaper', 'hp-icon hp-icon-sm')}
+              <span>المنشورات والمراجعة</span>
+            </button>
+          </div>
         </div>
 
         <div class="hp-section-grid">
@@ -659,6 +666,11 @@ function renderPhaseHubView(container, routeDef) {
 
     if (action === 'open-notebook') {
       await navigateTo('notebook');
+      return;
+    }
+
+    if (action === 'open-posts') {
+      await navigateTo('posts');
       return;
     }
 
@@ -775,9 +787,9 @@ function renderIsolatedRouteError(container, routeDef, importError) {
           ${iconHtml('refresh-cw', 'hp-icon')}
           <span>إعادة المحاولة</span>
         </button>
-        <button type="button" class="hp-btn hp-btn-ghost" data-route-err="home">
-          ${iconHtml('pen-tool', 'hp-icon')}
-          <span>العودة للدفتر</span>
+        <button type="button" class="hp-btn hp-btn-ghost" data-route-err="posts">
+          ${iconHtml('newspaper', 'hp-icon')}
+          <span>المنشورات</span>
         </button>
       </div>
     </div>
@@ -793,8 +805,8 @@ function renderIsolatedRouteError(container, routeDef, importError) {
     const action = btn.getAttribute('data-route-err');
     if (action === 'retry') {
       renderCurrentRoute({ forceReload: true, retryBust: true });
-    } else if (action === 'home') {
-      navigateTo('notebook');
+    } else if (action === 'posts') {
+      navigateTo('posts');
     }
   };
 
@@ -881,16 +893,13 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
 
   cleanupActiveView();
 
-  const resolvedModulePath = ROUTE_MODULE_OVERRIDES[routeDef.id] || routeDef.modulePath;
-  const isFutureUnbuiltPhase = Number(routeDef.phase || 0) > ACTIVE_BUILT_PHASE;
-
-  // لا نظهر أي شاشة انتظار إذا كان المسار مستقبلياً؛ وإذا كان مبنياً نحمّله بهدوء
-  if (isFutureUnbuiltPhase) {
+  const builtModulePath = BUILT_ROUTE_MODULES[routeDef.id];
+  if (!builtModulePath) {
     activeCleanup = renderPhaseHubView(mainEl, routeDef);
     return;
   }
 
-  const imported = await safeImport(resolvedModulePath, {
+  const imported = await safeImport(builtModulePath, {
     label: routeDef.title,
     retryBust,
     quietIfMissing: false,
@@ -916,7 +925,7 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
 
   if (!renderFn) {
     activeCleanup = renderIsolatedRouteError(mainEl, routeDef, {
-      path: resolvedModulePath,
+      path: builtModulePath,
       message: 'الملف البرمجي لا يصدّر دالة رسم صالحة.',
     });
     return;
@@ -933,7 +942,7 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
   } catch (err) {
     if (myToken !== activeRenderToken) return;
     activeCleanup = renderIsolatedRouteError(mainEl, routeDef, {
-      path: resolvedModulePath,
+      path: builtModulePath,
       message: err?.message || 'حدث خطأ أثناء فتح الشاشة.',
     });
   }
