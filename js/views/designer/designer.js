@@ -1,7 +1,8 @@
 // =============================================================================
-// شاشة «استوديو مونتاج الصور الاحترافي» — استوديو حجرية برس (Hujariya Press)
-// تحريك ولمس حر داخل الصورة بأي مكان + تكبير بإصبعين + مغناطيس التوسيط + تراجع/إعادة
-// فلاتر صور احترافية + عناوين متعددة حرة + شعار موقع مستقل + سحب خبر جاهز + قوالب JSON
+// شاشة «استوديو التصميم الاحترافي» (نمط PixelLab) — استوديو حجرية برس
+// شاشة ثابتة 100dvh بلا تمرير عمودي + سحب وتكبير وتدوير باللمس + نقر مزدوج للتحرير
+// دعم كامل للشعارات والصور المفرغة (PNG) + خلفية شفافة + أشكال + نصوص متعددة
+// درج الطبقات الجانبي + 5 فئات أدوات أفقية + سحب خبر + مشاريع محلية + قوالب JSON
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
 
@@ -30,6 +31,8 @@ import {
   GEMINI_TEMPLATE_SPEC_PROMPT,
   PHOTO_FILTER_PRESETS,
   buildDefaultEditorStateForTemplate,
+  createExtraImageLayer,
+  createExtraShapeLayer,
   createExtraTitleLayer,
   deleteCustomTemplate,
   downloadCanvasImage,
@@ -42,61 +45,47 @@ import {
   toggleUserPinnedTemplate,
   validateAndNormalizeTemplateJson,
 } from '../../services/templates-service.js';
-import { clearAdaptiveDock, setAdaptiveDock } from '../../shell/dock.js';
+import { clearAdaptiveDock } from '../../shell/dock.js';
 
-const DOCK_ID = 'designer';
 const SAVED_PROJECTS_KEY = 'hp_designer_projects_v1';
-const MAX_HISTORY_STEPS = 35;
-const MAX_SAVED_PROJECTS = 18;
+const MAX_HISTORY_STEPS = 40;
+const MAX_SAVED_PROJECTS = 20;
 
-const TEXT_SWATCHES = Object.freeze([
+const COLOR_SWATCHES = Object.freeze([
   '#ffffff',
   '#1e161d',
-  '#ffe4e6',
-  '#fef08a',
-  '#f43f5e',
-  '#38bdf8',
-]);
-
-const ACCENT_SWATCHES = Object.freeze([
   '#d91b3e',
   '#f43f5e',
+  '#ffe4e6',
+  '#facc15',
   '#0f766e',
   '#1d4ed8',
-  '#b45309',
-  '#1e161d',
+  '#ea580c',
+  '#64748b',
 ]);
 
 const PILL_BG_SWATCHES = Object.freeze([
-  { id: 'none', label: 'بلا', css: '' },
-  { id: 'rgba(20,12,18,0.74)', label: 'داكن', css: 'rgba(20,12,18,0.82)' },
-  { id: 'rgba(217,27,62,0.9)', label: 'قرمزي', css: '#d91b3e' },
-  { id: 'rgba(255,255,255,0.9)', label: 'أبيض', css: '#ffffff' },
-  { id: 'rgba(15,118,110,0.9)', label: 'زمردي', css: '#0f766e' },
-  { id: 'rgba(180,83,9,0.9)', label: 'ذهبي', css: '#b45309' },
+  { id: 'none', css: '' },
+  { id: 'rgba(20,12,18,0.78)', css: '#140c12' },
+  { id: 'rgba(217,27,62,0.92)', css: '#d91b3e' },
+  { id: 'rgba(255,255,255,0.92)', css: '#ffffff' },
+  { id: 'rgba(15,118,110,0.92)', css: '#0f766e' },
+  { id: 'rgba(29,78,216,0.9)', css: '#1d4ed8' },
+  { id: 'rgba(180,83,9,0.92)', css: '#b45309' },
 ]);
 
 const BG_GRADIENT_PRESETS = Object.freeze([
-  { label: 'قرمزي ليلي', start: '#16080f', end: '#470618', text: '#ffffff' },
-  { label: 'نهاري وردي', start: '#ffffff', end: '#ffe4e6', text: '#1e161d' },
-  { label: 'كحلي إخباري', start: '#0f172a', end: '#1e3a8a', text: '#ffffff' },
-  { label: 'زمردي ميداني', start: '#042f2e', end: '#0f766e', text: '#ffffff' },
-  { label: 'فحمي أنيق', start: '#18181b', end: '#3f3f46', text: '#ffffff' },
-  { label: 'رملي دافئ', start: '#fffbeb', end: '#fde68a', text: '#1e161d' },
-]);
-
-const QUICK_POSITIONS = Object.freeze([
-  { label: 'أعلى يمين', x: 88, y: 12 },
-  { label: 'أعلى وسط', x: 50, y: 12 },
-  { label: 'أعلى يسار', x: 12, y: 12 },
-  { label: 'المنتصف', x: 50, y: 50 },
-  { label: 'أسفل يمين', x: 88, y: 74 },
-  { label: 'أسفل وسط', x: 50, y: 74 },
-  { label: 'أسفل يسار', x: 12, y: 74 },
+  { label: 'قرمزي ليلي', start: '#16080f', end: '#470618' },
+  { label: 'أبيض صافي', start: '#ffffff', end: '#ffffff' },
+  { label: 'نهاري وردي', start: '#ffffff', end: '#ffe4e6' },
+  { label: 'كحلي إخباري', start: '#0f172a', end: '#1e3a8a' },
+  { label: 'زمردي ميداني', start: '#042f2e', end: '#0f766e' },
+  { label: 'فحمي أنيق', start: '#18181b', end: '#3f3f46' },
+  { label: 'ذهبي دافئ', start: '#451a03', end: '#b45309' },
 ]);
 
 // =============================================================================
-// 1. تحميل التنسيقات، التخزين المحلي للمشاريع، والأدوات المساعدة
+// 1. تحميل التنسيقات، التخزين المحلي، والأدوات الحسابية الدقيقة
 // =============================================================================
 
 function ensureDesignerStylesheet() {
@@ -108,16 +97,19 @@ function ensureDesignerStylesheet() {
   document.head.appendChild(link);
 }
 
-function cloneEditorState(st) {
-  return JSON.parse(JSON.stringify(st));
+function cloneState(obj) {
+  return JSON.parse(JSON.stringify(obj));
 }
 
 function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
 
-function snapToCenter(val, center = 50, threshold = 2.2) {
-  return Math.abs(val - center) <= threshold ? center : Math.round(val);
+function normalizeDeg(deg) {
+  let d = Math.round(deg) % 360;
+  if (d > 180) d -= 360;
+  if (d < -180) d += 360;
+  return d;
 }
 
 function readSavedProjects() {
@@ -144,17 +136,20 @@ function writeSavedProjects(list) {
 }
 
 // =============================================================================
-// 2. نقطة الدخول الرئيسية لاستوديو مونتاج الصور الاحترافي
+// 2. نقطة الدخول الرئيسية لاستوديو التصميم الاحترافي (PixelLab Architecture)
 // =============================================================================
 
 export async function renderDesignerView(container, params = {}) {
   if (!container) return () => {};
   ensureDesignerStylesheet();
   setFullscreenMode(true);
+  clearAdaptiveDock();
+  document.body.dataset.designerLock = 'on';
 
   let disposed = false;
   let canvasRenderRaf = 0;
   let historyDebounceTimer = null;
+  let resizeObserver = null;
   let isBusyExport = false;
 
   const state = appState.getState();
@@ -172,6 +167,7 @@ export async function renderDesignerView(container, params = {}) {
     ],
     pinnedKey: 'isPinned',
   });
+
   let templateQuery = '';
   let selectedTemplateId =
     String(params?.templateId || '').trim() || allTemplates[0]?.id || '';
@@ -179,7 +175,6 @@ export async function renderDesignerView(container, params = {}) {
     selectedTemplateId = allTemplates[0]?.id || '';
   }
 
-  // حالة المحرر والصور
   let editorState = buildDefaultEditorStateForTemplate(
     allTemplates.find((t) => t.id === selectedTemplateId) || allTemplates[0],
     {
@@ -188,24 +183,23 @@ export async function renderDesignerView(container, params = {}) {
     }
   );
   let photoSrc = String(params?.photoUrl || '').trim();
-  let photoObjectUrl = '';
-  let customLogoObjectUrl = '';
+  const createdObjectUrls = [];
 
   // سجل التراجع والإعادة (Undo / Redo)
-  let historyStack = [cloneEditorState(editorState)];
+  let historyStack = [cloneState(editorState)];
   let historyIndex = 0;
 
-  // حالة واجهة الاستوديو واللمس
-  let activeTab = 'templates'; // templates | text | layers | photo | logo | bg
-  let activeLayer = 'headline'; // headline | badge | logo | photo | extra:<id>
-  let selectedExtraId = '';
-  let smartTouchSelect = true;
-  let showGuideGrid = false;
-  let stagePinned = true;
-  let activeDrawer = ''; // '' | 'news' | 'projects' | 'json'
+  // حالة الواجهة الثابتة
+  let activeCat = 'text'; // templates | text | elements | bg | fx
+  let activeTool = ''; // اسم الأداة المفتوحة داخل الدرج المدمج أسفل الصورة (فارغ = مغلق لمساحة صورة قصوى)
+  let selectedLayer = 'headline'; // '' | 'headline' | 'badge' | 'logo' | 'photo' | 'extra:<id>' | 'img:<id>' | 'shape:<id>'
+  let showGrid = false;
+  let layersDrawerOpen = false;
+  let activeSheet = ''; // '' | 'add' | 'export' | 'edit-text' | 'news' | 'projects' | 'json'
+  let latestHitBoxes = [];
   let recentPostsCache = null;
-  let isLoadingRecentPosts = false;
-  let jsonImportDraft = '';
+  let isLoadingPosts = false;
+  let jsonDraft = '';
   let jsonPreviewTemplate = null;
 
   const getSelectedTemplate = () =>
@@ -214,44 +208,256 @@ export async function renderDesignerView(container, params = {}) {
     allTemplates[0] ||
     BUILTIN_TEMPLATES[0];
 
-  const getLayerDisplayName = (layerKey = activeLayer) => {
-    if (layerKey === 'headline') return 'العنوان الرئيسي';
-    if (layerKey === 'badge') return 'الشارة (عاجل)';
-    if (layerKey === 'logo') return 'شعار الموقع';
-    if (layerKey === 'photo') return 'الصورة الخلفية';
-    if (layerKey.startsWith('extra:')) {
-      const id = layerKey.slice(6);
-      const idx = (editorState.extraTitles || []).findIndex((t) => t.id === id);
-      return idx >= 0 ? `عنوان إضافي ${idx + 1}` : 'عنوان إضافي';
-    }
-    return 'طبقة نشطة';
-  };
-
-  // تحميل القوالب السحابية بالتوازي دون تعطيل فتح الاستوديو
+  // تحميل القوالب السحابية بالتوازي دون تعطيل فتح المحرر
   listStudioTemplates()
     .then((loaded) => {
       if (disposed || !Array.isArray(loaded) || loaded.length === 0) return;
       allTemplates = loaded;
       templateSearchIndex.updateItems(allTemplates);
-      if (!allTemplates.some((t) => t.id === selectedTemplateId)) {
-        selectedTemplateId = allTemplates[0].id;
-      }
-      if (activeTab === 'templates') {
-        renderTemplateRailUI();
+      if (activeCat === 'templates' && activeTool === 'tpl-list') {
+        renderPropTrayUI();
       }
     })
     .catch(() => {});
 
   // ===========================================================================
-  // 3. سجل التراجع والإعادة + إعادة رسم الـ Canvas عالي الدقة
+  // 3. مساعدات التعامل الموحّد مع الطبقات (نص / شارة / شعار / صورة مفرغة / شكل)
   // ===========================================================================
 
-  const syncHistoryButtonsUI = () => {
-    const undoBtn = container.querySelector('[data-ds-top="undo"]');
-    const redoBtn = container.querySelector('[data-ds-top="redo"]');
+  const findExtraTitle = (id) => (editorState.extraTitles || []).find((t) => t.id === id) || null;
+  const findExtraImage = (id) => (editorState.extraImages || []).find((t) => t.id === id) || null;
+  const findExtraShape = (id) => (editorState.extraShapes || []).find((t) => t.id === id) || null;
+
+  const isLayerLocked = (key) => {
+    if (!key) return false;
+    if (key === 'headline') return Boolean(editorState.headlineLocked);
+    if (key === 'badge') return Boolean(editorState.badgeLocked);
+    if (key === 'logo') return Boolean(editorState.logoLocked);
+    if (key === 'photo') return Boolean(editorState.photoLocked);
+    if (key.startsWith('extra:')) return Boolean(findExtraTitle(key.slice(6))?.locked);
+    if (key.startsWith('img:')) return Boolean(findExtraImage(key.slice(4))?.locked);
+    if (key.startsWith('shape:')) return Boolean(findExtraShape(key.slice(6))?.locked);
+    return false;
+  };
+
+  const getLayerLabel = (key = selectedLayer) => {
+    if (!key) return 'اضغط على أي عنصر للتحكم';
+    if (key === 'headline') return 'العنوان الرئيسي';
+    if (key === 'badge') return 'الشارة (عاجل)';
+    if (key === 'logo') return 'شعار الموقع';
+    if (key === 'photo') return 'الصورة الخلفية';
+    if (key.startsWith('extra:')) {
+      const idx = (editorState.extraTitles || []).findIndex((t) => t.id === key.slice(6));
+      const item = findExtraTitle(key.slice(6));
+      const snippet = String(item?.text || '').trim().slice(0, 18);
+      return snippet || `نص إضافي ${idx + 1}`;
+    }
+    if (key.startsWith('img:')) {
+      const item = findExtraImage(key.slice(4));
+      return item?.label || 'صورة مفرغة';
+    }
+    if (key.startsWith('shape:')) {
+      const item = findExtraShape(key.slice(6));
+      return item?.label || 'شكل هندسي';
+    }
+    return 'طبقة نشطة';
+  };
+
+  const isTextLikeLayer = (key = selectedLayer) =>
+    key === 'headline' || key === 'badge' || key.startsWith('extra:');
+
+  const isElementLikeLayer = (key = selectedLayer) =>
+    key === 'logo' || key.startsWith('img:') || key.startsWith('shape:');
+
+  const countActiveLayers = () => {
+    let n = 0;
+    if (editorState.showHeadline !== false) n += 1;
+    if (editorState.showBadge !== false && String(editorState.badgeText || '').trim()) n += 1;
+    if (editorState.showLogo) n += 1;
+    if (photoSrc && editorState.photoFrame !== 'none') n += 1;
+    n += (editorState.extraTitles || []).length;
+    n += (editorState.extraImages || []).length;
+    n += (editorState.extraShapes || []).length;
+    return n;
+  };
+
+  const getLayerCoords = (key) => {
+    if (key === 'headline') {
+      return { x: Number(editorState.textXPercent ?? 92), y: Number(editorState.textYPercent ?? 62) };
+    }
+    if (key === 'badge') {
+      return {
+        x: Number(editorState.badgeXPercent ?? 92),
+        y: Number(editorState.badgeYPercent ?? 6.5),
+      };
+    }
+    if (key === 'logo') {
+      return { x: Number(editorState.logoXPercent ?? 12), y: Number(editorState.logoYPercent ?? 10) };
+    }
+    if (key === 'photo') {
+      return { x: Number(editorState.photoOffsetX ?? 0), y: Number(editorState.photoOffsetY ?? 0) };
+    }
+    if (key.startsWith('extra:')) {
+      const t = findExtraTitle(key.slice(6));
+      return t ? { x: Number(t.xPercent ?? 50), y: Number(t.yPercent ?? 44) } : { x: 50, y: 50 };
+    }
+    if (key.startsWith('img:')) {
+      const im = findExtraImage(key.slice(4));
+      return im ? { x: Number(im.xPercent ?? 50), y: Number(im.yPercent ?? 35) } : { x: 50, y: 50 };
+    }
+    if (key.startsWith('shape:')) {
+      const sh = findExtraShape(key.slice(6));
+      return sh ? { x: Number(sh.xPercent ?? 50), y: Number(sh.yPercent ?? 50) } : { x: 50, y: 50 };
+    }
+    return { x: 50, y: 50 };
+  };
+
+  const setLayerCoords = (key, nx, ny) => {
+    if (key === 'photo') {
+      editorState.photoOffsetX = Math.round(clamp(nx, -100, 100));
+      editorState.photoOffsetY = Math.round(clamp(ny, -100, 100));
+      return { x: editorState.photoOffsetX, y: editorState.photoOffsetY, snapX: false, snapY: false };
+    }
+
+    const snapX = Math.abs(nx - 50) <= 2.2;
+    const snapY = Math.abs(ny - 50) <= 2.2;
+    const x = snapX ? 50 : Math.round(clamp(nx, 3, 97));
+    const y = snapY ? 50 : Math.round(clamp(ny, 3, 95));
+
+    if (key === 'headline') {
+      editorState.textXPercent = clamp(x, 4, 96);
+      editorState.textYPercent = clamp(y, 4, 90);
+    } else if (key === 'badge') {
+      editorState.badgeXPercent = clamp(x, 4, 96);
+      editorState.badgeYPercent = clamp(y, 2, 90);
+    } else if (key === 'logo') {
+      editorState.logoXPercent = x;
+      editorState.logoYPercent = y;
+    } else if (key.startsWith('extra:')) {
+      const t = findExtraTitle(key.slice(6));
+      if (t) {
+        t.xPercent = x;
+        t.yPercent = y;
+      }
+    } else if (key.startsWith('img:')) {
+      const im = findExtraImage(key.slice(4));
+      if (im) {
+        im.xPercent = x;
+        im.yPercent = y;
+      }
+    } else if (key.startsWith('shape:')) {
+      const sh = findExtraShape(key.slice(6));
+      if (sh) {
+        sh.xPercent = x;
+        sh.yPercent = y;
+      }
+    }
+
+    return { x, y, snapX, snapY };
+  };
+
+  const getLayerScaleAndRot = (key) => {
+    if (key === 'headline') {
+      return { size: Number(editorState.fontSize ?? 56), rot: Number(editorState.headlineRotation ?? 0) };
+    }
+    if (key === 'badge') {
+      return { size: Number(editorState.badgeScale ?? 100), rot: Number(editorState.badgeRotation ?? 0) };
+    }
+    if (key === 'logo') {
+      return { size: Number(editorState.logoSize ?? 120), rot: Number(editorState.logoRotation ?? 0) };
+    }
+    if (key === 'photo') {
+      return { size: Number(editorState.photoScale ?? 100), rot: Number(editorState.photoRotation ?? 0) };
+    }
+    if (key.startsWith('extra:')) {
+      const t = findExtraTitle(key.slice(6));
+      return t
+        ? { size: Number(t.fontSize ?? 44), rot: Number(t.rotation ?? 0) }
+        : { size: 44, rot: 0 };
+    }
+    if (key.startsWith('img:')) {
+      const im = findExtraImage(key.slice(4));
+      return im
+        ? { size: Number(im.size ?? 260), rot: Number(im.rotation ?? 0) }
+        : { size: 260, rot: 0 };
+    }
+    if (key.startsWith('shape:')) {
+      const sh = findExtraShape(key.slice(6));
+      return sh
+        ? { size: Number(sh.widthPercent ?? 42), hSize: Number(sh.heightPercent ?? 14), rot: Number(sh.rotation ?? 0) }
+        : { size: 42, hSize: 14, rot: 0 };
+    }
+    return { size: 100, rot: 0 };
+  };
+
+  const setLayerScaleAndRot = (key, nextSize, nextRot, initialHSize = null, ratio = 1) => {
+    const rot = normalizeDeg(nextRot);
+    const snappedRot = Math.abs(rot) <= 4 ? 0 : Math.abs(Math.abs(rot) - 90) <= 4 ? Math.sign(rot) * 90 : rot;
+
+    if (key === 'headline') {
+      editorState.fontSize = Math.round(clamp(nextSize, 20, 120));
+      editorState.headlineRotation = snappedRot;
+      return `${editorState.fontSize}px • ${snappedRot}°`;
+    }
+    if (key === 'badge') {
+      editorState.badgeScale = Math.round(clamp(nextSize, 55, 165));
+      editorState.badgeRotation = snappedRot;
+      return `${editorState.badgeScale}% • ${snappedRot}°`;
+    }
+    if (key === 'logo') {
+      editorState.logoSize = Math.round(clamp(nextSize, 44, 460));
+      editorState.logoRotation = snappedRot;
+      return `${editorState.logoSize}px • ${snappedRot}°`;
+    }
+    if (key === 'photo') {
+      editorState.photoScale = Math.round(clamp(nextSize, 60, 280));
+      editorState.photoRotation = snappedRot;
+      return `${editorState.photoScale}% • ${snappedRot}°`;
+    }
+    if (key.startsWith('extra:')) {
+      const t = findExtraTitle(key.slice(6));
+      if (t) {
+        t.fontSize = Math.round(clamp(nextSize, 16, 120));
+        t.rotation = snappedRot;
+        return `${t.fontSize}px • ${snappedRot}°`;
+      }
+    }
+    if (key.startsWith('img:')) {
+      const im = findExtraImage(key.slice(4));
+      if (im) {
+        im.size = Math.round(clamp(nextSize, 44, 820));
+        im.rotation = snappedRot;
+        return `${im.size}px • ${snappedRot}°`;
+      }
+    }
+    if (key.startsWith('shape:')) {
+      const sh = findExtraShape(key.slice(6));
+      if (sh) {
+        sh.widthPercent = Math.round(clamp(nextSize, 4, 100));
+        if (initialHSize !== null) {
+          sh.heightPercent = Math.round(clamp(initialHSize * ratio, 2, 100));
+        }
+        sh.rotation = snappedRot;
+        return `${sh.widthPercent}% • ${snappedRot}°`;
+      }
+    }
+    return '';
+  };
+
+  // ===========================================================================
+  // 4. سجل التراجع والإعادة + ضبط حجم اللوحة تلقائياً + إعادة الرسم الحي
+  // ===========================================================================
+
+  const syncTopBarMeta = () => {
+    const undoBtn = container.querySelector('[data-px-top="undo"]');
+    const redoBtn = container.querySelector('[data-px-top="redo"]');
+    const layersBadge = container.querySelector('[data-px-layers-count]');
     if (undoBtn instanceof HTMLButtonElement) undoBtn.disabled = historyIndex <= 0;
     if (redoBtn instanceof HTMLButtonElement) {
       redoBtn.disabled = historyIndex >= historyStack.length - 1;
+    }
+    if (layersBadge) {
+      layersBadge.textContent = String(countActiveLayers());
     }
   };
 
@@ -260,18 +466,15 @@ export async function renderDesignerView(container, params = {}) {
       window.clearTimeout(historyDebounceTimer);
       historyDebounceTimer = null;
     }
-    const snap = cloneEditorState(editorState);
-    const currentSnap = historyStack[historyIndex];
-    if (currentSnap && JSON.stringify(currentSnap) === JSON.stringify(snap)) {
-      return;
-    }
+    const snap = cloneState(editorState);
+    const prev = historyStack[historyIndex];
+    if (prev && JSON.stringify(prev) === JSON.stringify(snap)) return;
+
     historyStack = historyStack.slice(0, historyIndex + 1);
     historyStack.push(snap);
-    if (historyStack.length > MAX_HISTORY_STEPS) {
-      historyStack.shift();
-    }
+    if (historyStack.length > MAX_HISTORY_STEPS) historyStack.shift();
     historyIndex = historyStack.length - 1;
-    syncHistoryButtonsUI();
+    syncTopBarMeta();
   };
 
   const scheduleHistoryPush = () => {
@@ -279,27 +482,55 @@ export async function renderDesignerView(container, params = {}) {
     historyDebounceTimer = window.setTimeout(() => {
       historyDebounceTimer = null;
       if (!disposed) pushHistoryNow();
-    }, 450);
+    }, 420);
   };
 
   const handleUndo = () => {
     if (historyIndex <= 0) return;
     historyIndex -= 1;
-    editorState = cloneEditorState(historyStack[historyIndex]);
-    syncHistoryButtonsUI();
-    renderLayerBarUI();
-    renderActivePanelUI();
+    editorState = cloneState(historyStack[historyIndex]);
+    syncTopBarMeta();
+    renderHudUI();
+    renderPropTrayUI();
+    if (layersDrawerOpen) renderLayersDrawerUI();
+    fitCanvasToStage();
     scheduleCanvasRedraw();
   };
 
   const handleRedo = () => {
     if (historyIndex >= historyStack.length - 1) return;
     historyIndex += 1;
-    editorState = cloneEditorState(historyStack[historyIndex]);
-    syncHistoryButtonsUI();
-    renderLayerBarUI();
-    renderActivePanelUI();
+    editorState = cloneState(historyStack[historyIndex]);
+    syncTopBarMeta();
+    renderHudUI();
+    renderPropTrayUI();
+    if (layersDrawerOpen) renderLayersDrawerUI();
+    fitCanvasToStage();
     scheduleCanvasRedraw();
+  };
+
+  /**
+   * ضبط مقاس حاوية الـ Canvas بدقة ليأخذ أكبر مساحة ممكنة داخل الشاشة الثابتة بدون أي تمرير.
+   */
+  const fitCanvasToStage = () => {
+    const stage = container.querySelector('#px-stage');
+    const frame = container.querySelector('#px-canvas-frame');
+    if (!(stage instanceof HTMLElement) || !(frame instanceof HTMLElement)) return;
+
+    const availW = Math.max(120, stage.clientWidth - 24);
+    const availH = Math.max(120, stage.clientHeight - 48);
+    const ratio =
+      (Number(editorState.canvasWidth) || 1080) / (Number(editorState.canvasHeight) || 1080);
+
+    let w = availW;
+    let h = w / ratio;
+    if (h > availH) {
+      h = availH;
+      w = h * ratio;
+    }
+
+    frame.style.width = `${Math.floor(w)}px`;
+    frame.style.height = `${Math.floor(h)}px`;
   };
 
   const scheduleCanvasRedraw = () => {
@@ -307,128 +538,1550 @@ export async function renderDesignerView(container, params = {}) {
     canvasRenderRaf = window.requestAnimationFrame(async () => {
       canvasRenderRaf = 0;
       if (disposed) return;
-      const canvas = container.querySelector('#ds-canvas');
+      const canvas = container.querySelector('#px-canvas');
       if (!(canvas instanceof HTMLCanvasElement)) return;
-      await renderTemplateToCanvas(canvas, getSelectedTemplate(), editorState, photoSrc);
+      const res = await renderTemplateToCanvas(
+        canvas,
+        getSelectedTemplate(),
+        editorState,
+        photoSrc,
+        { selectedLayerKey: selectedLayer }
+      );
+      if (res && Array.isArray(res.hitBoxes)) {
+        latestHitBoxes = res.hitBoxes;
+      }
     });
   };
 
-  const updateStageHeaderStatus = () => {
-    const statusEl = container.querySelector('[data-ds-drag-status]');
-    if (statusEl) {
-      statusEl.textContent = `اسحب للتحريك: ${getLayerDisplayName()}`;
-    }
-    const subEl = container.querySelector('[data-ds-top-sub]');
-    if (subEl) {
-      subEl.textContent = `${getSelectedTemplate().name} • ${editorState.canvasWidth}×${editorState.canvasHeight}`;
-    }
-  };
-
   // ===========================================================================
-  // 4. الشريط السفلي المتكيّف (تصدير للدفتر + تحميل PNG + مشاركة + تصفير)
+  // 5. شريط الحالة العائم فوق اللوحة (HUD) + التفاعل المباشر باللمس بإصبع وإصبعين
   // ===========================================================================
 
-  const syncAdaptiveDock = () => {
-    if (disposed) return;
+  const renderHudUI = () => {
+    const hudHost = container.querySelector('[data-px-stage-hud]');
+    if (!hudHost) return;
 
-    setAdaptiveDock({
-      id: DOCK_ID,
-      layout: 'scroll',
-      crimsonTint: true,
-      pinnedStart: [
-        {
-          id: 'exit',
-          icon: 'arrow-right',
-          title: 'رجوع',
-          iconOnly: true,
-          variant: 'ghost',
-        },
-      ],
-      items: [
-        {
-          id: 'download',
-          label: 'تحميل',
-          icon: 'download',
-          variant: 'soft',
-          disabled: isBusyExport,
-        },
-        {
-          id: 'share',
-          label: 'مشاركة',
-          icon: 'share-2',
-          variant: 'soft',
-          disabled: isBusyExport,
-        },
-        {
-          id: 'save-project',
-          icon: 'folder-plus',
-          title: 'حفظ كمشروع محلي',
-          iconOnly: true,
-          variant: 'ghost',
-        },
-      ],
-      pinnedEnd: [
-        {
-          id: 'send-notebook',
-          label: isBusyExport ? 'جارٍ الرفع...' : 'إرسال للدفتر',
-          icon: 'send',
-          variant: 'primary',
-          disabled: isBusyExport,
-        },
-      ],
-      onAction: async (actionId, btn) => {
-        if (actionId === 'exit') {
-          await goBack('dashboard');
-        } else if (actionId === 'download') {
-          await handleDownloadDesign(btn);
-        } else if (actionId === 'share') {
-          await handleShareDesign(btn);
-        } else if (actionId === 'save-project') {
-          await handleSaveLocalProject();
-        } else if (actionId === 'send-notebook') {
-          await handleSendToNotebook(btn);
+    const label = getLayerLabel(selectedLayer);
+    const canEdit = isTextLikeLayer(selectedLayer);
+    const canDup =
+      selectedLayer.startsWith('extra:') ||
+      selectedLayer.startsWith('img:') ||
+      selectedLayer.startsWith('shape:');
+    const canRemove = Boolean(selectedLayer && selectedLayer !== 'photo');
+
+    hudHost.innerHTML = `
+      <span class="px-hud-pill">
+        ${iconHtml(selectedLayer ? 'move' : 'mouse-pointer-click', 'hp-icon hp-icon-sm')}
+        <span>${escapeHtml(label)}</span>
+      </span>
+
+      <div class="px-hud-quick">
+        ${
+          canEdit
+            ? `<button type="button" class="px-hud-mini-btn" data-px-hud="edit">${iconHtml(
+                'pen-line',
+                'hp-icon hp-icon-sm'
+              )}<span>تعديل</span></button>`
+            : ''
         }
-      },
-    });
+        ${
+          canDup
+            ? `<button type="button" class="px-hud-mini-btn" data-px-hud="dup" title="تكرار">${iconHtml(
+                'copy',
+                'hp-icon hp-icon-sm'
+              )}</button>`
+            : ''
+        }
+        ${
+          selectedLayer
+            ? `<button type="button" class="px-hud-mini-btn" data-px-hud="center" title="توسيط بالمنتصف">${iconHtml(
+                'crosshair',
+                'hp-icon hp-icon-sm'
+              )}</button>`
+            : ''
+        }
+        ${
+          canRemove
+            ? `<button type="button" class="px-hud-mini-btn is-danger" data-px-hud="remove" title="حذف أو إخفاء">${iconHtml(
+                'trash-2',
+                'hp-icon hp-icon-sm'
+              )}</button>`
+            : ''
+        }
+      </div>
+    `;
+    renderIcons(hudHost);
+  };
+
+  const selectLayerAndSync = (nextKey, { switchCategory = false } = {}) => {
+    selectedLayer = nextKey || '';
+    if (switchCategory && selectedLayer) {
+      if (isTextLikeLayer(selectedLayer)) {
+        activeCat = 'text';
+      } else if (isElementLikeLayer(selectedLayer)) {
+        activeCat = 'elements';
+      } else if (selectedLayer === 'photo') {
+        activeCat = 'fx';
+      }
+      renderCatBarUI();
+      renderToolsStripUI();
+    }
+    renderHudUI();
+    if (activeTool) renderPropTrayUI();
+    if (layersDrawerOpen) renderLayersDrawerUI();
+    scheduleCanvasRedraw();
+  };
+
+  // التعرّف الدقيق على العنصر الملموس عبر مناطق HitBoxes الحقيقية
+  const hitTestPointPct = (nx, ny) => {
+    for (let i = latestHitBoxes.length - 1; i >= 0; i -= 1) {
+      const box = latestHitBoxes[i];
+      if (isLayerLocked(box.key)) continue;
+
+      const pad = 2.4;
+      let px = nx;
+      let py = ny;
+      if (box.rotation) {
+        const rad = (-box.rotation * Math.PI) / 180;
+        const dx = nx - box.cxPct;
+        const dy = ny - box.cyPct;
+        px = box.cxPct + dx * Math.cos(rad) - dy * Math.sin(rad);
+        py = box.cyPct + dx * Math.sin(rad) + dy * Math.cos(rad);
+      }
+
+      if (
+        px >= box.xPct - pad &&
+        px <= box.xPct + box.wPct + pad &&
+        py >= box.yPct - pad &&
+        py <= box.yPct + box.hPct + pad
+      ) {
+        return box.key;
+      }
+    }
+    return '';
+  };
+
+  const bindCanvasGestures = () => {
+    const frame = container.querySelector('#px-canvas-frame');
+    if (!(frame instanceof HTMLElement)) return () => {};
+
+    const pointers = new Map();
+    let session = null;
+    let lastTapTime = 0;
+    let lastTapKey = '';
+
+    const getPinchMetrics = () => {
+      const pts = Array.from(pointers.values());
+      if (pts.length < 2) return { dist: 0, angle: 0 };
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return {
+        dist: Math.hypot(dx, dy),
+        angle: (Math.atan2(dy, dx) * 180) / Math.PI,
+      };
+    };
+
+    const setCoordsHud = (text, visible) => {
+      const hud = container.querySelector('[data-px-coords]');
+      if (!hud) return;
+      if (text) hud.textContent = text;
+      hud.classList.toggle('is-visible', Boolean(visible));
+    };
+
+    const setSnapGuides = (snapX, snapY) => {
+      const vLine = container.querySelector('[data-px-guide-v]');
+      const hLine = container.querySelector('[data-px-guide-h]');
+      if (vLine) vLine.classList.toggle('is-snapped', Boolean(snapX));
+      if (hLine) hLine.classList.toggle('is-snapped', Boolean(snapY));
+    };
+
+    const onPointerDown = (ev) => {
+      if (ev.button !== undefined && ev.button !== 0 && ev.pointerType === 'mouse') return;
+      ev.preventDefault();
+      try {
+        frame.setPointerCapture(ev.pointerId);
+      } catch {
+        // تجاهل
+      }
+
+      pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      const rect = frame.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      if (pointers.size === 1) {
+        const nx = clamp(((ev.clientX - rect.left) / rect.width) * 100, 0, 100);
+        const ny = clamp(((ev.clientY - rect.top) / rect.height) * 100, 0, 100);
+        const hitKey = hitTestPointPct(nx, ny);
+
+        let targetKey = hitKey;
+        if (!targetKey) {
+          if (photoSrc && editorState.photoFrame !== 'none' && !editorState.photoLocked) {
+            targetKey = 'photo';
+          } else {
+            // نقرة في الفراغ تلغي إطار التحديد لرؤية التصميم نقياً
+            if (selectedLayer) {
+              selectLayerAndSync('');
+            }
+            session = null;
+            return;
+          }
+        }
+
+        if (targetKey !== selectedLayer) {
+          selectLayerAndSync(targetKey, { switchCategory: targetKey !== 'photo' });
+        }
+
+        const startCoords = getLayerCoords(targetKey);
+        session = {
+          mode: 'drag',
+          key: targetKey,
+          rect,
+          startClientX: ev.clientX,
+          startClientY: ev.clientY,
+          startX: startCoords.x,
+          startY: startCoords.y,
+          moved: false,
+        };
+        frame.classList.add('is-dragging');
+      } else if (pointers.size === 2) {
+        const keyForPinch = selectedLayer || (photoSrc ? 'photo' : '');
+        if (!keyForPinch || isLayerLocked(keyForPinch)) return;
+        const m = getPinchMetrics();
+        const cur = getLayerScaleAndRot(keyForPinch);
+        session = {
+          mode: 'pinch',
+          key: keyForPinch,
+          initDist: Math.max(12, m.dist),
+          initAngle: m.angle,
+          initSize: cur.size,
+          initHSize: cur.hSize ?? null,
+          initRot: cur.rot,
+          moved: false,
+        };
+        frame.classList.add('is-dragging');
+      }
+    };
+
+    const onPointerMove = (ev) => {
+      if (!pointers.has(ev.pointerId) || !session) return;
+      pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+      if (session.mode === 'pinch' && pointers.size >= 2) {
+        const m = getPinchMetrics();
+        const ratio = m.dist / session.initDist;
+        const deltaAngle = m.angle - session.initAngle;
+        session.moved = true;
+        const label = setLayerScaleAndRot(
+          session.key,
+          session.initSize * ratio,
+          session.initRot + deltaAngle,
+          session.initHSize,
+          ratio
+        );
+        setCoordsHud(label, true);
+        scheduleCanvasRedraw();
+        return;
+      }
+
+      if (session.mode === 'drag' && pointers.size === 1) {
+        const dxPx = ev.clientX - session.startClientX;
+        const dyPx = ev.clientY - session.startClientY;
+        if (!session.moved && Math.hypot(dxPx, dyPx) < 4) return;
+        session.moved = true;
+
+        const dxPct = (dxPx / session.rect.width) * 100;
+        const dyPct = (dyPx / session.rect.height) * 100;
+        const mult = session.key === 'photo' ? 1.5 : 1;
+
+        const applied = setLayerCoords(
+          session.key,
+          session.startX + dxPct * mult,
+          session.startY + dyPct * mult
+        );
+        setSnapGuides(applied.snapX, applied.snapY);
+        setCoordsHud(`X:${applied.x}%  Y:${applied.y}%`, true);
+        scheduleCanvasRedraw();
+      }
+    };
+
+    const finishPointer = (ev) => {
+      pointers.delete(ev.pointerId);
+      if (pointers.size === 0) {
+        frame.classList.remove('is-dragging');
+        setSnapGuides(false, false);
+        setCoordsHud('', false);
+
+        if (session) {
+          if (session.moved) {
+            pushHistoryNow();
+            if (activeTool) renderPropTrayUI();
+          } else if (session.mode === 'drag' && isTextLikeLayer(session.key)) {
+            // كشف النقر المزدوج لتعديل النص مباشرة (أسلوب PixelLab الأصيل)
+            const now = Date.now();
+            if (lastTapKey === session.key && now - lastTapTime < 340) {
+              lastTapTime = 0;
+              lastTapKey = '';
+              openSheet('edit-text');
+            } else {
+              lastTapTime = now;
+              lastTapKey = session.key;
+            }
+          }
+        }
+        session = null;
+      }
+    };
+
+    frame.addEventListener('pointerdown', onPointerDown);
+    frame.addEventListener('pointermove', onPointerMove);
+    frame.addEventListener('pointerup', finishPointer);
+    frame.addEventListener('pointercancel', finishPointer);
+
+    return () => {
+      frame.removeEventListener('pointerdown', onPointerDown);
+      frame.removeEventListener('pointermove', onPointerMove);
+      frame.removeEventListener('pointerup', finishPointer);
+      frame.removeEventListener('pointercancel', finishPointer);
+    };
   };
 
   // ===========================================================================
-  // 5. عمليات التصدير (تحميل / مشاركة / رفع لـ R2 وإرسال للدفتر / حفظ مشروع)
+  // 6. شريط الفئات الخمس السفلية + شريط الأدوات الأفقي (يمين ويسار)
   // ===========================================================================
 
-  const handleDownloadDesign = async (triggerBtn = null) => {
-    const canvas = container.querySelector('#ds-canvas');
-    if (!(canvas instanceof HTMLCanvasElement) || isBusyExport) return;
+  const getToolsForActiveCategory = () => {
+    if (activeCat === 'templates') {
+      return [
+        { id: 'tpl-list', label: 'القوالب', icon: 'layout-template', accent: true },
+        { id: 'tpl-size', label: 'المقاس', icon: 'maximize-2' },
+        { id: 'act-pull-news', label: 'سحب خبر', icon: 'newspaper', action: true },
+        { id: 'act-projects', label: 'مشاريعي', icon: 'folder-open', action: true },
+        { id: 'act-json', label: 'قوالب JSON', icon: 'code-2', action: true },
+        { id: 'act-pin-tpl', label: 'تثبيت قالب', icon: 'pin', action: true },
+        { id: 'act-reset-tpl', label: 'إعادة ضبط', icon: 'rotate-ccw', action: true },
+      ];
+    }
 
-    isBusyExport = true;
-    if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, true, 'تجهيز...');
-    syncAdaptiveDock();
+    if (activeCat === 'text') {
+      return [
+        { id: 'act-add-text', label: 'نص جديد', icon: 'plus', accent: true, action: true },
+        { id: 'act-edit-text', label: 'تعديل النص', icon: 'pen-line', action: true },
+        { id: 'txt-size', label: 'الحجم', icon: 'a-large-small' },
+        { id: 'txt-font', label: 'الخط', icon: 'type' },
+        { id: 'txt-color', label: 'اللون', icon: 'palette' },
+        { id: 'txt-bg', label: 'خلفية نص', icon: 'highlighter' },
+        { id: 'txt-stroke', label: 'حدود', icon: 'square-dashed' },
+        { id: 'txt-shadow', label: 'الظل', icon: 'sun' },
+        { id: 'txt-align', label: 'المحاذاة', icon: 'align-center' },
+        { id: 'txt-rotate', label: 'تدوير', icon: 'rotate-cw' },
+        { id: 'pos-nudge', label: 'تحريك دقيق', icon: 'move' },
+        { id: 'layer-opacity', label: 'الشفافية', icon: 'droplet' },
+        { id: 'badge-ctrl', label: 'شارة عاجل', icon: 'zap' },
+        { id: 'act-dup-layer', label: 'نسخ', icon: 'copy', action: true },
+        { id: 'act-del-layer', label: 'حذف', icon: 'trash-2', action: true },
+      ];
+    }
 
-    try {
-      await renderTemplateToCanvas(canvas, getSelectedTemplate(), editorState, photoSrc);
-      await downloadCanvasImage(canvas, editorState.headlineText || getSelectedTemplate().name);
-      showToast('تم حفظ التصميم بجودة عالية على جهازك.', { type: 'success' });
-    } catch (err) {
-      showToast(err?.message || 'تعذّر تحميل التصميم.', { type: 'error' });
-    } finally {
-      isBusyExport = false;
-      if (!disposed) {
-        if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
-        syncAdaptiveDock();
+    if (activeCat === 'elements') {
+      return [
+        { id: 'act-add-img', label: 'صورة مفرغة', icon: 'image-plus', accent: true, action: true },
+        { id: 'act-pick-logo', label: 'شعار الموقع', icon: 'shield', accent: true, action: true },
+        { id: 'el-shapes', label: 'أشكال', icon: 'shapes' },
+        { id: 'el-size', label: 'الحجم', icon: 'scaling' },
+        { id: 'el-style', label: 'إطار / مفرغ', icon: 'frame' },
+        { id: 'el-color', label: 'لون وحدود', icon: 'palette' },
+        { id: 'el-rotate', label: 'تدوير وقلب', icon: 'rotate-cw' },
+        { id: 'el-shadow', label: 'ظل', icon: 'sun' },
+        { id: 'pos-nudge', label: 'تحريك دقيق', icon: 'move' },
+        { id: 'layer-opacity', label: 'الشفافية', icon: 'droplet' },
+        { id: 'act-dup-layer', label: 'نسخ', icon: 'copy', action: true },
+        { id: 'act-del-layer', label: 'حذف', icon: 'trash-2', action: true },
+      ];
+    }
+
+    if (activeCat === 'bg') {
+      return [
+        { id: 'act-transparent', label: 'خلفية شفافة', icon: 'grid', accent: editorState.bgTransparent, action: true },
+        { id: 'bg-color', label: 'ألوان وتدرّج', icon: 'palette' },
+        { id: 'tpl-size', label: 'أبعاد الصورة', icon: 'maximize-2' },
+        { id: 'act-pick-photo', label: 'صورة خلفية', icon: 'image', action: true },
+        { id: 'bg-frame', label: 'إطار الصورة', icon: 'layout-panel-top' },
+        { id: 'bg-overlay', label: 'تعتيم النص', icon: 'contrast' },
+        { id: 'bg-brand', label: 'شريط الهوية', icon: 'award' },
+      ];
+    }
+
+    // fx (الفلاتر ومعالجة الصورة)
+    return [
+      { id: 'fx-presets', label: 'فلاتر جاهزة', icon: 'wand-2', accent: true },
+      { id: 'fx-light', label: 'إضاءة وتباين', icon: 'sun-medium' },
+      { id: 'fx-color', label: 'تشبّع ودفء', icon: 'droplets' },
+      { id: 'fx-vignette', label: 'حواف وضباب', icon: 'aperture' },
+      { id: 'fx-photo-pos', label: 'زوم وتدوير', icon: 'crop' },
+      { id: 'act-reset-fx', label: 'تصفير الكل', icon: 'rotate-ccw', action: true },
+    ];
+  };
+
+  const renderCatBarUI = () => {
+    container.querySelectorAll('[data-px-cat]').forEach((btn) => {
+      const id = btn.getAttribute('data-px-cat');
+      const act = id === activeCat;
+      btn.classList.toggle('is-active', act);
+      btn.setAttribute('aria-selected', act ? 'true' : 'false');
+    });
+  };
+
+  const renderToolsStripUI = () => {
+    const strip = container.querySelector('[data-px-tools-strip]');
+    if (!strip) return;
+
+    const tools = getToolsForActiveCategory();
+    strip.innerHTML = tools
+      .map((t) => {
+        const isActive = !t.action && activeTool === t.id;
+        return `
+          <button
+            type="button"
+            class="px-tool-btn ${isActive ? 'is-active' : t.accent ? 'is-accent' : ''}"
+            data-px-tool="${escapeAttr(t.id)}"
+            data-px-tool-type="${t.action ? 'action' : 'tray'}"
+          >
+            ${iconHtml(t.icon, 'hp-icon hp-icon-sm')}
+            <span>${escapeHtml(t.label)}</span>
+          </button>
+        `;
+      })
+      .join('');
+    renderIcons(strip);
+  };
+
+  // ===========================================================================
+  // 7. درج الخصائص المدمج مباشرة أسفل الصورة (دون حجبها أبداً)
+  // ===========================================================================
+
+  const buildTrayHeader = (title, icon, extraBtns = '') => `
+    <div class="px-prop-head">
+      <span class="px-prop-title">
+        ${iconHtml(icon, 'hp-icon hp-icon-sm')}
+        <span>${escapeHtml(title)}</span>
+      </span>
+      <div class="px-prop-head-actions">
+        ${extraBtns}
+        <button type="button" class="px-prop-mini-btn is-done" data-px-tray-close>
+          ${iconHtml('check', 'hp-icon hp-icon-sm')}
+          <span>تم</span>
+        </button>
+      </div>
+    </div>
+  `;
+
+  const renderPropTrayUI = () => {
+    const tray = container.querySelector('[data-px-prop-tray]');
+    if (!tray) return;
+
+    if (!activeTool) {
+      tray.hidden = true;
+      tray.innerHTML = '';
+      window.requestAnimationFrame(fitCanvasToStage);
+      return;
+    }
+
+    const st = editorState;
+    const activeExtraTitle = selectedLayer.startsWith('extra:')
+      ? findExtraTitle(selectedLayer.slice(6))
+      : null;
+    const activeExtraImg = selectedLayer.startsWith('img:')
+      ? findExtraImage(selectedLayer.slice(4))
+      : null;
+    const activeExtraShape = selectedLayer.startsWith('shape:')
+      ? findExtraShape(selectedLayer.slice(6))
+      : null;
+
+    let html = '';
+
+    // 1) القوالب الجاهزة
+    if (activeTool === 'tpl-list') {
+      const results = templateSearchIndex.search(templateQuery);
+      html = `
+        ${buildTrayHeader(
+          'اختر قالباً جاهزاً',
+          'layout-template',
+          `<input type="search" id="px-tpl-search" class="px-input" style="width:138px;height:26px;padding:2px 8px;font-size:0.74rem;border-radius:8px;" value="${escapeAttr(
+            templateQuery
+          )}" placeholder="بحث ذكي...">`
+        )}
+        <div class="px-h-rail">
+          ${results
+            .map((tpl) => {
+              const sel = !jsonPreviewTemplate && tpl.id === selectedTemplateId;
+              const gA = tpl.thumbGradient?.[0] || '#d91b3e';
+              const gB = tpl.thumbGradient?.[1] || '#7a0920';
+              return `
+                <button type="button" class="px-tpl-mini ${
+                  sel ? 'is-selected' : ''
+                }" data-px-select-tpl="${escapeAttr(tpl.id)}">
+                  <span class="px-tpl-mini-box" style="background:linear-gradient(140deg,${escapeAttr(
+                    gA
+                  )},${escapeAttr(gB)});">${escapeHtml(tpl.category || 'قالب')}</span>
+                  <span class="px-tpl-mini-name">${escapeHtml(tpl.name)}</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    }
+
+    // 2) أبعاد ومقاسات التصميم
+    else if (activeTool === 'tpl-size') {
+      html = `
+        ${buildTrayHeader(`أبعاد التصميم (${st.canvasWidth}×${st.canvasHeight})`, 'maximize-2')}
+        <div class="px-h-rail">
+          ${CANVAS_SIZE_PRESETS.map((sz) => {
+            const cur = st.canvasWidth === sz.width && st.canvasHeight === sz.height;
+            return `<button type="button" class="px-chip ${
+              cur ? 'is-active' : ''
+            }" data-px-size="${sz.width}x${sz.height}">${escapeHtml(sz.label)}</button>`;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // 3) حجم النص أو الشارة
+    else if (activeTool === 'txt-size') {
+      const isBadge = selectedLayer === 'badge';
+      const val = isBadge
+        ? st.badgeScale
+        : activeExtraTitle
+        ? activeExtraTitle.fontSize
+        : st.fontSize;
+      const min = isBadge ? 55 : 16;
+      const max = isBadge ? 165 : 120;
+      const suffix = isBadge ? '%' : 'px';
+
+      html = `
+        ${buildTrayHeader(`حجم ${getLayerLabel()}`, 'a-large-small')}
+        <div class="px-slider-row">
+          <button type="button" class="px-step-btn" data-px-step="size:-2">-</button>
+          <input type="range" class="px-slider" data-px-slider="active-size" min="${min}" max="${max}" value="${val}">
+          <button type="button" class="px-step-btn" data-px-step="size:2">+</button>
+          <span class="px-slider-val" data-px-val="active-size">${val}${suffix}</span>
+        </div>
+      `;
+    }
+
+    // 4) الخط العربي
+    else if (activeTool === 'txt-font') {
+      const fonts = getAvailableTemplateFonts();
+      const curFont = activeExtraTitle ? activeExtraTitle.fontFamily : st.fontFamily;
+      html = `
+        ${buildTrayHeader('اختيار الخط العربي', 'type')}
+        <div class="px-h-rail">
+          ${fonts
+            .map(
+              (f) => `
+                <button type="button" class="px-chip ${
+                  f.id === curFont ? 'is-active' : ''
+                }" style="font-family:${escapeAttr(f.family)};" data-px-set-font="${escapeAttr(
+                f.id
+              )}">${escapeHtml(f.label)}</button>
+              `
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    // 5) لون النص أو الشارة
+    else if (activeTool === 'txt-color') {
+      const curColor =
+        selectedLayer === 'badge'
+          ? st.accentColor
+          : activeExtraTitle
+          ? activeExtraTitle.color
+          : st.textColor;
+      html = `
+        ${buildTrayHeader(`لون ${getLayerLabel()}`, 'palette')}
+        <div class="px-h-rail">
+          ${COLOR_SWATCHES.map(
+            (hex) => `
+              <button type="button" class="px-swatch ${
+                curColor === hex ? 'is-active' : ''
+              }" style="background:${hex};" data-px-set-color="${hex}"></button>
+            `
+          ).join('')}
+          <input type="color" class="px-color-picker" data-px-color-input="active-text" value="${escapeAttr(
+            curColor
+          )}">
+        </div>
+      `;
+    }
+
+    // 6) خلفية خلف النص (كبسولة ملونة)
+    else if (activeTool === 'txt-bg') {
+      const curBg = activeExtraTitle ? activeExtraTitle.bgColor : st.headlineBgColor;
+      html = `
+        ${buildTrayHeader('خلفية خلف النص', 'highlighter')}
+        <div class="px-h-rail">
+          ${PILL_BG_SWATCHES.map(
+            (p) => `
+              <button type="button" class="px-swatch ${p.id === 'none' ? 'is-none' : ''} ${
+              curBg === p.id ? 'is-active' : ''
+            }" style="${p.css ? `background:${p.css};` : ''}" data-px-set-txtbg="${escapeAttr(
+              p.id
+            )}"></button>
+            `
+          ).join('')}
+          ${
+            !activeExtraTitle && selectedLayer !== 'badge'
+              ? `<button type="button" class="px-chip ${
+                  st.showAccentBar ? 'is-active' : ''
+                }" data-px-toggle="showAccentBar">شريط جانبي</button>`
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    // 7) حدود النص (Stroke)
+    else if (activeTool === 'txt-stroke') {
+      const sw = activeExtraTitle ? activeExtraTitle.strokeWidth : st.headlineStroke;
+      const sc = activeExtraTitle ? activeExtraTitle.strokeColor : st.headlineStrokeColor;
+      html = `
+        ${buildTrayHeader('حدود الحروف (Stroke)', 'square-dashed')}
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">السماكة</span>
+          <input type="range" class="px-slider" data-px-slider="txt-stroke" min="0" max="10" step="0.5" value="${sw}">
+          <span class="px-slider-val" data-px-val="txt-stroke">${sw}</span>
+        </div>
+        <div class="px-h-rail">
+          ${COLOR_SWATCHES.slice(0, 6)
+            .map(
+              (hex) =>
+                `<button type="button" class="px-swatch ${
+                  sc === hex ? 'is-active' : ''
+                }" style="background:${hex};" data-px-set-stroke-color="${hex}"></button>`
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    // 8) الظل (Text / Element Shadow)
+    else if (activeTool === 'txt-shadow' || activeTool === 'el-shadow') {
+      const blurVal = activeExtraTitle
+        ? activeExtraTitle.shadowBlur
+        : activeExtraImg
+        ? activeExtraImg.shadowBlur
+        : selectedLayer === 'logo'
+        ? st.logoShadowBlur
+        : st.headlineShadowBlur;
+
+      html = `
+        ${buildTrayHeader('الظل والتجسيم', 'sun')}
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">نعومة الظل</span>
+          <input type="range" class="px-slider" data-px-slider="active-shadow" min="0" max="36" value="${blurVal}">
+          <span class="px-slider-val" data-px-val="active-shadow">${blurVal}</span>
+        </div>
+      `;
+    }
+
+    // 9) المحاذاة وتباعد الأسطر
+    else if (activeTool === 'txt-align') {
+      const curAlign = activeExtraTitle ? activeExtraTitle.align : st.textAlign;
+      const lh = activeExtraTitle ? activeExtraTitle.lineHeight : st.headlineLineHeight;
+      html = `
+        ${buildTrayHeader('المحاذاة وتباعد الأسطر', 'align-center')}
+        <div class="px-nudge-row">
+          <div class="px-nudge-pad">
+            ${[
+              { id: 'right', icon: 'align-right', label: 'يمين' },
+              { id: 'center', icon: 'align-center', label: 'وسط' },
+              { id: 'left', icon: 'align-left', label: 'يسار' },
+            ]
+              .map(
+                (a) =>
+                  `<button type="button" class="px-chip ${
+                    curAlign === a.id ? 'is-active' : ''
+                  }" data-px-align="${a.id}">${iconHtml(a.icon, 'hp-icon hp-icon-sm')}<span>${
+                    a.label
+                  }</span></button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">الأسطر</span>
+          <input type="range" class="px-slider" data-px-slider="txt-lh" min="1.05" max="1.95" step="0.05" value="${lh}">
+          <span class="px-slider-val" data-px-val="txt-lh">${lh}</span>
+        </div>
+      `;
+    }
+
+    // 10) التدوير (والقلب للعناصر)
+    else if (activeTool === 'txt-rotate' || activeTool === 'el-rotate') {
+      const cur = getLayerScaleAndRot(selectedLayer || 'headline');
+      html = `
+        ${buildTrayHeader(
+          `تدوير ${getLayerLabel()}`,
+          'rotate-cw',
+          `<button type="button" class="px-prop-mini-btn" data-px-reset-rot>0°</button>`
+        )}
+        <div class="px-slider-row">
+          <button type="button" class="px-step-btn" data-px-step="rot:-5">-</button>
+          <input type="range" class="px-slider" data-px-slider="active-rot" min="-180" max="180" value="${cur.rot}">
+          <button type="button" class="px-step-btn" data-px-step="rot:5">+</button>
+          <span class="px-slider-val" data-px-val="active-rot">${cur.rot}°</span>
+        </div>
+        ${
+          activeExtraImg
+            ? `
+              <div class="px-h-rail">
+                <button type="button" class="px-chip ${
+                  activeExtraImg.flipX ? 'is-active' : ''
+                }" data-px-flip-img="x">${iconHtml(
+                'flip-horizontal-2',
+                'hp-icon hp-icon-sm'
+              )}<span>قلب أفقي</span></button>
+                <button type="button" class="px-chip ${
+                  activeExtraImg.flipY ? 'is-active' : ''
+                }" data-px-flip-img="y">${iconHtml(
+                'flip-vertical-2',
+                'hp-icon hp-icon-sm'
+              )}<span>قلب عمودي</span></button>
+              </div>
+            `
+            : ''
+        }
+      `;
+    }
+
+    // 11) التحريك الدقيق والتوسيط النسبي (PixelLab Position & Relative Position)
+    else if (activeTool === 'pos-nudge') {
+      html = `
+        ${buildTrayHeader(`تحريك وتوسيط: ${getLayerLabel()}`, 'move')}
+        <div class="px-nudge-row">
+          <div class="px-nudge-pad">
+            <button type="button" class="px-step-btn" data-px-nudge="0:-2" aria-label="أعلى">${iconHtml(
+              'arrow-up',
+              'hp-icon hp-icon-sm'
+            )}</button>
+            <button type="button" class="px-step-btn" data-px-nudge="0:2" aria-label="أسفل">${iconHtml(
+              'arrow-down',
+              'hp-icon hp-icon-sm'
+            )}</button>
+            <button type="button" class="px-step-btn" data-px-nudge="2:0" aria-label="يمين">${iconHtml(
+              'arrow-right',
+              'hp-icon hp-icon-sm'
+            )}</button>
+            <button type="button" class="px-step-btn" data-px-nudge="-2:0" aria-label="يسار">${iconHtml(
+              'arrow-left',
+              'hp-icon hp-icon-sm'
+            )}</button>
+          </div>
+          <div class="px-nudge-pad">
+            <button type="button" class="px-chip" data-px-center-axis="x">توسيط أفقي</button>
+            <button type="button" class="px-chip" data-px-center-axis="y">توسيط عمودي</button>
+            <button type="button" class="px-chip is-active" data-px-center-axis="both">المنتصف</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // 12) شفافية الطبقة النشطة
+    else if (activeTool === 'layer-opacity') {
+      let op = 100;
+      if (selectedLayer === 'headline') op = st.headlineOpacity ?? 100;
+      else if (selectedLayer === 'badge') op = st.badgeOpacity ?? 100;
+      else if (selectedLayer === 'logo') op = st.logoOpacity ?? 100;
+      else if (activeExtraTitle) op = activeExtraTitle.opacity ?? 100;
+      else if (activeExtraImg) op = activeExtraImg.opacity ?? 100;
+      else if (activeExtraShape) op = activeExtraShape.opacity ?? 92;
+
+      html = `
+        ${buildTrayHeader(`شفافية ${getLayerLabel()}`, 'droplet')}
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">الوضوح</span>
+          <input type="range" class="px-slider" data-px-slider="active-opacity" min="10" max="100" value="${op}">
+          <span class="px-slider-val" data-px-val="active-opacity">${op}%</span>
+        </div>
+      `;
+    }
+
+    // 13) تخصيص شارة عاجل
+    else if (activeTool === 'badge-ctrl') {
+      html = `
+        ${buildTrayHeader(
+          'شارة الخبر (عاجل / تصريح)',
+          'zap',
+          `<button type="button" class="px-prop-mini-btn" data-px-toggle="showBadge">${
+            st.showBadge ? 'إخفاء' : 'إظهار'
+          }</button>`
+        )}
+        <div class="px-h-rail">
+          <button type="button" class="px-chip" data-px-edit-badge>تعديل النص</button>
+          ${[
+            { id: 'breaking', label: 'طراز عاجل فخم' },
+            { id: 'editorial', label: 'طراز تحريري' },
+            { id: 'auto', label: 'تلقائي' },
+          ]
+            .map(
+              (b) =>
+                `<button type="button" class="px-chip ${
+                  st.badgeStyle === b.id ? 'is-active' : ''
+                }" data-px-badge-style="${b.id}">${b.label}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">الحجم</span>
+          <input type="range" class="px-slider" data-px-slider="badgeScale" min="55" max="165" value="${st.badgeScale}">
+          <span class="px-slider-val" data-px-val="badgeScale">${st.badgeScale}%</span>
+        </div>
+      `;
+    }
+
+    // 14) إضافة أشكال هندسية (PixelLab Shapes)
+    else if (activeTool === 'el-shapes') {
+      html = `
+        ${buildTrayHeader('إضافة شكل هندسي للوحة', 'shapes')}
+        <div class="px-h-rail">
+          <button type="button" class="px-chip is-active" data-px-add-shape="rect">مربع / مستطيل</button>
+          <button type="button" class="px-chip" data-px-add-shape="pill">كبسولة شريطية</button>
+          <button type="button" class="px-chip" data-px-add-shape="circle">دائرة</button>
+          <button type="button" class="px-chip" data-px-add-shape="line">خط فاصل</button>
+        </div>
+      `;
+    }
+
+    // 15) حجم العنصر (الشعار / الصورة المفرغة / الشكل)
+    else if (activeTool === 'el-size') {
+      if (activeExtraShape) {
+        html = `
+          ${buildTrayHeader('أبعاد الشكل الهندسي', 'scaling')}
+          <div class="px-slider-row">
+            <span class="px-slider-lbl">العرض</span>
+            <input type="range" class="px-slider" data-px-slider="shape-w" min="4" max="100" value="${activeExtraShape.widthPercent}">
+            <span class="px-slider-val" data-px-val="shape-w">${activeExtraShape.widthPercent}%</span>
+          </div>
+          <div class="px-slider-row">
+            <span class="px-slider-lbl">الارتفاع</span>
+            <input type="range" class="px-slider" data-px-slider="shape-h" min="1" max="100" value="${activeExtraShape.heightPercent}">
+            <span class="px-slider-val" data-px-val="shape-h">${activeExtraShape.heightPercent}%</span>
+          </div>
+        `;
+      } else {
+        const isImg = Boolean(activeExtraImg);
+        const val = isImg ? activeExtraImg.size : st.logoSize;
+        const max = isImg ? 820 : 460;
+        html = `
+          ${buildTrayHeader(`حجم ${isImg ? activeExtraImg.label : 'شعار الموقع'}`, 'scaling')}
+          <div class="px-slider-row">
+            <button type="button" class="px-step-btn" data-px-step="size:-10">-</button>
+            <input type="range" class="px-slider" data-px-slider="el-size" min="44" max="${max}" value="${val}">
+            <button type="button" class="px-step-btn" data-px-step="size:10">+</button>
+            <span class="px-slider-val" data-px-val="el-size">${val}px</span>
+          </div>
+        `;
+      }
+    }
+
+    // 16) إطار العنصر أو جعله مفرغاً PNG شفافاً
+    else if (activeTool === 'el-style') {
+      if (activeExtraShape) {
+        html = `
+          ${buildTrayHeader('استدارة زوايا الشكل', 'frame')}
+          <div class="px-slider-row">
+            <span class="px-slider-lbl">الزوايا</span>
+            <input type="range" class="px-slider" data-px-slider="shape-rad" min="0" max="120" value="${activeExtraShape.radius}">
+            <span class="px-slider-val" data-px-val="shape-rad">${activeExtraShape.radius}</span>
+          </div>
+        `;
+      } else {
+        const curShape = activeExtraImg ? activeExtraImg.shape : st.logoShape;
+        html = `
+          ${buildTrayHeader('نمط العرض (مفرغ شفاف أو بإطار)', 'frame')}
+          <div class="px-h-rail">
+            <button type="button" class="px-chip ${
+              curShape === 'none' ? 'is-active' : ''
+            }" data-px-el-shape="none">مفرغ شفاف (بدون خلفية)</button>
+            <button type="button" class="px-chip ${
+              curShape === 'rounded' ? 'is-active' : ''
+            }" data-px-el-shape="rounded">إطار منحني</button>
+            <button type="button" class="px-chip ${
+              curShape === 'circle' ? 'is-active' : ''
+            }" data-px-el-shape="circle">دائري</button>
+          </div>
+        `;
+      }
+    }
+
+    // 17) لون وحدود الشكل أو الصورة
+    else if (activeTool === 'el-color') {
+      const curColor = activeExtraShape
+        ? activeExtraShape.fillColor
+        : activeExtraImg
+        ? activeExtraImg.borderColor
+        : st.accentColor;
+      const bw = activeExtraShape
+        ? activeExtraShape.strokeWidth
+        : activeExtraImg
+        ? activeExtraImg.borderWidth
+        : 0;
+      html = `
+        ${buildTrayHeader('اللون والحدود', 'palette')}
+        <div class="px-h-rail">
+          ${COLOR_SWATCHES.map(
+            (hex) =>
+              `<button type="button" class="px-swatch ${
+                curColor === hex ? 'is-active' : ''
+              }" style="background:${hex};" data-px-set-elcolor="${hex}"></button>`
+          ).join('')}
+          <input type="color" class="px-color-picker" data-px-color-input="active-el" value="${escapeAttr(
+            curColor
+          )}">
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">الإطار</span>
+          <input type="range" class="px-slider" data-px-slider="el-border" min="0" max="16" value="${bw}">
+          <span class="px-slider-val" data-px-val="el-border">${bw}px</span>
+        </div>
+      `;
+    }
+
+    // 18) ألوان وتدرّج الخلفية
+    else if (activeTool === 'bg-color') {
+      html = `
+        ${buildTrayHeader('ألوان وتدرّج الخلفية', 'palette')}
+        <div class="px-h-rail">
+          ${BG_GRADIENT_PRESETS.map(
+            (g, idx) => `
+              <button type="button" class="px-chip" data-px-bg-preset="${idx}">
+                <span style="width:12px;height:12px;border-radius:50%;background:linear-gradient(135deg,${g.start},${g.end});border:1px solid rgba(0,0,0,0.2);"></span>
+                <span>${escapeHtml(g.label)}</span>
+              </button>
+            `
+          ).join('')}
+          <input type="color" class="px-color-picker" data-px-color-input="bgColorStart" value="${escapeAttr(
+            st.bgColorStart
+          )}" title="لون أول">
+          <input type="color" class="px-color-picker" data-px-color-input="bgColorEnd" value="${escapeAttr(
+            st.bgColorEnd
+          )}" title="لون ثاني">
+        </div>
+      `;
+    }
+
+    // 19) إطار الصورة الخلفية
+    else if (activeTool === 'bg-frame') {
+      html = `
+        ${buildTrayHeader('شكل إطار الصورة الخلفية', 'layout-panel-top')}
+        <div class="px-h-rail">
+          ${[
+            { id: 'full', label: 'ملء اللوحة' },
+            { id: 'top-card', label: 'بطاقة علوية' },
+            { id: 'framed', label: 'إطار منحني' },
+            { id: 'circle', label: 'دائري' },
+            { id: 'none', label: 'إخفاء الصورة' },
+          ]
+            .map(
+              (f) =>
+                `<button type="button" class="px-chip ${
+                  st.photoFrame === f.id ? 'is-active' : ''
+                }" data-px-photo-frame="${f.id}">${f.label}</button>`
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    // 20) تعتيم الخلفية لوضوح النصوص
+    else if (activeTool === 'bg-overlay') {
+      html = `
+        ${buildTrayHeader('طبقة التعتيم لوضوح النصوص', 'contrast')}
+        <div class="px-h-rail">
+          ${[
+            { id: 'bottom-gradient', label: 'تدرّج سفلي' },
+            { id: 'top-bottom', label: 'علوي وسفلي' },
+            { id: 'full-tint', label: 'شامل' },
+            { id: 'none', label: 'بلا تعتيم' },
+          ]
+            .map(
+              (ov) =>
+                `<button type="button" class="px-chip ${
+                  st.overlayStyle === ov.id ? 'is-active' : ''
+                }" data-px-ov-style="${ov.id}">${ov.label}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">القوة</span>
+          <input type="range" class="px-slider" data-px-slider="overlayOpacity" min="0" max="95" value="${st.overlayOpacity}">
+          <span class="px-slider-val" data-px-val="overlayOpacity">${st.overlayOpacity}%</span>
+        </div>
+      `;
+    }
+
+    // 21) شريط الهوية السفلي
+    else if (activeTool === 'bg-brand') {
+      html = `
+        ${buildTrayHeader(
+          'شريط الهوية السفلي',
+          'award',
+          `<button type="button" class="px-prop-mini-btn" data-px-toggle="showBrandBar">${
+            st.showBrandBar ? 'إخفاء' : 'إظهار'
+          }</button>`
+        )}
+        <div class="px-h-rail">
+          ${[
+            { id: 'strip', label: 'شريط عريض' },
+            { id: 'pill', label: 'كبسولة وسطية' },
+            { id: 'minimal', label: 'توقيع بسيط' },
+          ]
+            .map(
+              (bs) =>
+                `<button type="button" class="px-chip ${
+                  st.brandBarStyle === bs.id ? 'is-active' : ''
+                }" data-px-brand-style="${bs.id}">${bs.label}</button>`
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    // 22) فلاتر الصور الجاهزة
+    else if (activeTool === 'fx-presets') {
+      html = `
+        ${buildTrayHeader('فلاتر الصور السريعة', 'wand-2')}
+        <div class="px-h-rail">
+          ${PHOTO_FILTER_PRESETS.map(
+            (pr) =>
+              `<button type="button" class="px-chip ${
+                st.photoFilterPreset === pr.id ? 'is-active' : ''
+              }" data-px-filter="${escapeAttr(pr.id)}">${escapeHtml(pr.label)}</button>`
+          ).join('')}
+        </div>
+      `;
+    }
+
+    // 23) إضاءة وتباين الصورة
+    else if (activeTool === 'fx-light') {
+      html = `
+        ${buildTrayHeader('الإضاءة والتباين', 'sun-medium')}
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">الإضاءة</span>
+          <input type="range" class="px-slider" data-px-slider="photoBrightness" min="40" max="175" value="${st.photoBrightness}">
+          <span class="px-slider-val" data-px-val="photoBrightness">${st.photoBrightness}%</span>
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">التباين</span>
+          <input type="range" class="px-slider" data-px-slider="photoContrast" min="50" max="185" value="${st.photoContrast}">
+          <span class="px-slider-val" data-px-val="photoContrast">${st.photoContrast}%</span>
+        </div>
+      `;
+    }
+
+    // 24) التشبّع والأبيض والأسود والدفء
+    else if (activeTool === 'fx-color') {
+      html = `
+        ${buildTrayHeader('تشبّع الألوان والدفء', 'droplets')}
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">التشبّع</span>
+          <input type="range" class="px-slider" data-px-slider="photoSaturation" min="0" max="200" value="${st.photoSaturation}">
+          <span class="px-slider-val" data-px-val="photoSaturation">${st.photoSaturation}%</span>
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">أبيض وأسود</span>
+          <input type="range" class="px-slider" data-px-slider="photoGrayscale" min="0" max="100" value="${st.photoGrayscale}">
+          <span class="px-slider-val" data-px-val="photoGrayscale">${st.photoGrayscale}%</span>
+        </div>
+      `;
+    }
+
+    // 25) التعتيم الجانبي والضبابية
+    else if (activeTool === 'fx-vignette') {
+      html = `
+        ${buildTrayHeader('الحواف الداكنة والضبابية', 'aperture')}
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">الحواف</span>
+          <input type="range" class="px-slider" data-px-slider="photoVignette" min="0" max="85" value="${st.photoVignette}">
+          <span class="px-slider-val" data-px-val="photoVignette">${st.photoVignette}%</span>
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">ضبابية</span>
+          <input type="range" class="px-slider" data-px-slider="photoBlur" min="0" max="14" step="0.5" value="${st.photoBlur}">
+          <span class="px-slider-val" data-px-val="photoBlur">${st.photoBlur}px</span>
+        </div>
+      `;
+    }
+
+    // 26) زوم وتدوير وقلب الصورة الخلفية
+    else if (activeTool === 'fx-photo-pos') {
+      html = `
+        ${buildTrayHeader('تكبير وتدوير وقلب الصورة', 'crop')}
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">التكبير</span>
+          <input type="range" class="px-slider" data-px-slider="photoScale" min="60" max="260" value="${st.photoScale}">
+          <span class="px-slider-val" data-px-val="photoScale">${st.photoScale}%</span>
+        </div>
+        <div class="px-h-rail">
+          <button type="button" class="px-chip ${
+            st.photoFlipX ? 'is-active' : ''
+          }" data-px-toggle="photoFlipX">${iconHtml(
+        'flip-horizontal-2',
+        'hp-icon hp-icon-sm'
+      )}<span>قلب أفقي</span></button>
+          <button type="button" class="px-chip ${
+            st.photoFlipY ? 'is-active' : ''
+          }" data-px-toggle="photoFlipY">${iconHtml(
+        'flip-vertical-2',
+        'hp-icon hp-icon-sm'
+      )}<span>قلب عمودي</span></button>
+          <button type="button" class="px-chip" data-px-reset-photo-pos>توسيط الصورة</button>
+        </div>
+      `;
+    }
+
+    tray.hidden = !html;
+    tray.innerHTML = html;
+    renderIcons(tray);
+    window.requestAnimationFrame(fitCanvasToStage);
+  };
+
+  // ===========================================================================
+  // 8. درج الطبقات الجانبي الزجاجي (PixelLab Layers Manager)
+  // ===========================================================================
+
+  const renderLayersDrawerUI = () => {
+    const backdrop = container.querySelector('[data-px-layers-backdrop]');
+    if (!backdrop) return;
+
+    backdrop.hidden = !layersDrawerOpen;
+    if (!layersDrawerOpen) return;
+
+    const rows = [];
+
+    // الترتيب من الطبقة الأعلى بصرياً إلى الأسفل
+    if (editorState.showLogo || editorState.logoSrc) {
+      rows.push({
+        key: 'logo',
+        name: 'شعار الموقع المفرغ',
+        sub: editorState.logoShape === 'none' ? 'مفرغ PNG' : 'داخل إطار',
+        icon: 'shield',
+        visible: Boolean(editorState.showLogo),
+        locked: Boolean(editorState.logoLocked),
+        deletable: false,
+      });
+    }
+
+    for (let i = (editorState.extraTitles || []).length - 1; i >= 0; i -= 1) {
+      const t = editorState.extraTitles[i];
+      rows.push({
+        key: `extra:${t.id}`,
+        name: String(t.text || '').trim().slice(0, 26) || `نص إضافي ${i + 1}`,
+        sub: `نص • ${t.fontSize}px`,
+        icon: 'type',
+        visible: t.visible !== false,
+        locked: Boolean(t.locked),
+        deletable: true,
+      });
+    }
+
+    rows.push({
+      key: 'headline',
+      name: String(editorState.headlineText || '').trim().slice(0, 26) || 'العنوان الرئيسي',
+      sub: `العنوان الأساسي • ${editorState.fontSize}px`,
+      icon: 'heading',
+      visible: editorState.showHeadline !== false,
+      locked: Boolean(editorState.headlineLocked),
+      deletable: false,
+    });
+
+    if (String(editorState.badgeText || '').trim()) {
+      rows.push({
+        key: 'badge',
+        name: `الشارة: ${editorState.badgeText}`,
+        sub: 'شارة الخبر',
+        icon: 'zap',
+        visible: editorState.showBadge !== false,
+        locked: Boolean(editorState.badgeLocked),
+        deletable: false,
+      });
+    }
+
+    for (let i = (editorState.extraImages || []).length - 1; i >= 0; i -= 1) {
+      const im = editorState.extraImages[i];
+      rows.push({
+        key: `img:${im.id}`,
+        name: im.label || `صورة مفرغة ${i + 1}`,
+        sub: im.shape === 'none' ? 'صورة مفرغة PNG' : 'صورة بإطار',
+        icon: 'image',
+        visible: im.visible !== false,
+        locked: Boolean(im.locked),
+        deletable: true,
+      });
+    }
+
+    for (let i = (editorState.extraShapes || []).length - 1; i >= 0; i -= 1) {
+      const sh = editorState.extraShapes[i];
+      rows.push({
+        key: `shape:${sh.id}`,
+        name: sh.label || `شكل ${i + 1}`,
+        sub: `شكل هندسي`,
+        icon: 'shapes',
+        visible: sh.visible !== false,
+        locked: Boolean(sh.locked),
+        deletable: true,
+      });
+    }
+
+    if (photoSrc) {
+      rows.push({
+        key: 'photo',
+        name: 'الصورة الخلفية',
+        sub: editorState.photoFrame === 'none' ? 'مخفية' : 'خلفية القالب',
+        icon: 'image',
+        visible: editorState.photoFrame !== 'none',
+        locked: Boolean(editorState.photoLocked),
+        deletable: true,
+      });
+    }
+
+    const listEl = backdrop.querySelector('[data-px-layers-list]');
+    if (!listEl) return;
+
+    listEl.innerHTML = rows
+      .map(
+        (r) => `
+          <div class="px-layer-row ${selectedLayer === r.key ? 'is-selected' : ''} ${
+          r.visible ? '' : 'is-hidden'
+        }" data-px-layer-pick="${escapeAttr(r.key)}">
+            <div class="px-layer-info">
+              <span class="px-layer-icon">${iconHtml(r.icon, 'hp-icon hp-icon-sm')}</span>
+              <div style="min-width:0;">
+                <div class="px-layer-name">${escapeHtml(r.name)}</div>
+                <div class="px-layer-sub">${escapeHtml(r.sub)}</div>
+              </div>
+            </div>
+            <div class="px-layer-actions">
+              <button type="button" class="px-layer-btn ${
+                r.visible ? 'is-on' : ''
+              }" data-px-layer-vis="${escapeAttr(r.key)}" title="${
+          r.visible ? 'إخفاء' : 'إظهار'
+        }">${iconHtml(r.visible ? 'eye' : 'eye-off', 'hp-icon hp-icon-sm')}</button>
+              <button type="button" class="px-layer-btn ${
+                r.locked ? 'is-on' : ''
+              }" data-px-layer-lock="${escapeAttr(r.key)}" title="${
+          r.locked ? 'فك القفل' : 'قفل التحريك'
+        }">${iconHtml(r.locked ? 'lock' : 'unlock', 'hp-icon hp-icon-sm')}</button>
+              ${
+                r.deletable
+                  ? `<button type="button" class="px-layer-btn is-danger" data-px-layer-del="${escapeAttr(
+                      r.key
+                    )}" title="حذف">${iconHtml('trash-2', 'hp-icon hp-icon-sm')}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `
+      )
+      .join('');
+    renderIcons(listEl);
+  };
+
+  // ===========================================================================
+  // 9. النوافذ السفلية الزجاجية (إضافة + / حفظ وتصدير / تحرير النص / خبر / JSON)
+  // ===========================================================================
+
+  const openSheet = async (sheetName) => {
+    activeSheet = sheetName || '';
+    renderSheetUI();
+
+    if (activeSheet === 'news' && !recentPostsCache && !isLoadingPosts) {
+      isLoadingPosts = true;
+      renderSheetUI();
+      try {
+        recentPostsCache = await listStudioPosts({ maxItems: 25 });
+      } catch {
+        recentPostsCache = [];
+      } finally {
+        isLoadingPosts = false;
+        if (!disposed && activeSheet === 'news') renderSheetUI();
       }
     }
   };
 
-  const handleShareDesign = async (triggerBtn = null) => {
-    const canvas = container.querySelector('#ds-canvas');
-    if (!(canvas instanceof HTMLCanvasElement) || isBusyExport) return;
+  const renderSheetUI = () => {
+    const backdrop = container.querySelector('[data-px-sheet-backdrop]');
+    if (!backdrop) return;
 
+    backdrop.hidden = !activeSheet;
+    if (!activeSheet) {
+      backdrop.innerHTML = '';
+      return;
+    }
+
+    let title = '';
+    let icon = 'sparkles';
+    let body = '';
+
+    if (activeSheet === 'add') {
+      title = 'إضافة عنصر جديد إلى التصميم';
+      icon = 'plus-circle';
+      body = `
+        <div class="px-sheet-grid">
+          <button type="button" class="px-sheet-tile is-primary" data-px-sheet-op="add-text">
+            ${iconHtml('type', 'hp-icon')}
+            <span>نص جديد</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="add-png">
+            ${iconHtml('image-plus', 'hp-icon')}
+            <span>صورة / ملصق مفرغ (PNG)</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="pick-logo">
+            ${iconHtml('shield', 'hp-icon')}
+            <span>شعار الموقع المفرغ</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="add-shape">
+            ${iconHtml('shapes', 'hp-icon')}
+            <span>شكل هندسي / شريط</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="pick-bg-photo">
+            ${iconHtml('image', 'hp-icon')}
+            <span>صورة خلفية</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="pull-news">
+            ${iconHtml('newspaper', 'hp-icon')}
+            <span>سحب من خبر جاهز</span>
+          </button>
+        </div>
+      `;
+    } else if (activeSheet === 'export') {
+      title = 'حفظ وتصدير التصميم بجودة عالية';
+      icon = 'download';
+      body = `
+        <div class="px-sheet-grid">
+          <button type="button" class="px-sheet-tile is-primary" data-px-sheet-op="download" ${
+            isBusyExport ? 'disabled' : ''
+          }>
+            ${iconHtml('download', 'hp-icon')}
+            <span>حفظ في المعرض (PNG)</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="send-notebook" ${
+            isBusyExport ? 'disabled' : ''
+          }>
+            ${iconHtml('send', 'hp-icon')}
+            <span>إرسال للدفتر الأبيض</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="share" ${
+            isBusyExport ? 'disabled' : ''
+          }>
+            ${iconHtml('share-2', 'hp-icon')}
+            <span>مشاركة فورية</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="save-project">
+            ${iconHtml('folder-plus', 'hp-icon')}
+            <span>حفظ كمشروع (PLP)</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="open-projects">
+            ${iconHtml('folder-open', 'hp-icon')}
+            <span>مشاريعي المحفوظة</span>
+          </button>
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="open-json">
+            ${iconHtml('code-2', 'hp-icon')}
+            <span>قوالب JSON / Gemini</span>
+          </button>
+        </div>
+      `;
+    } else if (activeSheet === 'edit-text') {
+      const isBadge = selectedLayer === 'badge';
+      const extra = selectedLayer.startsWith('extra:')
+        ? findExtraTitle(selectedLayer.slice(6))
+        : null;
+      title = isBadge ? 'تعديل نص الشارة' : extra ? 'تعديل النص الإضافي' : 'تعديل العنوان الرئيسي';
+      icon = 'pen-line';
+      const mainVal = isBadge
+        ? editorState.badgeText
+        : extra
+        ? extra.text
+        : editorState.headlineText;
+
+      body = `
+        <textarea id="px-edit-main" class="px-textarea" rows="3" placeholder="اكتب النص هنا...">${escapeHtml(
+          mainVal
+        )}</textarea>
+        ${
+          !isBadge && !extra
+            ? `
+              <input id="px-edit-sub" type="text" class="px-input" value="${escapeAttr(
+                editorState.subtitleText
+              )}" placeholder="السطر الثانوي أو المصدر (اختياري)">
+            `
+            : ''
+        }
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-px-sheet-close>إلغاء</button>
+          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-sheet-op="commit-text">
+            ${iconHtml('check', 'hp-icon hp-icon-sm')}
+            <span>اعتماد النص</span>
+          </button>
+        </div>
+      `;
+    } else if (activeSheet === 'news') {
+      title = 'سحب عنوان وصورة من خبر جاهز';
+      icon = 'newspaper';
+      if (isLoadingPosts) {
+        body = '<div style="padding:20px;text-align:center;color:var(--hp-ink-muted);">جارٍ جلب أحدث المنشورات...</div>';
+      } else if (!Array.isArray(recentPostsCache) || recentPostsCache.length === 0) {
+        body = '<div style="padding:18px;text-align:center;color:var(--hp-ink-muted);">لا توجد منشورات متاحة حالياً.</div>';
+      } else {
+        body = recentPostsCache
+          .slice(0, 14)
+          .map(
+            (p) => `
+              <div class="px-list-row">
+                <div class="px-list-info">
+                  <span class="px-list-title">${escapeHtml(p.title || 'منشور بدون عنوان')}</span>
+                  <span class="px-list-sub">${escapeHtml(p.sectionName)} • ${escapeHtml(
+              formatRelativeTimeAr(p.updatedAt || p.createdAt)
+            )}</span>
+                </div>
+                <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-px-pull-post="${escapeAttr(
+                  p.id
+                )}">سحب</button>
+              </div>
+            `
+          )
+          .join('');
+      }
+    } else if (activeSheet === 'projects') {
+      title = 'مشاريعي المحفوظة (PLP محلي)';
+      icon = 'folder-open';
+      const list = readSavedProjects();
+      body = `
+        <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-sheet-op="save-project">
+          ${iconHtml('folder-plus', 'hp-icon hp-icon-sm')}
+          <span>حفظ التصميم الحالي كمشروع جديد</span>
+        </button>
+        ${
+          list.length === 0
+            ? '<div style="padding:16px;text-align:center;color:var(--hp-ink-muted);">لم تحفظ أي مشاريع بعد.</div>'
+            : list
+                .map(
+                  (pr) => `
+                    <div class="px-list-row">
+                      <div class="px-list-info">
+                        <span class="px-list-title">${escapeHtml(pr.name)}</span>
+                        <span class="px-list-sub">${escapeHtml(formatRelativeTimeAr(pr.savedAt))}</span>
+                      </div>
+                      <div style="display:flex;gap:5px;">
+                        <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-px-load-proj="${escapeAttr(
+                          pr.id
+                        )}">فتح</button>
+                        <button type="button" class="px-layer-btn is-danger" data-px-del-proj="${escapeAttr(
+                          pr.id
+                        )}" title="حذف">${iconHtml('trash-2', 'hp-icon hp-icon-sm')}</button>
+                      </div>
+                    </div>
+                  `
+                )
+                .join('')
+        }
+      `;
+    } else if (activeSheet === 'json') {
+      title = 'قوالب خارجية (JSON / Gemini)';
+      icon = 'code-2';
+      body = `
+        <div class="px-h-rail">
+          <button type="button" class="px-chip is-active" data-px-json-op="copy-prompt">نسخ أمر Gemini</button>
+          <button type="button" class="px-chip" data-px-json-op="export-cur">تصدير تصميمي كـ JSON</button>
+          ${
+            jsonPreviewTemplate
+              ? '<button type="button" class="px-chip" data-px-json-op="clear-preview">إنهاء المعاينة</button>'
+              : ''
+          }
+        </div>
+        <textarea id="px-json-box" class="px-textarea" rows="6" style="font-family:var(--hp-font-mono);font-size:0.78rem;direction:ltr;text-align:left;" placeholder='{ "name": "اسم القالب", ... }'>${escapeHtml(
+          jsonDraft
+        )}</textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+          <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-px-json-op="preview">معاينة على اللوحة</button>
+          ${
+            canManageCloudTemplates
+              ? '<button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-json-op="save-cloud">حفظ القالب للفريق</button>'
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    backdrop.innerHTML = `
+      <div class="px-sheet" role="dialog" aria-modal="true">
+        <div class="px-drawer-head">
+          <span class="px-drawer-title">
+            ${iconHtml(icon, 'hp-icon hp-icon-sm')}
+            <span>${escapeHtml(title)}</span>
+          </span>
+          <button type="button" class="px-top-btn" data-px-sheet-close aria-label="إغلاق">
+            ${iconHtml('x', 'hp-icon hp-icon-sm')}
+          </button>
+        </div>
+        <div class="px-sheet-body">${body}</div>
+      </div>
+    `;
+    renderIcons(backdrop);
+
+    if (activeSheet === 'edit-text') {
+      const inp = backdrop.querySelector('#px-edit-main');
+      if (inp instanceof HTMLTextAreaElement) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    }
+  };
+
+  // ===========================================================================
+  // 10. إجراءات التصدير (بإخفاء إطار التحديد التفاعلي تلقائياً قبل الحفظ)
+  // ===========================================================================
+
+  const renderCleanCanvasForExport = async () => {
+    const canvas = container.querySelector('#px-canvas');
+    if (!(canvas instanceof HTMLCanvasElement)) return null;
+    await renderTemplateToCanvas(canvas, getSelectedTemplate(), editorState, photoSrc, {
+      selectedLayerKey: '',
+    });
+    return canvas;
+  };
+
+  const handleDownload = async (btn = null) => {
+    if (isBusyExport) return;
     isBusyExport = true;
-    if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, true, 'تجهيز...');
-    syncAdaptiveDock();
-
+    if (btn instanceof HTMLButtonElement) setButtonBusy(btn, true, 'تجهيز...');
     try {
-      await renderTemplateToCanvas(canvas, getSelectedTemplate(), editorState, photoSrc);
+      const canvas = await renderCleanCanvasForExport();
+      if (!canvas) return;
+      await downloadCanvasImage(canvas, editorState.headlineText || getSelectedTemplate().name);
+      showToast('تم حفظ الصورة بجودة عالية على جهازك.', { type: 'success' });
+      openSheet('');
+    } catch (err) {
+      showToast(err?.message || 'تعذّر حفظ التصميم.', { type: 'error' });
+    } finally {
+      isBusyExport = false;
+      if (!disposed) {
+        if (btn instanceof HTMLButtonElement) setButtonBusy(btn, false);
+        scheduleCanvasRedraw();
+      }
+    }
+  };
+
+  const handleShare = async (btn = null) => {
+    if (isBusyExport) return;
+    isBusyExport = true;
+    if (btn instanceof HTMLButtonElement) setButtonBusy(btn, true, 'تجهيز...');
+    try {
+      const canvas = await renderCleanCanvasForExport();
+      if (!canvas) return;
       const res = await shareCanvasImage(canvas, {
         title: editorState.headlineText || ORG_INFO.defaultAuthorName,
         text: editorState.headlineText || '',
@@ -437,33 +2090,31 @@ export async function renderDesignerView(container, params = {}) {
       if (res.downloaded) {
         showToast('تم تحميل التصميم لمشاركته من جهازك.', { type: 'info' });
       }
+      openSheet('');
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        showToast(err?.message || 'تعذّرت مشاركة التصميم.', { type: 'error' });
+        showToast(err?.message || 'تعذّرت المشاركة.', { type: 'error' });
       }
     } finally {
       isBusyExport = false;
       if (!disposed) {
-        if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
-        syncAdaptiveDock();
+        if (btn instanceof HTMLButtonElement) setButtonBusy(btn, false);
+        scheduleCanvasRedraw();
       }
     }
   };
 
-  const handleSendToNotebook = async (triggerBtn = null) => {
-    const canvas = container.querySelector('#ds-canvas');
-    if (!(canvas instanceof HTMLCanvasElement) || isBusyExport) return;
-
+  const handleSendToNotebook = async (btn = null) => {
+    if (isBusyExport) return;
     isBusyExport = true;
-    if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, true, 'جارٍ الرفع...');
-    syncAdaptiveDock();
-
+    if (btn instanceof HTMLButtonElement) setButtonBusy(btn, true, 'جارٍ الرفع...');
     try {
-      await renderTemplateToCanvas(canvas, getSelectedTemplate(), editorState, photoSrc);
+      const canvas = await renderCleanCanvasForExport();
+      if (!canvas) return;
       const uploaded = await uploadCanvasImage(canvas, {
         folder: 'posts/covers',
         fileName: `${getSelectedTemplate().id || 'design'}.webp`,
-        quality: 0.92,
+        quality: 0.93,
       });
       if (disposed) return;
 
@@ -472,1774 +2123,174 @@ export async function renderDesignerView(container, params = {}) {
         coverImageUrl: uploaded.url,
         coverImageKey: uploaded.key,
         coverImageSha256: uploaded.sha256,
-        contextLabel: `صورة جاهزة من استوديو المونتاج (${formatBytesAr(uploaded.size)})`,
+        contextLabel: `تصميم جاهز من الاستوديو (${formatBytesAr(uploaded.size)})`,
       };
-
       if (typeof appState.setModuleHandoff === 'function') {
         appState.setModuleHandoff('notebook', payload);
       } else if (typeof appState.pushModuleHandoff === 'function') {
         appState.pushModuleHandoff('notebook', payload);
       }
-
-      showToast('تم رفع التصميم إلى R2 وإرساله للدفتر الأبيض.', { type: 'success' });
+      showToast('تم رفع التصميم وإرساله إلى الدفتر الأبيض.', { type: 'success' });
       await navigateTo('notebook');
     } catch (err) {
       if (!disposed) {
-        showToast(err?.message || 'تعذّر رفع التصميم وإرساله للدفتر.', {
-          type: 'error',
-          duration: 5000,
-        });
+        showToast(err?.message || 'تعذّر رفع التصميم للدفتر.', { type: 'error', duration: 5000 });
       }
     } finally {
       isBusyExport = false;
       if (!disposed) {
-        if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
-        syncAdaptiveDock();
+        if (btn instanceof HTMLButtonElement) setButtonBusy(btn, false);
+        scheduleCanvasRedraw();
       }
     }
   };
 
-  const handleSaveLocalProject = async () => {
-    const defaultName =
-      (editorState.headlineText || '').trim().slice(0, 38) ||
-      `${getSelectedTemplate().name} (${new Date().toLocaleTimeString('ar-YE', {
-        hour: '2-digit',
-        minute: '2-digit',
-      })})`;
-
+  const handleSaveProject = async () => {
+    const defName =
+      String(editorState.headlineText || '').trim().slice(0, 36) ||
+      `${getSelectedTemplate().name}`;
     const name = await promptModal({
-      title: 'حفظ مشروع المونتاج على جهازك',
+      title: 'حفظ كمشروع (PLP محلي)',
       icon: 'folder-plus',
-      label: 'اسم المشروع لاستعادته لاحقاً بكل طبقاته',
-      defaultValue: defaultName,
-      placeholder: 'مثال: تصميم خبر عاجل — التربة',
+      label: 'اسم المشروع لاستعادته بكل طبقاته لاحقاً',
+      defaultValue: defName,
       required: true,
-      confirmText: 'حفظ المشروع',
+      confirmText: 'حفظ',
       cancelText: 'إلغاء',
     });
     if (!name || disposed) return;
 
-    const projects = readSavedProjects();
-    projects.unshift({
+    const list = readSavedProjects();
+    list.unshift({
       id: `proj-${Date.now().toString(36)}`,
       name: name.trim().slice(0, 60),
       templateId: selectedTemplateId,
-      editorState: cloneEditorState(editorState),
+      editorState: cloneState(editorState),
       photoUrl: /^https?:\/\//i.test(photoSrc) ? photoSrc : '',
       savedAt: Date.now(),
     });
-    writeSavedProjects(projects);
-    showToast('تم حفظ المشروع في «مشاريعي المحفوظة» على الجهاز.', { type: 'success' });
-    if (activeDrawer === 'projects') renderDrawerOverlayUI();
+    writeSavedProjects(list);
+    showToast('تم حفظ المشروع في «مشاريعي المحفوظة».', { type: 'success' });
+    if (activeSheet === 'projects') renderSheetUI();
   };
 
   // ===========================================================================
-  // 6. التحديد الذكي باللمس + السحب الحر في أي مكان + التكبير بإصبعين (Pinch)
+  // 11. إجراءات الطبقات (إضافة / تكرار / حذف / توسيط)
   // ===========================================================================
 
-  const activePointers = new Map();
-  let dragSession = null;
-
-  const detectHitLayerAt = (nx, ny) => {
-    // 1) طبقة شعار الموقع (الأعلى بصرياً)
-    if (editorState.showLogo) {
-      const lx = Number(editorState.logoXPercent ?? 11);
-      const ly = Number(editorState.logoYPercent ?? 10);
-      if (Math.hypot(nx - lx, ny - ly) <= 10.5) {
-        return 'logo';
-      }
-    }
-
-    // 2) طبقة العناوين الإضافية المتعددة (من الأحدث للأقدم)
-    const extras = Array.isArray(editorState.extraTitles) ? editorState.extraTitles : [];
-    for (let i = extras.length - 1; i >= 0; i -= 1) {
-      const item = extras[i];
-      if (!item || !String(item.text || '').trim()) continue;
-      const ex = Number(item.xPercent ?? 50);
-      const ey = Number(item.yPercent ?? 44);
-      const align = item.align || 'center';
-      const centerX = align === 'right' ? ex - 20 : align === 'left' ? ex + 20 : ex;
-      if (Math.abs(nx - centerX) <= 26 && ny >= ey - 5 && ny <= ey + 15) {
-        selectedExtraId = item.id;
-        return `extra:${item.id}`;
-      }
-    }
-
-    // 3) طبقة الشارة (عاجل / تصريح...)
-    if (editorState.showBadge !== false && String(editorState.badgeText || '').trim()) {
-      const bx = Number(editorState.badgeXPercent ?? 92);
-      const by = Number(editorState.badgeYPercent ?? 6.5);
-      const align = editorState.textAlign || 'right';
-      const centerX = align === 'right' ? bx - 12 : align === 'left' ? bx + 12 : bx;
-      if (Math.abs(nx - centerX) <= 18 && ny >= by - 4 && ny <= by + 13) {
-        return 'badge';
-      }
-    }
-
-    // 4) العنوان الرئيسي
-    const hx = Number(editorState.textXPercent ?? 92);
-    const hy = Number(editorState.textYPercent ?? 62);
-    const hAlign = editorState.textAlign || 'right';
-    const hCenterX = hAlign === 'right' ? hx - 34 : hAlign === 'left' ? hx + 34 : hx;
-    if (Math.abs(nx - hCenterX) <= 40 && ny >= hy - 4 && ny <= hy + 24) {
-      return 'headline';
-    }
-
-    // 5) إذا لم يُلمس عنصر نصي مباشر: حرّك الصورة إن وُجدت، وإلا أبقِ الطبقة النشطة
-    if (photoSrc && editorState.photoFrame !== 'none') {
-      return 'photo';
-    }
-    return activeLayer;
+  const addNewTextLayer = () => {
+    const count = (editorState.extraTitles || []).length;
+    const item = createExtraTitleLayer({
+      text: `نص جديد ${count + 1}`,
+      yPercent: clamp(32 + count * 9, 14, 78),
+      color: editorState.textColor || '#ffffff',
+    });
+    editorState.extraTitles = [...(editorState.extraTitles || []), item];
+    activeCat = 'text';
+    activeTool = '';
+    pushHistoryNow();
+    selectLayerAndSync(`extra:${item.id}`, { switchCategory: true });
+    openSheet('edit-text');
   };
 
-  const readLayerPosition = (layerKey) => {
-    if (layerKey === 'headline') {
-      return { x: Number(editorState.textXPercent ?? 92), y: Number(editorState.textYPercent ?? 62) };
-    }
-    if (layerKey === 'badge') {
-      return {
-        x: Number(editorState.badgeXPercent ?? 92),
-        y: Number(editorState.badgeYPercent ?? 6.5),
-      };
-    }
-    if (layerKey === 'logo') {
-      return { x: Number(editorState.logoXPercent ?? 11), y: Number(editorState.logoYPercent ?? 10) };
-    }
-    if (layerKey === 'photo') {
-      return { x: Number(editorState.photoOffsetX ?? 0), y: Number(editorState.photoOffsetY ?? 0) };
-    }
-    if (layerKey.startsWith('extra:')) {
-      const id = layerKey.slice(6);
-      const item = (editorState.extraTitles || []).find((t) => t.id === id);
-      if (item) return { x: Number(item.xPercent ?? 50), y: Number(item.yPercent ?? 44) };
-    }
-    return { x: 50, y: 50 };
+  const addNewShapeLayer = (kind = 'rect') => {
+    const labels = { rect: 'مستطيل', pill: 'كبسولة', circle: 'دائرة', line: 'خط فاصل' };
+    const item = createExtraShapeLayer({
+      kind,
+      label: labels[kind] || 'شكل هندسي',
+      fillColor: editorState.accentColor || '#d91b3e',
+      widthPercent: kind === 'circle' ? 28 : kind === 'line' ? 74 : 48,
+      heightPercent: kind === 'circle' ? 28 : kind === 'line' ? 2 : 14,
+      radius: kind === 'rect' ? 22 : 99,
+    });
+    editorState.extraShapes = [...(editorState.extraShapes || []), item];
+    activeCat = 'elements';
+    pushHistoryNow();
+    selectLayerAndSync(`shape:${item.id}`, { switchCategory: true });
+    showToast('تمت إضافة الشكل — اسحبه أو كبّره بإصبعين.', { type: 'info', duration: 2400 });
   };
 
-  const readLayerScale = (layerKey) => {
-    if (layerKey === 'photo') return Number(editorState.photoScale ?? 100);
-    if (layerKey === 'logo') return Number(editorState.logoSize ?? 108);
-    if (layerKey === 'badge') return Number(editorState.badgeScale ?? 100);
-    if (layerKey === 'headline') return Number(editorState.fontSize ?? 56);
-    if (layerKey.startsWith('extra:')) {
-      const id = layerKey.slice(6);
-      const item = (editorState.extraTitles || []).find((t) => t.id === id);
-      return Number(item?.fontSize ?? 38);
-    }
-    return 100;
-  };
-
-  const syncVisibleRangeValue = (key, val, suffix = '') => {
-    const slider = container.querySelector(`input[data-ds-range="${key}"]`);
-    if (slider instanceof HTMLInputElement) slider.value = String(val);
-    const valSpan = container.querySelector(`[data-ds-val="${key}"]`);
-    if (valSpan) valSpan.textContent = `${val}${suffix}`;
-  };
-
-  const applyLayerPosition = (layerKey, nextX, nextY) => {
-    let snapped = false;
-    let outX = nextX;
-    let outY = nextY;
-
-    if (layerKey === 'photo') {
-      outX = Math.round(clamp(nextX, -100, 100));
-      outY = Math.round(clamp(nextY, -100, 100));
-      editorState.photoOffsetX = outX;
-      editorState.photoOffsetY = outY;
-      syncVisibleRangeValue('photoOffsetX', outX);
-      syncVisibleRangeValue('photoOffsetY', outY);
-    } else if (layerKey === 'headline') {
-      outX = snapToCenter(clamp(nextX, 6, 94));
-      outY = snapToCenter(clamp(nextY, 8, 86));
-      snapped = outX === 50 || outY === 50;
-      editorState.textXPercent = outX;
-      editorState.textYPercent = outY;
-      syncVisibleRangeValue('textXPercent', outX, '%');
-      syncVisibleRangeValue('textYPercent', outY, '%');
-    } else if (layerKey === 'badge') {
-      outX = snapToCenter(clamp(nextX, 5, 95));
-      outY = snapToCenter(clamp(nextY, 3, 88));
-      snapped = outX === 50 || outY === 50;
-      editorState.badgeXPercent = outX;
-      editorState.badgeYPercent = outY;
-      syncVisibleRangeValue('badgeXPercent', outX, '%');
-      syncVisibleRangeValue('badgeYPercent', outY, '%');
-    } else if (layerKey === 'logo') {
-      outX = snapToCenter(clamp(nextX, 5, 95));
-      outY = snapToCenter(clamp(nextY, 5, 95));
-      snapped = outX === 50 || outY === 50;
-      editorState.logoXPercent = outX;
-      editorState.logoYPercent = outY;
-      syncVisibleRangeValue('logoXPercent', outX, '%');
-      syncVisibleRangeValue('logoYPercent', outY, '%');
-    } else if (layerKey.startsWith('extra:')) {
-      const id = layerKey.slice(6);
-      const item = (editorState.extraTitles || []).find((t) => t.id === id);
-      if (item) {
-        outX = snapToCenter(clamp(nextX, 5, 95));
-        outY = snapToCenter(clamp(nextY, 5, 92));
-        snapped = outX === 50 || outY === 50;
-        item.xPercent = outX;
-        item.yPercent = outY;
-        syncVisibleRangeValue(`extra-x:${id}`, outX, '%');
-        syncVisibleRangeValue(`extra-y:${id}`, outY, '%');
-      }
-    }
-
-    const guide = container.querySelector('[data-ds-guide-grid]');
-    if (guide) guide.classList.toggle('is-visible', showGuideGrid || snapped);
-
-    const coordsEl = container.querySelector('[data-ds-drag-coords]');
-    if (coordsEl) {
-      coordsEl.textContent = `${getLayerDisplayName(layerKey)} • X:${outX}%  Y:${outY}%`;
+  const duplicateSelectedLayer = () => {
+    if (selectedLayer.startsWith('extra:')) {
+      const orig = findExtraTitle(selectedLayer.slice(6));
+      if (!orig) return;
+      const copy = createExtraTitleLayer({
+        ...orig,
+        id: undefined,
+        yPercent: clamp((orig.yPercent || 44) + 8, 6, 90),
+      });
+      editorState.extraTitles = [...editorState.extraTitles, copy];
+      pushHistoryNow();
+      selectLayerAndSync(`extra:${copy.id}`);
+    } else if (selectedLayer.startsWith('img:')) {
+      const orig = findExtraImage(selectedLayer.slice(4));
+      if (!orig) return;
+      const copy = createExtraImageLayer({
+        ...orig,
+        id: undefined,
+        xPercent: clamp((orig.xPercent || 50) + 6, 6, 94),
+        yPercent: clamp((orig.yPercent || 35) + 6, 6, 94),
+      });
+      editorState.extraImages = [...editorState.extraImages, copy];
+      pushHistoryNow();
+      selectLayerAndSync(`img:${copy.id}`);
+    } else if (selectedLayer.startsWith('shape:')) {
+      const orig = findExtraShape(selectedLayer.slice(6));
+      if (!orig) return;
+      const copy = createExtraShapeLayer({
+        ...orig,
+        id: undefined,
+        yPercent: clamp((orig.yPercent || 50) + 8, 6, 94),
+      });
+      editorState.extraShapes = [...editorState.extraShapes, copy];
+      pushHistoryNow();
+      selectLayerAndSync(`shape:${copy.id}`);
+    } else if (selectedLayer === 'headline') {
+      const copy = createExtraTitleLayer({
+        text: editorState.headlineText || 'نسخة عنوان',
+        fontSize: editorState.fontSize,
+        fontFamily: editorState.fontFamily,
+        color: editorState.textColor,
+        align: editorState.textAlign,
+        yPercent: clamp((editorState.textYPercent || 62) - 12, 8, 86),
+      });
+      editorState.extraTitles = [...(editorState.extraTitles || []), copy];
+      pushHistoryNow();
+      selectLayerAndSync(`extra:${copy.id}`);
     }
   };
 
-  const applyLayerScale = (layerKey, nextScaleVal) => {
-    let display = '';
-    if (layerKey === 'photo') {
-      const v = Math.round(clamp(nextScaleVal, 60, 260));
-      editorState.photoScale = v;
-      syncVisibleRangeValue('photoScale', v, '%');
-      display = `${v}%`;
-    } else if (layerKey === 'logo') {
-      const v = Math.round(clamp(nextScaleVal, 48, 280));
-      editorState.logoSize = v;
-      syncVisibleRangeValue('logoSize', v, 'px');
-      display = `${v}px`;
-    } else if (layerKey === 'badge') {
-      const v = Math.round(clamp(nextScaleVal, 65, 145));
-      editorState.badgeScale = v;
-      syncVisibleRangeValue('badgeScale', v, '%');
-      display = `${v}%`;
-    } else if (layerKey === 'headline') {
-      const v = Math.round(clamp(nextScaleVal, 24, 96));
-      editorState.fontSize = v;
-      syncVisibleRangeValue('fontSize', v, 'px');
-      display = `${v}px`;
-    } else if (layerKey.startsWith('extra:')) {
-      const id = layerKey.slice(6);
-      const item = (editorState.extraTitles || []).find((t) => t.id === id);
-      if (item) {
-        const v = Math.round(clamp(nextScaleVal, 18, 92));
-        item.fontSize = v;
-        syncVisibleRangeValue(`extra-size:${id}`, v, 'px');
-        display = `${v}px`;
-      }
+  const deleteOrHideLayer = (key = selectedLayer) => {
+    if (!key) return;
+    if (key.startsWith('extra:')) {
+      editorState.extraTitles = (editorState.extraTitles || []).filter((t) => t.id !== key.slice(6));
+      if (selectedLayer === key) selectedLayer = 'headline';
+    } else if (key.startsWith('img:')) {
+      editorState.extraImages = (editorState.extraImages || []).filter((t) => t.id !== key.slice(4));
+      if (selectedLayer === key) selectedLayer = '';
+    } else if (key.startsWith('shape:')) {
+      editorState.extraShapes = (editorState.extraShapes || []).filter((t) => t.id !== key.slice(6));
+      if (selectedLayer === key) selectedLayer = '';
+    } else if (key === 'logo') {
+      editorState.showLogo = false;
+      if (selectedLayer === 'logo') selectedLayer = '';
+    } else if (key === 'badge') {
+      editorState.showBadge = false;
+      if (selectedLayer === 'badge') selectedLayer = '';
+    } else if (key === 'headline') {
+      editorState.showHeadline = false;
+      if (selectedLayer === 'headline') selectedLayer = '';
+    } else if (key === 'photo') {
+      photoSrc = '';
+      if (selectedLayer === 'photo') selectedLayer = '';
     }
 
-    const coordsEl = container.querySelector('[data-ds-drag-coords]');
-    if (coordsEl && display) {
-      coordsEl.textContent = `حجم ${getLayerDisplayName(layerKey)}: ${display}`;
-    }
-  };
-
-  const bindCanvasPointerGestures = () => {
-    const viewport = container.querySelector('#ds-canvas-viewport');
-    const canvas = container.querySelector('#ds-canvas');
-    if (!(viewport instanceof HTMLElement) || !(canvas instanceof HTMLCanvasElement)) {
-      return () => {};
-    }
-
-    const getTwoFingerDist = () => {
-      const pts = Array.from(activePointers.values());
-      if (pts.length < 2) return 0;
-      return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    };
-
-    const onPointerDown = (ev) => {
-      if (ev.button !== undefined && ev.button !== 0 && ev.pointerType === 'mouse') return;
-      ev.preventDefault();
-      try {
-        viewport.setPointerCapture(ev.pointerId);
-      } catch {
-        // تجاهل
-      }
-
-      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-      const rect = canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-
-      if (activePointers.size === 1) {
-        const nx = clamp(((ev.clientX - rect.left) / rect.width) * 100, 0, 100);
-        const ny = clamp(((ev.clientY - rect.top) / rect.height) * 100, 0, 100);
-
-        if (smartTouchSelect) {
-          const detected = detectHitLayerAt(nx, ny);
-          if (detected && detected !== activeLayer) {
-            activeLayer = detected;
-            renderLayerBarUI();
-            updateStageHeaderStatus();
-          }
-        }
-
-        const startPos = readLayerPosition(activeLayer);
-        dragSession = {
-          mode: 'drag',
-          layerKey: activeLayer,
-          rect,
-          startClientX: ev.clientX,
-          startClientY: ev.clientY,
-          startX: startPos.x,
-          startY: startPos.y,
-          moved: false,
-        };
-        viewport.classList.add('is-dragging');
-      } else if (activePointers.size === 2) {
-        dragSession = {
-          mode: 'pinch',
-          layerKey: activeLayer,
-          initialDist: Math.max(12, getTwoFingerDist()),
-          initialScale: readLayerScale(activeLayer),
-          moved: false,
-        };
-        viewport.classList.add('is-dragging');
-      }
-    };
-
-    const onPointerMove = (ev) => {
-      if (!activePointers.has(ev.pointerId) || !dragSession) return;
-      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-
-      if (dragSession.mode === 'pinch' && activePointers.size >= 2) {
-        const dist = getTwoFingerDist();
-        const ratio = dist / dragSession.initialDist;
-        dragSession.moved = true;
-        applyLayerScale(dragSession.layerKey, dragSession.initialScale * ratio);
-        scheduleCanvasRedraw();
-        return;
-      }
-
-      if (dragSession.mode === 'drag' && activePointers.size === 1) {
-        const dxPx = ev.clientX - dragSession.startClientX;
-        const dyPx = ev.clientY - dragSession.startClientY;
-        if (!dragSession.moved && Math.hypot(dxPx, dyPx) < 3) return;
-        dragSession.moved = true;
-
-        const dxPct = (dxPx / dragSession.rect.width) * 100;
-        const dyPct = (dyPx / dragSession.rect.height) * 100;
-        const factor = dragSession.layerKey === 'photo' ? 1.5 : 1;
-
-        applyLayerPosition(
-          dragSession.layerKey,
-          dragSession.startX + dxPct * factor,
-          dragSession.startY + dyPct * factor
-        );
-        scheduleCanvasRedraw();
-      }
-    };
-
-    const finishPointer = (ev) => {
-      activePointers.delete(ev.pointerId);
-      if (activePointers.size === 0) {
-        viewport.classList.remove('is-dragging');
-        const guide = container.querySelector('[data-ds-guide-grid]');
-        if (guide) guide.classList.toggle('is-visible', showGuideGrid);
-        if (dragSession?.moved) {
-          pushHistoryNow();
-        }
-        dragSession = null;
-      }
-    };
-
-    viewport.addEventListener('pointerdown', onPointerDown);
-    viewport.addEventListener('pointermove', onPointerMove);
-    viewport.addEventListener('pointerup', finishPointer);
-    viewport.addEventListener('pointercancel', finishPointer);
-
-    return () => {
-      viewport.removeEventListener('pointerdown', onPointerDown);
-      viewport.removeEventListener('pointermove', onPointerMove);
-      viewport.removeEventListener('pointerup', finishPointer);
-      viewport.removeEventListener('pointercancel', finishPointer);
-    };
-  };
-
-  // ===========================================================================
-  // 7. رسم شريط الطبقات وصفّ القوالب المربعة
-  // ===========================================================================
-
-  const renderLayerBarUI = () => {
-    const bar = container.querySelector('[data-ds-layer-bar]');
-    if (!bar) return;
-
-    const extras = Array.isArray(editorState.extraTitles) ? editorState.extraTitles : [];
-
-    const chips = [
-      { key: 'headline', label: 'العنوان', icon: 'type' },
-      { key: 'badge', label: 'الشارة', icon: 'zap' },
-      { key: 'logo', label: editorState.showLogo ? 'الشعار' : 'الشعار (مخفي)', icon: 'shield' },
-      { key: 'photo', label: 'الصورة', icon: 'image' },
-      ...extras.map((item, idx) => ({
-        key: `extra:${item.id}`,
-        label: `عنوان ${idx + 2}`,
-        icon: 'heading',
-      })),
-    ];
-
-    bar.innerHTML = `
-      ${chips
-        .map(
-          (ch) => `
-            <button
-              type="button"
-              class="ds-layer-chip ${activeLayer === ch.key ? 'is-active' : ''}"
-              data-ds-select-layer="${escapeAttr(ch.key)}"
-            >
-              ${iconHtml(ch.icon, 'hp-icon hp-icon-sm')}
-              <span>${escapeHtml(ch.label)}</span>
-            </button>
-          `
-        )
-        .join('')}
-      <button type="button" class="ds-layer-chip is-add" data-ds-action="quick-add-extra">
-        ${iconHtml('plus', 'hp-icon hp-icon-sm')}
-        <span>عنوان إضافي</span>
-      </button>
-    `;
-
-    renderIcons(bar);
-    updateStageHeaderStatus();
-  };
-
-  const renderTemplateRailUI = () => {
-    const rail = container.querySelector('[data-ds-tpl-rail]');
-    if (!rail) return;
-
-    const results = templateSearchIndex.search(templateQuery);
-    if (results.length === 0) {
-      rail.innerHTML = `
-        <div style="width:100%;padding:14px;text-align:center;color:var(--hp-ink-muted);font-size:0.82rem;">
-          لا توجد قوالب مطابقة لعبارة «${escapeHtml(templateQuery)}».
-        </div>
-      `;
-      return;
-    }
-
-    rail.innerHTML = results
-      .map((tpl) => {
-        const isSelected = !jsonPreviewTemplate && tpl.id === selectedTemplateId;
-        const gradA = tpl.thumbGradient?.[0] || tpl.theme?.accent || '#d91b3e';
-        const gradB = tpl.thumbGradient?.[1] || tpl.theme?.backgroundEnd || '#7a0920';
-        const isPinned = Boolean(tpl.adminPinned || tpl.userPinned || tpl.isPinned);
-
-        return `
-          <button
-            type="button"
-            class="ds-tpl-card ${isSelected ? 'is-selected' : ''}"
-            data-ds-select-tpl="${escapeAttr(tpl.id)}"
-            aria-pressed="${isSelected ? 'true' : 'false'}"
-          >
-            <span class="ds-tpl-thumb" style="background:linear-gradient(145deg, ${escapeAttr(
-              gradA
-            )} 0%, ${escapeAttr(gradB)} 100%);">
-              ${
-                isPinned
-                  ? `<span class="ds-tpl-pin">${iconHtml('pin', 'hp-icon hp-icon-sm')}</span>`
-                  : ''
-              }
-              <span class="ds-tpl-tag">${escapeHtml(tpl.category || 'قالب')}</span>
-              <span class="ds-tpl-lines" aria-hidden="true"><span></span><span></span></span>
-            </span>
-            <span class="ds-tpl-name">${escapeHtml(tpl.name)}</span>
-          </button>
-        `;
-      })
-      .join('');
-
-    renderIcons(rail);
-  };
-
-  // ===========================================================================
-  // 8. رسم اللوحة النشطة للأدوات الاحترافية (6 تبويبات متكاملة)
-  // ===========================================================================
-
-  const renderActivePanelUI = () => {
-    const host = container.querySelector('[data-ds-panel-host]');
-    if (!host) return;
-
-    const tpl = getSelectedTemplate();
-    const st = editorState;
-    const fonts = getAvailableTemplateFonts();
-    let html = '';
-
-    // -------------------------------------------------------------------------
-    // تبويب 1: القوالب والمقاسات واستيراد/تصدير قوالب JSON
-    // -------------------------------------------------------------------------
-    if (activeTab === 'templates') {
-      html = `
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('layout-template', 'hp-icon hp-icon-sm')}
-              <span>مكتبة القوالب والبحث الذكي</span>
-            </h2>
-            <button type="button" class="ds-chip" data-ds-drawer="json">
-              ${iconHtml('code-2', 'hp-icon hp-icon-sm')}
-              <span>قوالب JSON / Gemini</span>
-            </button>
-          </div>
-
-          <div class="ds-search-wrap">
-            <span class="ds-search-icon">${iconHtml('search', 'hp-icon hp-icon-sm')}</span>
-            <input
-              id="ds-tpl-search"
-              type="search"
-              class="ds-search-input"
-              value="${escapeAttr(templateQuery)}"
-              placeholder="ابحث بذكاء: عاجل، تصريح، تقرير، ميداني، بيان..."
-              autocomplete="off"
-            >
-            ${
-              templateQuery
-                ? `<button type="button" class="ds-search-clear" data-ds-action="clear-tpl-search" aria-label="مسح البحث">${iconHtml(
-                    'x',
-                    'hp-icon hp-icon-sm'
-                  )}</button>`
-                : ''
-            }
-          </div>
-
-          <div class="ds-tpl-rail" data-ds-tpl-rail></div>
-
-          <div class="ds-divider"></div>
-
-          <div class="ds-field">
-            <span class="ds-label">
-              ${iconHtml('maximize-2', 'hp-icon hp-icon-sm')}
-              <span>مقاس التصميم (الأبعاد القياسية)</span>
-            </span>
-            <div class="ds-chips-row">
-              ${CANVAS_SIZE_PRESETS.map((sz) => {
-                const isCur = st.canvasWidth === sz.width && st.canvasHeight === sz.height;
-                return `
-                  <button
-                    type="button"
-                    class="ds-chip ${isCur ? 'is-active' : ''}"
-                    data-ds-size="${sz.width}x${sz.height}"
-                  >
-                    ${escapeHtml(sz.label)}
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <div class="ds-chips-row">
-            <button type="button" class="ds-chip" data-ds-action="pin-current-tpl">
-              ${iconHtml('pin', 'hp-icon hp-icon-sm')}
-              <span>${tpl.userPinned ? 'إلغاء تثبيت القالب عندي' : 'تثبيت القالب عندي'}</span>
-            </button>
-            <button type="button" class="ds-chip" data-ds-action="reset-current-tpl">
-              ${iconHtml('rotate-ccw', 'hp-icon hp-icon-sm')}
-              <span>إعادة ضبط القالب</span>
-            </button>
-            ${
-              canManageCloudTemplates && tpl.source === 'custom'
-                ? `
-                  <button type="button" class="ds-chip" style="color:var(--hp-danger);" data-ds-action="delete-cloud-tpl">
-                    ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
-                    <span>حذف القالب السحابي</span>
-                  </button>
-                `
-                : ''
-            }
-          </div>
-        </section>
-      `;
-    }
-
-    // -------------------------------------------------------------------------
-    // تبويب 2: العنوان الرئيسي والطباعة والموضع الدقيق
-    // -------------------------------------------------------------------------
-    else if (activeTab === 'text') {
-      html = `
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('type', 'hp-icon hp-icon-sm')}
-              <span>العنوان الرئيسي والطباعة</span>
-            </h2>
-            <button type="button" class="ds-chip" data-ds-drawer="news">
-              ${iconHtml('newspaper', 'hp-icon hp-icon-sm')}
-              <span>سحب من خبر</span>
-            </button>
-          </div>
-
-          <div class="ds-field">
-            <label class="ds-label" for="ds-headline">نص العنوان الرئيسي</label>
-            <textarea
-              id="ds-headline"
-              class="ds-textarea"
-              rows="2"
-              placeholder="اكتب عنوان التصميم هنا (يدعم عدة أسطر)..."
-            >${escapeHtml(st.headlineText)}</textarea>
-          </div>
-
-          <div class="ds-field">
-            <label class="ds-label" for="ds-subtitle">السطر الثانوي / المصدر / اسم المتحدث</label>
-            <input
-              id="ds-subtitle"
-              type="text"
-              class="ds-input"
-              maxlength="110"
-              value="${escapeAttr(st.subtitleText)}"
-              placeholder="مثال: متابعة خاصة — تعز"
-            >
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-field">
-              <label class="ds-label" for="ds-font">الخط العربي</label>
-              <select id="ds-font" class="ds-select">
-                ${fonts
-                  .map(
-                    (f) =>
-                      `<option value="${escapeAttr(f.id)}" ${
-                        f.id === st.fontFamily ? 'selected' : ''
-                      }>${escapeHtml(f.label)}</option>`
-                  )
-                  .join('')}
-              </select>
-            </div>
-
-            <div class="ds-field">
-              <span class="ds-label">محاذاة النص</span>
-              <div class="ds-chips-row">
-                ${[
-                  { id: 'right', icon: 'align-right' },
-                  { id: 'center', icon: 'align-center' },
-                  { id: 'left', icon: 'align-left' },
-                ]
-                  .map(
-                    (al) => `
-                      <button
-                        type="button"
-                        class="ds-chip ${st.textAlign === al.id ? 'is-active' : ''}"
-                        data-ds-align="${al.id}"
-                        style="flex:1;"
-                      >
-                        ${iconHtml(al.icon, 'hp-icon hp-icon-sm')}
-                      </button>
-                    `
-                  )
-                  .join('')}
-              </div>
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>حجم الخط</span>
-                <span class="ds-range-val" data-ds-val="fontSize">${st.fontSize}px</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="fontSize" min="24" max="96" value="${st.fontSize}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>تباعد الأسطر</span>
-                <span class="ds-range-val" data-ds-val="headlineLineHeight">${st.headlineLineHeight}</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="headlineLineHeight" min="1.1" max="1.9" step="0.04" value="${st.headlineLineHeight}">
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>موضع أفقي (X)</span>
-                <span class="ds-range-val" data-ds-val="textXPercent">${st.textXPercent}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="textXPercent" min="6" max="94" value="${st.textXPercent}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>موضع عمودي (Y)</span>
-                <span class="ds-range-val" data-ds-val="textYPercent">${st.textYPercent}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="textYPercent" min="8" max="86" value="${st.textYPercent}">
-            </div>
-          </div>
-
-          <div class="ds-range-row">
-            <div class="ds-range-head">
-              <span>تحديد حواف الحروف (Stroke)</span>
-              <span class="ds-range-val" data-ds-val="headlineStroke">${st.headlineStroke}</span>
-            </div>
-            <input type="range" class="ds-range" data-ds-range="headlineStroke" min="0" max="6" step="0.5" value="${st.headlineStroke}">
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-field">
-              <span class="ds-label">لون النص</span>
-              <div class="ds-swatches">
-                ${TEXT_SWATCHES.map(
-                  (hex) => `
-                    <button type="button" class="ds-swatch ${
-                      st.textColor === hex ? 'is-active' : ''
-                    }" style="background:${hex};" data-ds-color="textColor:${hex}"></button>
-                  `
-                ).join('')}
-                <input type="color" class="ds-color-picker" data-ds-color-input="textColor" value="${escapeAttr(
-                  st.textColor
-                )}" aria-label="لون نص مخصص">
-              </div>
-            </div>
-
-            <div class="ds-field">
-              <span class="ds-label">اللون البارز والشارة</span>
-              <div class="ds-swatches">
-                ${ACCENT_SWATCHES.map(
-                  (hex) => `
-                    <button type="button" class="ds-swatch ${
-                      st.accentColor === hex ? 'is-active' : ''
-                    }" style="background:${hex};" data-ds-color="accentColor:${hex}"></button>
-                  `
-                ).join('')}
-                <input type="color" class="ds-color-picker" data-ds-color-input="accentColor" value="${escapeAttr(
-                  st.accentColor
-                )}" aria-label="لون بارز مخصص">
-              </div>
-            </div>
-          </div>
-
-          <div class="ds-field">
-            <span class="ds-label">خلفية كبسولية خلف العنوان</span>
-            <div class="ds-swatches">
-              ${PILL_BG_SWATCHES.map(
-                (p) => `
-                  <button
-                    type="button"
-                    class="ds-swatch ${p.id === 'none' ? 'is-none' : ''} ${
-                  st.headlineBgColor === p.id ? 'is-active' : ''
-                }"
-                    style="${p.css ? `background:${p.css};` : ''}"
-                    data-ds-color="headlineBgColor:${escapeAttr(p.id)}"
-                    title="${escapeAttr(p.label)}"
-                  ></button>
-                `
-              ).join('')}
-              <button type="button" class="ds-chip ${
-                st.showAccentBar ? 'is-active' : ''
-              }" data-ds-toggle="showAccentBar">
-                <span>شريط جانبي</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="ds-field">
-            <span class="ds-label">نقل سريع لموضع العنوان</span>
-            <div class="ds-chips-row">
-              ${QUICK_POSITIONS.map(
-                (pos) => `
-                  <button type="button" class="ds-chip" data-ds-quick-pos="headline:${pos.x}:${pos.y}">
-                    ${escapeHtml(pos.label)}
-                  </button>
-                `
-              ).join('')}
-            </div>
-          </div>
-        </section>
-      `;
-    }
-
-    // -------------------------------------------------------------------------
-    // تبويب 3: العناوين المتعددة الحرة + تخصيص الشارة الفخمة (عاجل)
-    // -------------------------------------------------------------------------
-    else if (activeTab === 'layers') {
-      const extras = Array.isArray(st.extraTitles) ? st.extraTitles : [];
-
-      html = `
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('layers', 'hp-icon hp-icon-sm')}
-              <span>العناوين الإضافية المتعددة (${extras.length})</span>
-            </h2>
-            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-ds-action="add-extra-title">
-              ${iconHtml('plus', 'hp-icon hp-icon-sm')}
-              <span>إضافة عنوان جديد</span>
-            </button>
-          </div>
-
-          ${
-            extras.length === 0
-              ? `
-                <div style="padding:14px;border-radius:15px;background:var(--hp-rose-50);border:1px dashed rgba(225,29,72,0.24);text-align:center;font-size:0.82rem;color:var(--hp-ink-secondary);">
-                  يمكنك إضافة عدة عناوين وتسميات إضافية وتحريك كل عنوان بحرية باللمس داخل الصورة.
-                </div>
-              `
-              : extras
-                  .map((item, idx) => {
-                    const isSel = activeLayer === `extra:${item.id}`;
-                    return `
-                      <div class="ds-extra-title-card ${isSel ? 'is-selected' : ''}">
-                        <div class="ds-extra-head">
-                          <button type="button" class="ds-chip ${
-                            isSel ? 'is-active' : ''
-                          }" data-ds-select-layer="extra:${escapeAttr(item.id)}">
-                            ${iconHtml('move', 'hp-icon hp-icon-sm')}
-                            <span>عنوان إضافي ${idx + 1} (اضغط للتحريك)</span>
-                          </button>
-                          <div style="display:flex;gap:5px;">
-                            <button type="button" class="ds-icon-btn" style="width:32px;height:32px;" data-ds-extra-dup="${escapeAttr(
-                              item.id
-                            )}" title="تكرار">${iconHtml('copy', 'hp-icon hp-icon-sm')}</button>
-                            <button type="button" class="ds-icon-btn" style="width:32px;height:32px;color:var(--hp-danger);" data-ds-extra-del="${escapeAttr(
-                              item.id
-                            )}" title="حذف">${iconHtml('trash-2', 'hp-icon hp-icon-sm')}</button>
-                          </div>
-                        </div>
-
-                        <textarea
-                          class="ds-textarea"
-                          rows="2"
-                          data-ds-extra-text="${escapeAttr(item.id)}"
-                          placeholder="اكتب نص العنوان الإضافي..."
-                        >${escapeHtml(item.text)}</textarea>
-
-                        <div class="ds-two-cols">
-                          <div class="ds-field">
-                            <label class="ds-label">الخط</label>
-                            <select class="ds-select" data-ds-extra-font="${escapeAttr(item.id)}">
-                              ${fonts
-                                .map(
-                                  (f) =>
-                                    `<option value="${escapeAttr(f.id)}" ${
-                                      f.id === item.fontFamily ? 'selected' : ''
-                                    }>${escapeHtml(f.label)}</option>`
-                                )
-                                .join('')}
-                            </select>
-                          </div>
-
-                          <div class="ds-range-row">
-                            <div class="ds-range-head">
-                              <span>الحجم</span>
-                              <span class="ds-range-val" data-ds-val="extra-size:${escapeAttr(
-                                item.id
-                              )}">${item.fontSize}px</span>
-                            </div>
-                            <input type="range" class="ds-range" data-ds-range="extra-size:${escapeAttr(
-                              item.id
-                            )}" min="18" max="92" value="${item.fontSize}">
-                          </div>
-                        </div>
-
-                        <div class="ds-two-cols">
-                          <div class="ds-range-row">
-                            <div class="ds-range-head">
-                              <span>موضع أفقي X</span>
-                              <span class="ds-range-val" data-ds-val="extra-x:${escapeAttr(
-                                item.id
-                              )}">${item.xPercent}%</span>
-                            </div>
-                            <input type="range" class="ds-range" data-ds-range="extra-x:${escapeAttr(
-                              item.id
-                            )}" min="5" max="95" value="${item.xPercent}">
-                          </div>
-
-                          <div class="ds-range-row">
-                            <div class="ds-range-head">
-                              <span>موضع عمودي Y</span>
-                              <span class="ds-range-val" data-ds-val="extra-y:${escapeAttr(
-                                item.id
-                              )}">${item.yPercent}%</span>
-                            </div>
-                            <input type="range" class="ds-range" data-ds-range="extra-y:${escapeAttr(
-                              item.id
-                            )}" min="5" max="92" value="${item.yPercent}">
-                          </div>
-                        </div>
-
-                        <div class="ds-range-row">
-                          <div class="ds-range-head">
-                            <span>تدوير مائل</span>
-                            <span class="ds-range-val" data-ds-val="extra-rot:${escapeAttr(
-                              item.id
-                            )}">${item.rotation || 0}°</span>
-                          </div>
-                          <input type="range" class="ds-range" data-ds-range="extra-rot:${escapeAttr(
-                            item.id
-                          )}" min="-30" max="30" value="${item.rotation || 0}">
-                        </div>
-
-                        <div class="ds-two-cols">
-                          <div class="ds-field">
-                            <span class="ds-label">لون النص</span>
-                            <div class="ds-swatches">
-                              ${TEXT_SWATCHES.slice(0, 5)
-                                .map(
-                                  (hex) => `
-                                    <button type="button" class="ds-swatch ${
-                                      item.color === hex ? 'is-active' : ''
-                                    }" style="background:${hex};" data-ds-extra-color="${escapeAttr(
-                                    item.id
-                                  )}:${hex}"></button>
-                                  `
-                                )
-                                .join('')}
-                            </div>
-                          </div>
-
-                          <div class="ds-field">
-                            <span class="ds-label">خلفية العنوان</span>
-                            <div class="ds-swatches">
-                              ${PILL_BG_SWATCHES.slice(0, 5)
-                                .map(
-                                  (p) => `
-                                    <button type="button" class="ds-swatch ${
-                                      p.id === 'none' ? 'is-none' : ''
-                                    } ${
-                                    item.bgColor === p.id ? 'is-active' : ''
-                                  }" style="${
-                                    p.css ? `background:${p.css};` : ''
-                                  }" data-ds-extra-bg="${escapeAttr(item.id)}:${escapeAttr(
-                                    p.id
-                                  )}"></button>
-                                  `
-                                )
-                                .join('')}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')
-          }
-        </section>
-
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('zap', 'hp-icon hp-icon-sm')}
-              <span>شارة الخبر (عاجل / تصريح / خاص)</span>
-            </h2>
-            <button type="button" class="ds-chip ${
-              st.showBadge ? 'is-active' : ''
-            }" data-ds-toggle="showBadge">
-              <span>${st.showBadge ? 'ظاهرة' : 'مخفية'}</span>
-            </button>
-          </div>
-
-          <div class="ds-field">
-            <label class="ds-label" for="ds-badge-text">نص الشارة (عدّله حسب الموقف)</label>
-            <input
-              id="ds-badge-text"
-              type="text"
-              class="ds-input"
-              maxlength="42"
-              value="${escapeAttr(st.badgeText)}"
-              placeholder="عاجل / هام / تصريح خاص / مباشر"
-            >
-          </div>
-
-          <div class="ds-chips-row">
-            ${[
-              { id: 'breaking', label: 'طراز عاجل فخم' },
-              { id: 'editorial', label: 'طراز تحريري' },
-              { id: 'auto', label: 'تلقائي حسب النص' },
-            ]
-              .map(
-                (b) => `
-                  <button type="button" class="ds-chip ${
-                    st.badgeStyle === b.id ? 'is-active' : ''
-                  }" data-ds-badge-style="${b.id}">
-                    ${escapeHtml(b.label)}
-                  </button>
-                `
-              )
-              .join('')}
-          </div>
-
-          <div class="ds-range-row">
-            <div class="ds-range-head">
-              <span>حجم الشارة</span>
-              <span class="ds-range-val" data-ds-val="badgeScale">${st.badgeScale}%</span>
-            </div>
-            <input type="range" class="ds-range" data-ds-range="badgeScale" min="65" max="145" value="${st.badgeScale}">
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>موضع الشارة X</span>
-                <span class="ds-range-val" data-ds-val="badgeXPercent">${st.badgeXPercent}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="badgeXPercent" min="5" max="95" value="${st.badgeXPercent}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>موضع الشارة Y</span>
-                <span class="ds-range-val" data-ds-val="badgeYPercent">${st.badgeYPercent}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="badgeYPercent" min="3" max="88" value="${st.badgeYPercent}">
-            </div>
-          </div>
-        </section>
-      `;
-    }
-
-    // -------------------------------------------------------------------------
-    // تبويب 4: استوديو الصورة والفلاتر الاحترافية (Photoshop Suite)
-    // -------------------------------------------------------------------------
-    else if (activeTab === 'photo') {
-      html = `
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('image', 'hp-icon hp-icon-sm')}
-              <span>الصورة والإطار والتحريك</span>
-            </h2>
-            <div style="display:flex;gap:6px;">
-              <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-ds-action="pick-photo">
-                ${iconHtml('image-plus', 'hp-icon hp-icon-sm')}
-                <span>${photoSrc ? 'تغيير الصورة' : 'رفع صورة'}</span>
-              </button>
-              ${
-                photoSrc
-                  ? `<button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-ds-action="clear-photo">${iconHtml(
-                      'trash-2',
-                      'hp-icon hp-icon-sm'
-                    )}</button>`
-                  : ''
-              }
-            </div>
-          </div>
-
-          <div class="ds-field">
-            <span class="ds-label">شكل إطار الصورة</span>
-            <div class="ds-chips-row">
-              ${[
-                { id: 'full', label: 'ملء التصميم' },
-                { id: 'top-card', label: 'بطاقة علوية' },
-                { id: 'framed', label: 'إطار منحني' },
-                { id: 'circle', label: 'دائري للشخصيات' },
-                { id: 'none', label: 'بدون صورة' },
-              ]
-                .map(
-                  (fr) => `
-                    <button type="button" class="ds-chip ${
-                      st.photoFrame === fr.id ? 'is-active' : ''
-                    }" data-ds-frame="${fr.id}">
-                      ${escapeHtml(fr.label)}
-                    </button>
-                  `
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>التكبير والزوم</span>
-                <span class="ds-range-val" data-ds-val="photoScale">${st.photoScale}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoScale" min="60" max="260" value="${st.photoScale}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>تدوير الصورة</span>
-                <span class="ds-range-val" data-ds-val="photoRotation">${st.photoRotation}°</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoRotation" min="-45" max="45" value="${st.photoRotation}">
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>إزاحة أفقية</span>
-                <span class="ds-range-val" data-ds-val="photoOffsetX">${st.photoOffsetX}</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoOffsetX" min="-100" max="100" value="${st.photoOffsetX}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>إزاحة عمودية</span>
-                <span class="ds-range-val" data-ds-val="photoOffsetY">${st.photoOffsetY}</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoOffsetY" min="-100" max="100" value="${st.photoOffsetY}">
-            </div>
-          </div>
-
-          <div class="ds-chips-row">
-            <button type="button" class="ds-chip ${
-              st.photoFlipX ? 'is-active' : ''
-            }" data-ds-toggle="photoFlipX">
-              ${iconHtml('flip-horizontal-2', 'hp-icon hp-icon-sm')}
-              <span>قلب أفقي</span>
-            </button>
-            <button type="button" class="ds-chip ${
-              st.photoFlipY ? 'is-active' : ''
-            }" data-ds-toggle="photoFlipY">
-              ${iconHtml('flip-vertical-2', 'hp-icon hp-icon-sm')}
-              <span>قلب عمودي</span>
-            </button>
-            <button type="button" class="ds-chip" data-ds-action="reset-photo-adjust">
-              ${iconHtml('rotate-ccw', 'hp-icon hp-icon-sm')}
-              <span>تصفير الصورة والفلاتر</span>
-            </button>
-          </div>
-        </section>
-
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('wand-2', 'hp-icon hp-icon-sm')}
-              <span>فلاتر ومعالجة الألوان (احترافي)</span>
-            </h2>
-          </div>
-
-          <div class="ds-preset-rail">
-            ${PHOTO_FILTER_PRESETS.map(
-              (pr) => `
-                <button type="button" class="ds-preset-btn ${
-                  st.photoFilterPreset === pr.id ? 'is-active' : ''
-                }" data-ds-filter-preset="${escapeAttr(pr.id)}">
-                  ${escapeHtml(pr.label)}
-                </button>
-              `
-            ).join('')}
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>الإضاءة (Brightness)</span>
-                <span class="ds-range-val" data-ds-val="photoBrightness">${st.photoBrightness}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoBrightness" min="40" max="175" value="${st.photoBrightness}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>التباين (Contrast)</span>
-                <span class="ds-range-val" data-ds-val="photoContrast">${st.photoContrast}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoContrast" min="50" max="185" value="${st.photoContrast}">
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>تشبّع الألوان</span>
-                <span class="ds-range-val" data-ds-val="photoSaturation">${st.photoSaturation}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoSaturation" min="0" max="200" value="${st.photoSaturation}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>تعتيم الحواف (Vignette)</span>
-                <span class="ds-range-val" data-ds-val="photoVignette">${st.photoVignette}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoVignette" min="0" max="85" value="${st.photoVignette}">
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>أبيض وأسود</span>
-                <span class="ds-range-val" data-ds-val="photoGrayscale">${st.photoGrayscale}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoGrayscale" min="0" max="100" value="${st.photoGrayscale}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>دفء سينمائي (Sepia)</span>
-                <span class="ds-range-val" data-ds-val="photoSepia">${st.photoSepia}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="photoSepia" min="0" max="100" value="${st.photoSepia}">
-            </div>
-          </div>
-
-          <div class="ds-range-row">
-            <div class="ds-range-head">
-              <span>ضبابية الخلفية (Blur)</span>
-              <span class="ds-range-val" data-ds-val="photoBlur">${st.photoBlur}px</span>
-            </div>
-            <input type="range" class="ds-range" data-ds-range="photoBlur" min="0" max="14" step="0.5" value="${st.photoBlur}">
-          </div>
-        </section>
-      `;
-    }
-
-    // -------------------------------------------------------------------------
-    // تبويب 5: طبقة شعار الموقع المستقل + شريط الهوية السفلي
-    // -------------------------------------------------------------------------
-    else if (activeTab === 'logo') {
-      html = `
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('shield', 'hp-icon hp-icon-sm')}
-              <span>طبقة شعار الموقع المستقل</span>
-            </h2>
-            <button type="button" class="ds-chip ${
-              st.showLogo ? 'is-active' : ''
-            }" data-ds-toggle="showLogo">
-              <span>${st.showLogo ? 'الشعار مفعّل' : 'إظهار الشعار'}</span>
-            </button>
-          </div>
-
-          <div class="ds-chips-row">
-            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-ds-action="pick-logo">
-              ${iconHtml('upload', 'hp-icon hp-icon-sm')}
-              <span>رفع شعار شفاف من الجهاز</span>
-            </button>
-            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-ds-action="reset-logo">
-              ${iconHtml('rotate-ccw', 'hp-icon hp-icon-sm')}
-              <span>الشعار الافتراضي</span>
-            </button>
-          </div>
-
-          <div class="ds-field">
-            <span class="ds-label">شكل إطار الشعار</span>
-            <div class="ds-chips-row">
-              ${[
-                { id: 'none', label: 'حر شفاف بلا إطار' },
-                { id: 'rounded', label: 'بطاقة زجاجية منحنية' },
-                { id: 'circle', label: 'إطار دائري' },
-              ]
-                .map(
-                  (sh) => `
-                    <button type="button" class="ds-chip ${
-                      st.logoShape === sh.id ? 'is-active' : ''
-                    }" data-ds-logo-shape="${sh.id}">
-                      ${escapeHtml(sh.label)}
-                    </button>
-                  `
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>حجم الشعار</span>
-                <span class="ds-range-val" data-ds-val="logoSize">${st.logoSize}px</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="logoSize" min="48" max="280" value="${st.logoSize}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>الشفافية</span>
-                <span class="ds-range-val" data-ds-val="logoOpacity">${st.logoOpacity}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="logoOpacity" min="15" max="100" value="${st.logoOpacity}">
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>موضع الشعار X</span>
-                <span class="ds-range-val" data-ds-val="logoXPercent">${st.logoXPercent}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="logoXPercent" min="5" max="95" value="${st.logoXPercent}">
-            </div>
-
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>موضع الشعار Y</span>
-                <span class="ds-range-val" data-ds-val="logoYPercent">${st.logoYPercent}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="logoYPercent" min="5" max="95" value="${st.logoYPercent}">
-            </div>
-          </div>
-
-          <div class="ds-field">
-            <span class="ds-label">وضع سريع في الزوايا</span>
-            <div class="ds-chips-row">
-              ${[
-                { label: 'أعلى يسار', x: 11, y: 10 },
-                { label: 'أعلى يمين', x: 89, y: 10 },
-                { label: 'أعلى وسط', x: 50, y: 10 },
-                { label: 'أسفل يسار', x: 11, y: 84 },
-                { label: 'أسفل يمين', x: 89, y: 84 },
-              ]
-                .map(
-                  (c) => `
-                    <button type="button" class="ds-chip" data-ds-quick-pos="logo:${c.x}:${c.y}">
-                      ${escapeHtml(c.label)}
-                    </button>
-                  `
-                )
-                .join('')}
-            </div>
-          </div>
-        </section>
-
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('award', 'hp-icon hp-icon-sm')}
-              <span>شريط الهوية السفلي</span>
-            </h2>
-            <button type="button" class="ds-chip ${
-              st.showBrandBar ? 'is-active' : ''
-            }" data-ds-toggle="showBrandBar">
-              <span>${st.showBrandBar ? 'ظاهر' : 'مخفي'}</span>
-            </button>
-          </div>
-
-          <div class="ds-chips-row">
-            ${[
-              { id: 'strip', label: 'شريط عريض' },
-              { id: 'pill', label: 'كبسولة وسطية' },
-              { id: 'minimal', label: 'توقيع بسيط' },
-            ]
-              .map(
-                (bs) => `
-                  <button type="button" class="ds-chip ${
-                    st.brandBarStyle === bs.id ? 'is-active' : ''
-                  }" data-ds-brand-style="${bs.id}">
-                    ${escapeHtml(bs.label)}
-                  </button>
-                `
-              )
-              .join('')}
-          </div>
-
-          <div class="ds-field">
-            <label class="ds-label" for="ds-brand-text">تخصيص نص الشريط السفلي (اختياري)</label>
-            <input
-              id="ds-brand-text"
-              type="text"
-              class="ds-input"
-              maxlength="48"
-              value="${escapeAttr(st.brandBarText)}"
-              placeholder="الافتراضي: ${escapeAttr(ORG_INFO.defaultAuthorName)}"
-            >
-          </div>
-        </section>
-      `;
-    }
-
-    // -------------------------------------------------------------------------
-    // تبويب 6: الخلفية المتدرجة وطبقة التعتيم لوضوح النصوص
-    // -------------------------------------------------------------------------
-    else if (activeTab === 'bg') {
-      html = `
-        <section class="ds-panel">
-          <div class="ds-panel-head">
-            <h2 class="ds-panel-title">
-              ${iconHtml('palette', 'hp-icon hp-icon-sm')}
-              <span>الخلفية المتدرجة والألوان</span>
-            </h2>
-          </div>
-
-          <div class="ds-chips-row">
-            ${BG_GRADIENT_PRESETS.map(
-              (g, idx) => `
-                <button type="button" class="ds-chip" data-ds-bg-preset="${idx}">
-                  <span style="width:14px;height:14px;border-radius:50%;background:linear-gradient(135deg,${g.start},${g.end});border:1px solid rgba(0,0,0,0.2);"></span>
-                  <span>${escapeHtml(g.label)}</span>
-                </button>
-              `
-            ).join('')}
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-field">
-              <span class="ds-label">لون بداية التدرّج</span>
-              <input type="color" class="ds-color-picker" style="width:100%;height:38px;" data-ds-color-input="bgColorStart" value="${escapeAttr(
-                st.bgColorStart
-              )}">
-            </div>
-
-            <div class="ds-field">
-              <span class="ds-label">لون نهاية التدرّج</span>
-              <input type="color" class="ds-color-picker" style="width:100%;height:38px;" data-ds-color-input="bgColorEnd" value="${escapeAttr(
-                st.bgColorEnd
-              )}">
-            </div>
-          </div>
-
-          <div class="ds-range-row">
-            <div class="ds-range-head">
-              <span>زاوية التدرّج</span>
-              <span class="ds-range-val" data-ds-val="bgAngle">${st.bgAngle}°</span>
-            </div>
-            <input type="range" class="ds-range" data-ds-range="bgAngle" min="0" max="360" value="${st.bgAngle}">
-          </div>
-
-          <div class="ds-divider"></div>
-
-          <div class="ds-field">
-            <span class="ds-label">نمط طبقة التعتيم فوق الصورة</span>
-            <div class="ds-chips-row">
-              ${[
-                { id: 'bottom-gradient', label: 'تدرّج سفلي' },
-                { id: 'top-bottom', label: 'علوي وسفلي' },
-                { id: 'full-tint', label: 'تعتيم شامل' },
-                { id: 'none', label: 'بدون تعتيم' },
-              ]
-                .map(
-                  (ov) => `
-                    <button type="button" class="ds-chip ${
-                      st.overlayStyle === ov.id ? 'is-active' : ''
-                    }" data-ds-overlay-style="${ov.id}">
-                      ${escapeHtml(ov.label)}
-                    </button>
-                  `
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <div class="ds-two-cols">
-            <div class="ds-range-row">
-              <div class="ds-range-head">
-                <span>قوة التعتيم</span>
-                <span class="ds-range-val" data-ds-val="overlayOpacity">${st.overlayOpacity}%</span>
-              </div>
-              <input type="range" class="ds-range" data-ds-range="overlayOpacity" min="0" max="95" value="${st.overlayOpacity}">
-            </div>
-
-            <div class="ds-field">
-              <span class="ds-label">لون التعتيم</span>
-              <input type="color" class="ds-color-picker" style="width:100%;height:34px;" data-ds-color-input="overlayColor" value="${escapeAttr(
-                st.overlayColor
-              )}">
-            </div>
-          </div>
-        </section>
-      `;
-    }
-
-    host.innerHTML = html;
-    renderIcons(host);
-
-    if (activeTab === 'templates') {
-      renderTemplateRailUI();
-    }
-  };
-
-  // ===========================================================================
-  // 9. الأدراج الذكية (سحب خبر جاهز / مشاريعي المحفوظة / قوالب JSON من Gemini)
-  // ===========================================================================
-
-  const renderDrawerOverlayUI = () => {
-    const host = container.querySelector('[data-ds-drawer-host]');
-    if (!host) return;
-
-    if (!activeDrawer) {
-      host.hidden = true;
-      host.innerHTML = '';
-      return;
-    }
-
-    host.hidden = false;
-    let bodyHtml = '';
-    let drawerTitle = '';
-    let drawerIcon = 'sparkles';
-
-    if (activeDrawer === 'news') {
-      drawerTitle = 'سحب عنوان وصورة من خبر جاهز';
-      drawerIcon = 'newspaper';
-
-      if (isLoadingRecentPosts) {
-        bodyHtml =
-          '<div style="padding:20px;text-align:center;color:var(--hp-ink-muted);">جارٍ جلب أحدث المنشورات...</div>';
-      } else if (!Array.isArray(recentPostsCache) || recentPostsCache.length === 0) {
-        bodyHtml =
-          '<div style="padding:18px;text-align:center;color:var(--hp-ink-muted);">لا توجد منشورات متاحة للسحب حالياً.</div>';
-      } else {
-        bodyHtml = `
-          <div class="ds-mini-list">
-            ${recentPostsCache
-              .slice(0, 14)
-              .map(
-                (p) => `
-                  <div class="ds-mini-row">
-                    <div class="ds-mini-row-info">
-                      <span class="ds-mini-row-title">${escapeHtml(
-                        p.title || 'منشور بدون عنوان'
-                      )}</span>
-                      <span class="ds-mini-row-meta">${escapeHtml(p.sectionName)} • ${escapeHtml(
-                  formatRelativeTimeAr(p.updatedAt || p.createdAt)
-                )}</span>
-                    </div>
-                    <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-ds-pull-post="${escapeAttr(
-                      p.id
-                    )}">
-                      ${iconHtml('download', 'hp-icon hp-icon-sm')}
-                      <span>سحب</span>
-                    </button>
-                  </div>
-                `
-              )
-              .join('')}
-          </div>
-        `;
-      }
-    } else if (activeDrawer === 'projects') {
-      drawerTitle = 'مشاريعي المحفوظة على هذا الجهاز';
-      drawerIcon = 'folder-open';
-      const projects = readSavedProjects();
-
-      bodyHtml = `
-        <div style="display:flex;justify-content:flex-end;">
-          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-ds-action="save-project-now">
-            ${iconHtml('folder-plus', 'hp-icon hp-icon-sm')}
-            <span>حفظ التصميم الحالي كمشروع</span>
-          </button>
-        </div>
-        ${
-          projects.length === 0
-            ? '<div style="padding:18px;text-align:center;color:var(--hp-ink-muted);">لم تحفظ أي مشاريع تصميم على هذا الجهاز بعد.</div>'
-            : `
-              <div class="ds-mini-list">
-                ${projects
-                  .map(
-                    (pr) => `
-                      <div class="ds-mini-row">
-                        <div class="ds-mini-row-info">
-                          <span class="ds-mini-row-title">${escapeHtml(pr.name)}</span>
-                          <span class="ds-mini-row-meta">${escapeHtml(
-                            formatRelativeTimeAr(pr.savedAt)
-                          )}</span>
-                        </div>
-                        <div style="display:flex;gap:6px;">
-                          <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-ds-load-proj="${escapeAttr(
-                            pr.id
-                          )}">فتح</button>
-                          <button type="button" class="ds-icon-btn" style="width:34px;height:34px;color:var(--hp-danger);" data-ds-del-proj="${escapeAttr(
-                            pr.id
-                          )}" aria-label="حذف">${iconHtml('trash-2', 'hp-icon hp-icon-sm')}</button>
-                        </div>
-                      </div>
-                    `
-                  )
-                  .join('')}
-              </div>
-            `
-        }
-      `;
-    } else if (activeDrawer === 'json') {
-      drawerTitle = 'مركز قوالب JSON وربط Gemini';
-      drawerIcon = 'code-2';
-
-      bodyHtml = `
-        <div class="ds-chips-row">
-          <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-ds-json-op="copy-prompt">
-            ${iconHtml('copy', 'hp-icon hp-icon-sm')}
-            <span>نسخ أمر توليد قالب لـ Gemini</span>
-          </button>
-          <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-ds-json-op="export-current">
-            ${iconHtml('file-code-2', 'hp-icon hp-icon-sm')}
-            <span>تصدير تصميمي الحالي كـ JSON</span>
-          </button>
-        </div>
-
-        <div class="ds-field">
-          <label class="ds-label" for="ds-json-input">الصق كود القالب (JSON) هنا للمعاينة أو الحفظ</label>
-          <textarea
-            id="ds-json-input"
-            class="ds-textarea"
-            rows="6"
-            style="font-family:var(--hp-font-mono);font-size:0.78rem;direction:ltr;text-align:left;"
-            placeholder='{ "name": "قالب جديد", ... }'
-          >${escapeHtml(jsonImportDraft)}</textarea>
-        </div>
-
-        <div class="ds-chips-row">
-          <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-ds-json-op="preview">
-            ${iconHtml('eye', 'hp-icon hp-icon-sm')}
-            <span>معاينة فورية على اللوحة</span>
-          </button>
-          ${
-            canManageCloudTemplates
-              ? `
-                <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-ds-json-op="save-cloud">
-                  ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
-                  <span>حفظ القالب في السحابة للفريق</span>
-                </button>
-              `
-              : ''
-          }
-          ${
-            jsonPreviewTemplate
-              ? `
-                <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-ds-json-op="clear-preview">
-                  <span>إنهاء المعاينة</span>
-                </button>
-              `
-              : ''
-          }
-        </div>
-      `;
-    }
-
-    host.innerHTML = `
-      <div class="ds-panel" style="margin:0 12px 12px;border-color:rgba(225,29,72,0.32);box-shadow:0 14px 36px rgba(225,29,72,0.14);">
-        <div class="ds-panel-head">
-          <h2 class="ds-panel-title">
-            ${iconHtml(drawerIcon, 'hp-icon hp-icon-sm')}
-            <span>${escapeHtml(drawerTitle)}</span>
-          </h2>
-          <button type="button" class="ds-icon-btn" data-ds-drawer="close" aria-label="إغلاق">
-            ${iconHtml('x', 'hp-icon hp-icon-sm')}
-          </button>
-        </div>
-        ${bodyHtml}
-      </div>
-    `;
-    renderIcons(host);
-  };
-
-  // ===========================================================================
-  // 10. الرسم الرئيسي لهيكل الاستوديو
-  // ===========================================================================
-
-  const renderShell = () => {
-    container.innerHTML = `
-      <div class="ds-app">
-        <header class="ds-topbar">
-          <div class="ds-topbar-group" style="min-width:0;">
-            <button type="button" class="ds-icon-btn" data-ds-top="exit" aria-label="رجوع">
-              ${iconHtml('chevron-right', 'hp-icon')}
-            </button>
-            <div class="ds-top-title-block">
-              <span class="ds-top-title">استوديو مونتاج الصور</span>
-              <span class="ds-top-sub" data-ds-top-sub></span>
-            </div>
-          </div>
-
-          <div class="ds-topbar-group">
-            <button type="button" class="ds-icon-btn" data-ds-top="undo" title="تراجع" aria-label="تراجع">
-              ${iconHtml('undo-2', 'hp-icon hp-icon-sm')}
-            </button>
-            <button type="button" class="ds-icon-btn" data-ds-top="redo" title="إعادة" aria-label="إعادة">
-              ${iconHtml('redo-2', 'hp-icon hp-icon-sm')}
-            </button>
-            <button type="button" class="ds-icon-btn" data-ds-drawer="news" title="سحب من خبر" aria-label="سحب من خبر">
-              ${iconHtml('newspaper', 'hp-icon hp-icon-sm')}
-            </button>
-            <button type="button" class="ds-icon-btn" data-ds-drawer="projects" title="مشاريعي المحفوظة" aria-label="مشاريعي المحفوظة">
-              ${iconHtml('folder-open', 'hp-icon hp-icon-sm')}
-            </button>
-          </div>
-        </header>
-
-        <div data-ds-drawer-host hidden></div>
-
-        <div class="ds-workspace">
-          <div class="ds-stage-column ${stagePinned ? 'is-pinned-stage' : ''}" data-ds-stage-col>
-            <div class="ds-stage-shell">
-              <div class="ds-stage-header">
-                <span class="ds-drag-status">
-                  ${iconHtml('hand', 'hp-icon hp-icon-sm')}
-                  <span data-ds-drag-status></span>
-                </span>
-
-                <div class="ds-stage-mini-tools">
-                  <button
-                    type="button"
-                    class="ds-mini-pill-btn ${smartTouchSelect ? 'is-active' : ''}"
-                    data-ds-stage-opt="smart-touch"
-                    title="التقاط العنصر الملموس تلقائياً"
-                  >
-                    ${iconHtml('mouse-pointer-click', 'hp-icon hp-icon-sm')}
-                    <span>لمس ذكي</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="ds-mini-pill-btn ${showGuideGrid ? 'is-active' : ''}"
-                    data-ds-stage-opt="grid"
-                    title="إظهار خطوط الإرشاد والتوسيط"
-                  >
-                    ${iconHtml('grid', 'hp-icon hp-icon-sm')}
-                  </button>
-                  <button
-                    type="button"
-                    class="ds-mini-pill-btn ${stagePinned ? 'is-active' : ''}"
-                    data-ds-stage-opt="pin-stage"
-                    title="تثبيت لوحة المعاينة أعلى الشاشة"
-                  >
-                    ${iconHtml('pin', 'hp-icon hp-icon-sm')}
-                  </button>
-                </div>
-              </div>
-
-              <div id="ds-canvas-viewport" class="ds-canvas-viewport">
-                <canvas id="ds-canvas" width="${editorState.canvasWidth}" height="${editorState.canvasHeight}"></canvas>
-                <div class="ds-guide-grid ${showGuideGrid ? 'is-visible' : ''}" data-ds-guide-grid>
-                  <div class="ds-safe-frame"></div>
-                </div>
-                <div class="ds-drag-coords" data-ds-drag-coords></div>
-              </div>
-
-              <div class="ds-layer-bar" data-ds-layer-bar aria-label="طبقات التصميم القابلة للسحب"></div>
-            </div>
-          </div>
-
-          <div class="ds-tools-column">
-            <nav class="ds-tabs-bar" role="tablist" aria-label="أدوات الاستوديو">
-              ${[
-                { id: 'templates', label: 'القوالب', icon: 'layout-template' },
-                { id: 'text', label: 'النص', icon: 'type' },
-                { id: 'layers', label: 'عناوين وشارة', icon: 'layers' },
-                { id: 'photo', label: 'الصورة والفلاتر', icon: 'wand-2' },
-                { id: 'logo', label: 'الشعار', icon: 'shield' },
-                { id: 'bg', label: 'الخلفية', icon: 'palette' },
-              ]
-                .map(
-                  (t) => `
-                    <button
-                      type="button"
-                      role="tab"
-                      class="ds-tab-btn ${activeTab === t.id ? 'is-active' : ''}"
-                      data-ds-tab="${t.id}"
-                      aria-selected="${activeTab === t.id ? 'true' : 'false'}"
-                    >
-                      ${iconHtml(t.icon, 'hp-icon hp-icon-sm')}
-                      <span>${escapeHtml(t.label)}</span>
-                    </button>
-                  `
-                )
-                .join('')}
-            </nav>
-
-            <div data-ds-panel-host></div>
-          </div>
-        </div>
-
-        <input type="file" id="ds-photo-file" accept="image/*" hidden>
-        <input type="file" id="ds-logo-file" accept="image/*" hidden>
-      </div>
-    `;
-
-    renderIcons(container);
-    syncHistoryButtonsUI();
-    renderLayerBarUI();
-    renderActivePanelUI();
-    renderDrawerOverlayUI();
+    pushHistoryNow();
+    renderHudUI();
+    renderPropTrayUI();
+    if (layersDrawerOpen) renderLayersDrawerUI();
     scheduleCanvasRedraw();
-    syncAdaptiveDock();
   };
-
-  renderShell();
-  const unbindCanvasGestures = bindCanvasPointerGestures();
-
-  // ===========================================================================
-  // 11. معالجة كافة أحداث التفاعل (إدخال حي، ألوان، شرائط، طبقات، وأدراج)
-  // ===========================================================================
 
   const applyTemplateById = (tplId) => {
     const found = allTemplates.find((t) => t.id === tplId);
@@ -2247,185 +2298,312 @@ export async function renderDesignerView(container, params = {}) {
     jsonPreviewTemplate = null;
     selectedTemplateId = found.id;
 
-    const preservedHeadline = editorState.headlineText;
-    const preservedSubtitle = editorState.subtitleText;
-    const preservedLogoShow = editorState.showLogo;
-    const preservedLogoSrc = editorState.logoSrc;
-    const preservedExtras = editorState.extraTitles || [];
+    const prevTitle = editorState.headlineText;
+    const prevSub = editorState.subtitleText;
+    const prevLogoShow = editorState.showLogo;
+    const prevLogoSrc = editorState.logoSrc;
+    const prevLogoShape = editorState.logoShape;
+    const prevExtras = editorState.extraTitles || [];
+    const prevImgs = editorState.extraImages || [];
+    const prevShapes = editorState.extraShapes || [];
 
     editorState = buildDefaultEditorStateForTemplate(found, {
-      title: preservedHeadline,
-      source: preservedSubtitle,
+      title: prevTitle,
+      source: prevSub,
     });
-    editorState.showLogo = preservedLogoShow || editorState.showLogo;
-    if (preservedLogoSrc) editorState.logoSrc = preservedLogoSrc;
-    editorState.extraTitles = preservedExtras;
+    editorState.showLogo = prevLogoShow || editorState.showLogo;
+    if (prevLogoSrc) editorState.logoSrc = prevLogoSrc;
+    editorState.logoShape = prevLogoShape || 'none';
+    editorState.extraTitles = prevExtras;
+    editorState.extraImages = prevImgs;
+    editorState.extraShapes = prevShapes;
 
     pushHistoryNow();
-    renderTemplateRailUI();
-    renderLayerBarUI();
-    updateStageHeaderStatus();
+    renderHudUI();
+    renderPropTrayUI();
+    fitCanvasToStage();
     scheduleCanvasRedraw();
   };
 
-  const addNewExtraTitle = () => {
-    const count = (editorState.extraTitles || []).length;
-    const created = createExtraTitleLayer({
-      text: `عنوان إضافي ${count + 1}`,
-      yPercent: clamp(28 + count * 11, 14, 78),
-    });
-    editorState.extraTitles = [...(editorState.extraTitles || []), created];
-    selectedExtraId = created.id;
-    activeLayer = `extra:${created.id}`;
-    activeTab = 'layers';
-    pushHistoryNow();
-    container.querySelectorAll('[data-ds-tab]').forEach((el) => {
-      el.classList.toggle('is-active', el.getAttribute('data-ds-tab') === 'layers');
-    });
-    renderLayerBarUI();
-    renderActivePanelUI();
-    scheduleCanvasRedraw();
-    showToast('تمت إضافة عنوان جديد — اسحبه بإصبعك لأي مكان في الصورة.', {
-      type: 'info',
-      duration: 2800,
-    });
-  };
+  // ===========================================================================
+  // 12. بناء الهيكل الثابت بالكامل (100dvh بلا أي تمرير عمودي)
+  // ===========================================================================
 
-  const openDrawer = async (name) => {
-    activeDrawer = activeDrawer === name || name === 'close' ? '' : name;
-    renderDrawerOverlayUI();
+  container.innerHTML = `
+    <div class="px-app">
+      <header class="px-topbar">
+        <div class="px-top-group">
+          <button type="button" class="px-top-btn" data-px-top="exit" aria-label="خروج">
+            ${iconHtml('chevron-right', 'hp-icon')}
+          </button>
+          <button type="button" class="px-top-btn is-soft" data-px-top="add" title="إضافة نص أو صورة مفرغة أو شعار أو شكل">
+            ${iconHtml('plus', 'hp-icon hp-icon-sm')}
+            <span>إضافة</span>
+          </button>
+          <button type="button" class="px-top-btn is-primary" data-px-top="export" title="حفظ وتصدير ومشاركة">
+            ${iconHtml('download', 'hp-icon hp-icon-sm')}
+            <span>حفظ</span>
+          </button>
+        </div>
 
-    if (activeDrawer === 'news' && !recentPostsCache && !isLoadingRecentPosts) {
-      isLoadingRecentPosts = true;
-      renderDrawerOverlayUI();
-      try {
-        recentPostsCache = await listStudioPosts({ maxItems: 25 });
-      } catch {
-        recentPostsCache = [];
-      } finally {
-        isLoadingRecentPosts = false;
-        if (!disposed && activeDrawer === 'news') renderDrawerOverlayUI();
-      }
-    }
-  };
+        <div class="px-top-group">
+          <button type="button" class="px-top-btn" data-px-top="undo" title="تراجع" aria-label="تراجع">
+            ${iconHtml('undo-2', 'hp-icon hp-icon-sm')}
+          </button>
+          <button type="button" class="px-top-btn" data-px-top="redo" title="إعادة" aria-label="إعادة">
+            ${iconHtml('redo-2', 'hp-icon hp-icon-sm')}
+          </button>
+          <button type="button" class="px-top-btn" data-px-top="grid" title="الشبكة والتوسيط" aria-label="الشبكة">
+            ${iconHtml('grid', 'hp-icon hp-icon-sm')}
+          </button>
+          <button type="button" class="px-top-btn" data-px-top="layers" title="الطبقات" aria-label="الطبقات">
+            ${iconHtml('layers', 'hp-icon hp-icon-sm')}
+            <span class="px-top-count" data-px-layers-count>0</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="px-stage" class="px-stage">
+        <div class="px-stage-hud" data-px-stage-hud></div>
+
+        <div id="px-canvas-frame" class="px-canvas-frame">
+          <canvas id="px-canvas" width="${editorState.canvasWidth}" height="${editorState.canvasHeight}"></canvas>
+          <div class="px-guide-layer" data-px-guide-layer>
+            <div class="px-guide-line-v" data-px-guide-v></div>
+            <div class="px-guide-line-h" data-px-guide-h></div>
+            <div class="px-guide-safe"></div>
+          </div>
+          <div class="px-coords-hud" data-px-coords></div>
+        </div>
+      </main>
+
+      <footer class="px-bottom-area">
+        <div class="px-prop-tray" data-px-prop-tray hidden></div>
+        <div class="px-tools-strip" data-px-tools-strip></div>
+
+        <nav class="px-cat-bar" role="tablist" aria-label="أقسام التصميم">
+          <button type="button" role="tab" class="px-cat-btn" data-px-cat="templates">
+            ${iconHtml('layout-template', 'hp-icon hp-icon-sm')}
+            <span>القوالب</span>
+          </button>
+          <button type="button" role="tab" class="px-cat-btn is-active" data-px-cat="text">
+            <span class="px-cat-letter">A</span>
+            <span>النص</span>
+          </button>
+          <button type="button" role="tab" class="px-cat-btn" data-px-cat="elements">
+            ${iconHtml('shapes', 'hp-icon hp-icon-sm')}
+            <span>العناصر</span>
+          </button>
+          <button type="button" role="tab" class="px-cat-btn" data-px-cat="bg">
+            ${iconHtml('layers-2', 'hp-icon hp-icon-sm')}
+            <span>الخلفية</span>
+          </button>
+          <button type="button" role="tab" class="px-cat-btn" data-px-cat="fx">
+            ${iconHtml('wand-2', 'hp-icon hp-icon-sm')}
+            <span>الفلاتر</span>
+          </button>
+        </nav>
+      </footer>
+
+      <div class="px-overlay-backdrop" data-px-layers-backdrop hidden>
+        <aside class="px-layers-drawer" role="dialog" aria-label="إدارة الطبقات">
+          <div class="px-drawer-head">
+            <span class="px-drawer-title">
+              ${iconHtml('layers', 'hp-icon hp-icon-sm')}
+              <span>إدارة الطبقات</span>
+            </span>
+            <button type="button" class="px-top-btn" data-px-layers-close aria-label="إغلاق">
+              ${iconHtml('x', 'hp-icon hp-icon-sm')}
+            </button>
+          </div>
+          <div class="px-drawer-list" data-px-layers-list></div>
+        </aside>
+      </div>
+
+      <div class="px-sheet-backdrop" data-px-sheet-backdrop hidden></div>
+
+      <input type="file" id="px-bg-photo-file" accept="image/*" hidden>
+      <input type="file" id="px-png-layer-file" accept="image/*" hidden>
+      <input type="file" id="px-logo-file" accept="image/*" hidden>
+    </div>
+  `;
+
+  renderIcons(container);
+  syncTopBarMeta();
+  renderHudUI();
+  renderCatBarUI();
+  renderToolsStripUI();
+  fitCanvasToStage();
+  scheduleCanvasRedraw();
+
+  const stageEl = container.querySelector('#px-stage');
+  if (stageEl && typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(() => fitCanvasToStage());
+    resizeObserver.observe(stageEl);
+  }
+  const onWinResize = () => fitCanvasToStage();
+  window.addEventListener('resize', onWinResize);
+  const unbindGestures = bindCanvasGestures();
+
+  // ===========================================================================
+  // 13. معالجة جميع أحداث الإدخال والملفات والأزرار والأدراج
+  // ===========================================================================
 
   const onInput = (event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
 
-    if (target.id === 'ds-tpl-search' && target instanceof HTMLInputElement) {
+    if (target.id === 'px-tpl-search' && target instanceof HTMLInputElement) {
       templateQuery = target.value;
-      renderTemplateRailUI();
-      return;
-    }
-
-    if (target.id === 'ds-json-input' && target instanceof HTMLTextAreaElement) {
-      jsonImportDraft = target.value;
-      return;
-    }
-
-    if (target.id === 'ds-headline' && target instanceof HTMLTextAreaElement) {
-      editorState.headlineText = target.value;
-      scheduleHistoryPush();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    if (target.id === 'ds-subtitle' && target instanceof HTMLInputElement) {
-      editorState.subtitleText = target.value;
-      scheduleHistoryPush();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    if (target.id === 'ds-badge-text' && target instanceof HTMLInputElement) {
-      editorState.badgeText = target.value;
-      scheduleHistoryPush();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    if (target.id === 'ds-brand-text' && target instanceof HTMLInputElement) {
-      editorState.brandBarText = target.value;
-      scheduleHistoryPush();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    const extraTextId = target.getAttribute('data-ds-extra-text');
-    if (extraTextId && target instanceof HTMLTextAreaElement) {
-      const item = (editorState.extraTitles || []).find((t) => t.id === extraTextId);
-      if (item) {
-        item.text = target.value;
-        scheduleHistoryPush();
-        scheduleCanvasRedraw();
+      renderPropTrayUI();
+      const reopened = container.querySelector('#px-tpl-search');
+      if (reopened instanceof HTMLInputElement) {
+        reopened.focus();
+        reopened.setSelectionRange(reopened.value.length, reopened.value.length);
       }
       return;
     }
 
-    const colorInputKey = target.getAttribute('data-ds-color-input');
-    if (colorInputKey && target instanceof HTMLInputElement) {
-      editorState[colorInputKey] = target.value;
-      scheduleHistoryPush();
-      scheduleCanvasRedraw();
+    if (target.id === 'px-json-box' && target instanceof HTMLTextAreaElement) {
+      jsonDraft = target.value;
       return;
     }
 
-    const rangeKey = target.getAttribute('data-ds-range');
-    if (rangeKey && target instanceof HTMLInputElement) {
-      const val = Number(target.value);
-
-      if (rangeKey.startsWith('extra-')) {
-        const [prefix, id] = rangeKey.split(':');
-        const item = (editorState.extraTitles || []).find((t) => t.id === id);
-        if (item) {
-          if (prefix === 'extra-size') {
-            item.fontSize = val;
-            syncVisibleRangeValue(rangeKey, val, 'px');
-          } else if (prefix === 'extra-x') {
-            item.xPercent = val;
-            syncVisibleRangeValue(rangeKey, val, '%');
-          } else if (prefix === 'extra-y') {
-            item.yPercent = val;
-            syncVisibleRangeValue(rangeKey, val, '%');
-          } else if (prefix === 'extra-rot') {
-            item.rotation = val;
-            syncVisibleRangeValue(rangeKey, val, '°');
-          }
-          scheduleHistoryPush();
-          scheduleCanvasRedraw();
+    const colorKey = target.getAttribute('data-px-color-input');
+    if (colorKey && target instanceof HTMLInputElement) {
+      const val = target.value;
+      if (colorKey === 'active-text') {
+        if (selectedLayer === 'badge') editorState.accentColor = val;
+        else if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.color = val;
+        } else {
+          editorState.textColor = val;
         }
-        return;
+      } else if (colorKey === 'active-el') {
+        if (selectedLayer.startsWith('shape:')) {
+          const sh = findExtraShape(selectedLayer.slice(6));
+          if (sh) sh.fillColor = val;
+        } else if (selectedLayer.startsWith('img:')) {
+          const im = findExtraImage(selectedLayer.slice(4));
+          if (im) im.borderColor = val;
+        } else {
+          editorState.accentColor = val;
+        }
+      } else {
+        editorState.bgTransparent = false;
+        editorState[colorKey] = val;
+      }
+      scheduleHistoryPush();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const sliderKey = target.getAttribute('data-px-slider');
+    if (sliderKey && target instanceof HTMLInputElement) {
+      const val = Number(target.value);
+      const valBadge = container.querySelector(`[data-px-val="${sliderKey}"]`);
+
+      if (sliderKey === 'active-size') {
+        if (selectedLayer === 'badge') {
+          editorState.badgeScale = val;
+          if (valBadge) valBadge.textContent = `${val}%`;
+        } else if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.fontSize = val;
+          if (valBadge) valBadge.textContent = `${val}px`;
+        } else {
+          editorState.fontSize = val;
+          if (valBadge) valBadge.textContent = `${val}px`;
+        }
+      } else if (sliderKey === 'txt-stroke') {
+        if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.strokeWidth = val;
+        } else {
+          editorState.headlineStroke = val;
+        }
+        if (valBadge) valBadge.textContent = String(val);
+      } else if (sliderKey === 'active-shadow') {
+        if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.shadowBlur = val;
+        } else if (selectedLayer.startsWith('img:')) {
+          const im = findExtraImage(selectedLayer.slice(4));
+          if (im) im.shadowBlur = val;
+        } else if (selectedLayer === 'logo') {
+          editorState.logoShadowBlur = val;
+        } else {
+          editorState.headlineShadowBlur = val;
+        }
+        if (valBadge) valBadge.textContent = String(val);
+      } else if (sliderKey === 'txt-lh') {
+        if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.lineHeight = val;
+        } else {
+          editorState.headlineLineHeight = val;
+        }
+        if (valBadge) valBadge.textContent = String(val);
+      } else if (sliderKey === 'active-rot') {
+        const cur = getLayerScaleAndRot(selectedLayer || 'headline');
+        setLayerScaleAndRot(selectedLayer || 'headline', cur.size, val);
+        if (valBadge) valBadge.textContent = `${val}°`;
+      } else if (sliderKey === 'active-opacity') {
+        if (selectedLayer === 'headline') editorState.headlineOpacity = val;
+        else if (selectedLayer === 'badge') editorState.badgeOpacity = val;
+        else if (selectedLayer === 'logo') editorState.logoOpacity = val;
+        else if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.opacity = val;
+        } else if (selectedLayer.startsWith('img:')) {
+          const im = findExtraImage(selectedLayer.slice(4));
+          if (im) im.opacity = val;
+        } else if (selectedLayer.startsWith('shape:')) {
+          const sh = findExtraShape(selectedLayer.slice(6));
+          if (sh) sh.opacity = val;
+        }
+        if (valBadge) valBadge.textContent = `${val}%`;
+      } else if (sliderKey === 'el-size') {
+        if (selectedLayer.startsWith('img:')) {
+          const im = findExtraImage(selectedLayer.slice(4));
+          if (im) im.size = val;
+        } else {
+          editorState.logoSize = val;
+        }
+        if (valBadge) valBadge.textContent = `${val}px`;
+      } else if (sliderKey === 'shape-w' || sliderKey === 'shape-h' || sliderKey === 'shape-rad') {
+        const sh = selectedLayer.startsWith('shape:')
+          ? findExtraShape(selectedLayer.slice(6))
+          : null;
+        if (sh) {
+          if (sliderKey === 'shape-w') {
+            sh.widthPercent = val;
+            if (valBadge) valBadge.textContent = `${val}%`;
+          } else if (sliderKey === 'shape-h') {
+            sh.heightPercent = val;
+            if (valBadge) valBadge.textContent = `${val}%`;
+          } else {
+            sh.radius = val;
+            if (valBadge) valBadge.textContent = String(val);
+          }
+        }
+      } else if (sliderKey === 'el-border') {
+        if (selectedLayer.startsWith('shape:')) {
+          const sh = findExtraShape(selectedLayer.slice(6));
+          if (sh) sh.strokeWidth = val;
+        } else if (selectedLayer.startsWith('img:')) {
+          const im = findExtraImage(selectedLayer.slice(4));
+          if (im) im.borderWidth = val;
+        }
+        if (valBadge) valBadge.textContent = `${val}px`;
+      } else {
+        editorState[sliderKey] = val;
+        if (sliderKey.startsWith('photo')) editorState.photoFilterPreset = 'custom';
+        const suffix = sliderKey === 'photoBlur' ? 'px' : '%';
+        if (valBadge) valBadge.textContent = `${val}${suffix}`;
       }
 
-      editorState[rangeKey] = val;
-      if (
-        [
-          'photoBrightness',
-          'photoContrast',
-          'photoSaturation',
-          'photoGrayscale',
-          'photoSepia',
-          'photoBlur',
-          'photoVignette',
-        ].includes(rangeKey)
-      ) {
-        editorState.photoFilterPreset = 'custom';
-      }
-
-      const suffix =
-        rangeKey === 'fontSize' || rangeKey === 'logoSize' || rangeKey === 'photoBlur'
-          ? 'px'
-          : rangeKey === 'photoRotation' || rangeKey === 'bgAngle'
-          ? '°'
-          : rangeKey === 'headlineLineHeight' ||
-            rangeKey === 'headlineStroke' ||
-            rangeKey === 'photoOffsetX' ||
-            rangeKey === 'photoOffsetY'
-          ? ''
-          : '%';
-
-      syncVisibleRangeValue(rangeKey, val, suffix);
       scheduleHistoryPush();
       scheduleCanvasRedraw();
     }
@@ -2433,616 +2611,709 @@ export async function renderDesignerView(container, params = {}) {
 
   const onChange = (event) => {
     const target = event.target;
-    if (!(target instanceof HTMLElement)) return;
+    if (!(target instanceof HTMLInputElement) || target.type !== 'file') return;
+    const file = target.files?.[0];
+    target.value = '';
+    if (!file) return;
 
-    if (target.id === 'ds-font' && target instanceof HTMLSelectElement) {
-      editorState.fontFamily = target.value;
+    const url = URL.createObjectURL(file);
+    createdObjectUrls.push(url);
+
+    if (target.id === 'px-bg-photo-file') {
+      photoSrc = url;
+      if (editorState.photoFrame === 'none') editorState.photoFrame = 'full';
+      editorState.bgTransparent = false;
       pushHistoryNow();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    const extraFontId = target.getAttribute('data-ds-extra-font');
-    if (extraFontId && target instanceof HTMLSelectElement) {
-      const item = (editorState.extraTitles || []).find((t) => t.id === extraFontId);
-      if (item) {
-        item.fontFamily = target.value;
-        pushHistoryNow();
-        scheduleCanvasRedraw();
-      }
-      return;
-    }
-
-    if (target.id === 'ds-photo-file' && target instanceof HTMLInputElement) {
-      const file = target.files?.[0];
-      target.value = '';
-      if (file) {
-        if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
-        photoObjectUrl = URL.createObjectURL(file);
-        photoSrc = photoObjectUrl;
-        if (editorState.photoFrame === 'none') editorState.photoFrame = 'full';
-        activeLayer = 'photo';
-        pushHistoryNow();
-        renderLayerBarUI();
-        renderActivePanelUI();
-        scheduleCanvasRedraw();
-      }
-      return;
-    }
-
-    if (target.id === 'ds-logo-file' && target instanceof HTMLInputElement) {
-      const file = target.files?.[0];
-      target.value = '';
-      if (file) {
-        if (customLogoObjectUrl) URL.revokeObjectURL(customLogoObjectUrl);
-        customLogoObjectUrl = URL.createObjectURL(file);
-        editorState.logoSrc = customLogoObjectUrl;
-        editorState.showLogo = true;
-        activeLayer = 'logo';
-        pushHistoryNow();
-        renderLayerBarUI();
-        renderActivePanelUI();
-        scheduleCanvasRedraw();
-        showToast('تم تحميل الشعار — اسحبه بإصبعك لتحديد موضعه.', { type: 'success' });
-      }
+      selectLayerAndSync('photo');
+      showToast('تم تحميل الصورة الخلفية — اسحبها أو كبّرها بإصبعين.', { type: 'success' });
+    } else if (target.id === 'px-png-layer-file') {
+      const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 22) || 'صورة مفرغة';
+      const item = createExtraImageLayer({
+        label: cleanName,
+        src: url,
+        shape: 'none', // مفرغة PNG بشفافية 100% افتراضياً
+        size: 320,
+      });
+      editorState.extraImages = [...(editorState.extraImages || []), item];
+      pushHistoryNow();
+      selectLayerAndSync(`img:${item.id}`, { switchCategory: true });
+      showToast('تمت إضافة الصورة المفرغة — حرّكها وكبّرها ودوّرها باللمس.', { type: 'success' });
+    } else if (target.id === 'px-logo-file') {
+      editorState.logoSrc = url;
+      editorState.showLogo = true;
+      editorState.logoShape = 'none'; // إزالة أي مربع أبيض ليظهر الشعار المفرغ صافياً 100%
+      pushHistoryNow();
+      selectLayerAndSync('logo', { switchCategory: true });
+      showToast('تم رفع الشعار المفرغ بنجاح — حرّكه وكبّره بإصبعيك.', { type: 'success' });
     }
   };
 
   const onClick = async (event) => {
-    const targetEl = event.target instanceof Element ? event.target : null;
-    if (!targetEl) return;
+    const el = event.target instanceof Element ? event.target : null;
+    if (!el) return;
 
-    // 1) أزرار الشريط العلوي
-    const topBtn = targetEl.closest('[data-ds-top]');
+    // 1) إغلاق النوافذ عند النقر على الخلفية
+    if (el.hasAttribute('data-px-layers-backdrop') || el.closest('[data-px-layers-close]')) {
+      layersDrawerOpen = false;
+      renderLayersDrawerUI();
+      return;
+    }
+    if (el.hasAttribute('data-px-sheet-backdrop') || el.closest('[data-px-sheet-close]')) {
+      openSheet('');
+      return;
+    }
+
+    // 2) الشريط العلوي
+    const topBtn = el.closest('[data-px-top]');
     if (topBtn instanceof HTMLButtonElement) {
-      const op = topBtn.getAttribute('data-ds-top');
+      const op = topBtn.getAttribute('data-px-top');
       if (op === 'exit') await goBack('dashboard');
+      else if (op === 'add') openSheet('add');
+      else if (op === 'export') openSheet('export');
       else if (op === 'undo') handleUndo();
       else if (op === 'redo') handleRedo();
-      return;
-    }
-
-    // 2) خيارات شريط المعاينة (لمس ذكي / خطوط إرشاد / تثبيت المنصة)
-    const stageOptBtn = targetEl.closest('[data-ds-stage-opt]');
-    if (stageOptBtn instanceof HTMLButtonElement) {
-      const opt = stageOptBtn.getAttribute('data-ds-stage-opt');
-      if (opt === 'smart-touch') {
-        smartTouchSelect = !smartTouchSelect;
-        stageOptBtn.classList.toggle('is-active', smartTouchSelect);
-        showToast(
-          smartTouchSelect
-            ? 'اللمس الذكي مفعّل: المس أي عنصر داخل الصورة لتحريكه مباشرة.'
-            : 'تم قفل التحريك على الطبقة المختارة من الشريط فقط.',
-          { type: 'info', duration: 2600 }
-        );
-      } else if (opt === 'grid') {
-        showGuideGrid = !showGuideGrid;
-        stageOptBtn.classList.toggle('is-active', showGuideGrid);
-        const guide = container.querySelector('[data-ds-guide-grid]');
-        if (guide) guide.classList.toggle('is-visible', showGuideGrid);
-      } else if (opt === 'pin-stage') {
-        stagePinned = !stagePinned;
-        stageOptBtn.classList.toggle('is-active', stagePinned);
-        const col = container.querySelector('[data-ds-stage-col]');
-        if (col) col.classList.toggle('is-pinned-stage', stagePinned);
+      else if (op === 'grid') {
+        showGrid = !showGrid;
+        topBtn.classList.toggle('is-active', showGrid);
+        const guide = container.querySelector('[data-px-guide-layer]');
+        if (guide) guide.classList.toggle('show-grid', showGrid);
+      } else if (op === 'layers') {
+        layersDrawerOpen = !layersDrawerOpen;
+        renderLayersDrawerUI();
       }
       return;
     }
 
-    // 3) الأدراج الذكية (سحب خبر / مشاريعي / قوالب JSON)
-    const drawerBtn = targetEl.closest('[data-ds-drawer]');
-    if (drawerBtn instanceof HTMLButtonElement) {
-      await openDrawer(drawerBtn.getAttribute('data-ds-drawer') || 'close');
-      return;
-    }
-
-    // 4) التبويبات الستة
-    const tabBtn = targetEl.closest('[data-ds-tab]');
-    if (tabBtn instanceof HTMLButtonElement) {
-      const nextTab = tabBtn.getAttribute('data-ds-tab') || 'templates';
-      if (nextTab !== activeTab) {
-        activeTab = nextTab;
-        container.querySelectorAll('[data-ds-tab]').forEach((el) => {
-          const isAct = el.getAttribute('data-ds-tab') === activeTab;
-          el.classList.toggle('is-active', isAct);
-          el.setAttribute('aria-selected', isAct ? 'true' : 'false');
-        });
-        renderActivePanelUI();
-      }
-      return;
-    }
-
-    // 5) شريط الطبقات
-    const layerBtn = targetEl.closest('[data-ds-select-layer]');
-    if (layerBtn instanceof HTMLButtonElement) {
-      const key = layerBtn.getAttribute('data-ds-select-layer') || 'headline';
-      activeLayer = key;
-      if (key === 'logo' && !editorState.showLogo) {
-        editorState.showLogo = true;
+    // 3) أزرار شريط HUD فوق اللوحة
+    const hudBtn = el.closest('[data-px-hud]');
+    if (hudBtn instanceof HTMLButtonElement) {
+      const op = hudBtn.getAttribute('data-px-hud');
+      if (op === 'edit') openSheet('edit-text');
+      else if (op === 'dup') duplicateSelectedLayer();
+      else if (op === 'center' && selectedLayer) {
+        setLayerCoords(selectedLayer, 50, 50);
         pushHistoryNow();
         scheduleCanvasRedraw();
-      }
-      if (key.startsWith('extra:')) {
-        selectedExtraId = key.slice(6);
-      }
-      renderLayerBarUI();
-      if (activeTab === 'layers' && key.startsWith('extra:')) {
-        renderActivePanelUI();
-      }
+      } else if (op === 'remove') deleteOrHideLayer(selectedLayer);
       return;
     }
 
-    // 6) اختيار قالب ومقاسات التصميم
-    const tplBtn = targetEl.closest('[data-ds-select-tpl]');
-    if (tplBtn instanceof HTMLButtonElement) {
-      applyTemplateById(tplBtn.getAttribute('data-ds-select-tpl') || '');
+    // 4) التبويبات الخمسة السفلية
+    const catBtn = el.closest('[data-px-cat]');
+    if (catBtn instanceof HTMLButtonElement) {
+      const nextCat = catBtn.getAttribute('data-px-cat') || 'text';
+      activeCat = nextCat;
+      activeTool = nextCat === 'templates' ? 'tpl-list' : '';
+      renderCatBarUI();
+      renderToolsStripUI();
+      renderPropTrayUI();
       return;
     }
 
-    const sizeBtn = targetEl.closest('[data-ds-size]');
-    if (sizeBtn instanceof HTMLButtonElement) {
-      const [w, h] = (sizeBtn.getAttribute('data-ds-size') || '1080x1080')
-        .split('x')
-        .map((n) => Number(n));
+    // 5) أزرار شريط الأدوات الأفقي
+    const toolBtn = el.closest('[data-px-tool]');
+    if (toolBtn instanceof HTMLButtonElement) {
+      const tid = toolBtn.getAttribute('data-px-tool') || '';
+      const ttype = toolBtn.getAttribute('data-px-tool-type');
+
+      if (ttype === 'action') {
+        if (tid === 'act-add-text') addNewTextLayer();
+        else if (tid === 'act-edit-text') {
+          if (!isTextLikeLayer(selectedLayer)) selectedLayer = 'headline';
+          openSheet('edit-text');
+        } else if (tid === 'act-add-img') {
+          container.querySelector('#px-png-layer-file')?.click();
+        } else if (tid === 'act-pick-logo') {
+          container.querySelector('#px-logo-file')?.click();
+        } else if (tid === 'act-pick-photo') {
+          container.querySelector('#px-bg-photo-file')?.click();
+        } else if (tid === 'act-transparent') {
+          editorState.bgTransparent = !editorState.bgTransparent;
+          if (editorState.bgTransparent) editorState.photoFrame = 'none';
+          pushHistoryNow();
+          renderToolsStripUI();
+          scheduleCanvasRedraw();
+          showToast(
+            editorState.bgTransparent
+              ? 'تم تفعيل الخلفية الشفافة (تُحفظ بصيغة PNG مفرغة).'
+              : 'تمت إعادة الخلفية الملونة.',
+            { type: 'info', duration: 2500 }
+          );
+        } else if (tid === 'act-dup-layer') duplicateSelectedLayer();
+        else if (tid === 'act-del-layer') deleteOrHideLayer(selectedLayer);
+        else if (tid === 'act-pull-news') openSheet('news');
+        else if (tid === 'act-projects') openSheet('projects');
+        else if (tid === 'act-json') openSheet('json');
+        else if (tid === 'act-pin-tpl') {
+          const tplId = getSelectedTemplate().id;
+          const pinned = toggleUserPinnedTemplate(tplId);
+          allTemplates = allTemplates.map((t) =>
+            t.id === tplId ? { ...t, userPinned: pinned, isPinned: Boolean(t.adminPinned || pinned) } : t
+          );
+          templateSearchIndex.updateItems(allTemplates);
+          showToast(pinned ? 'تم تثبيت القالب.' : 'تم إلغاء تثبيت القالب.', { type: 'info' });
+        } else if (tid === 'act-reset-tpl') {
+          const prevTitle = editorState.headlineText;
+          editorState = buildDefaultEditorStateForTemplate(getSelectedTemplate(), { title: prevTitle });
+          pushHistoryNow();
+          renderHudUI();
+          fitCanvasToStage();
+          scheduleCanvasRedraw();
+          showToast('تمت إعادة ضبط القالب.', { type: 'info' });
+        } else if (tid === 'act-reset-fx') {
+          Object.assign(editorState, {
+            photoScale: 100,
+            photoOffsetX: 0,
+            photoOffsetY: 0,
+            photoRotation: 0,
+            photoFlipX: false,
+            photoFlipY: false,
+            photoFilterPreset: 'original',
+            ...PHOTO_FILTER_PRESETS[0].values,
+          });
+          pushHistoryNow();
+          renderPropTrayUI();
+          scheduleCanvasRedraw();
+          showToast('تم تصفير جميع الفلاتر وتعديلات الصورة.', { type: 'info' });
+        }
+        return;
+      }
+
+      // فتح أو إغلاق درج الخصائص المدمج للأداة
+      activeTool = activeTool === tid ? '' : tid;
+      renderToolsStripUI();
+      renderPropTrayUI();
+      return;
+    }
+
+    // 6) إغلاق درج الخصائص (زر تم)
+    if (el.closest('[data-px-tray-close]')) {
+      activeTool = '';
+      renderToolsStripUI();
+      renderPropTrayUI();
+      return;
+    }
+
+    // 7) إجراءات داخل درج الخصائص المدمج
+    const selectTplId = el.closest('[data-px-select-tpl]')?.getAttribute('data-px-select-tpl');
+    if (selectTplId) {
+      applyTemplateById(selectTplId);
+      return;
+    }
+
+    const sizeAttr = el.closest('[data-px-size]')?.getAttribute('data-px-size');
+    if (sizeAttr) {
+      const [w, h] = sizeAttr.split('x').map((n) => Number(n));
       if (w >= 480 && h >= 480) {
         editorState.canvasWidth = w;
         editorState.canvasHeight = h;
         pushHistoryNow();
-        updateStageHeaderStatus();
-        renderActivePanelUI();
+        renderPropTrayUI();
+        fitCanvasToStage();
         scheduleCanvasRedraw();
       }
       return;
     }
 
-    // 7) خيارات النصوص والألوان والشارات والإطارات والفلاتر
-    const alignBtn = targetEl.closest('[data-ds-align]');
-    if (alignBtn instanceof HTMLButtonElement) {
-      const al = alignBtn.getAttribute('data-ds-align') || 'right';
-      editorState.textAlign = al;
-      editorState.textXPercent = al === 'center' ? 50 : al === 'left' ? 8 : 92;
+    const stepAttr = el.closest('[data-px-step]')?.getAttribute('data-px-step');
+    if (stepAttr) {
+      const [kind, deltaStr] = stepAttr.split(':');
+      const delta = Number(deltaStr);
+      const key = selectedLayer || 'headline';
+      const cur = getLayerScaleAndRot(key);
+      if (kind === 'size') {
+        setLayerScaleAndRot(key, cur.size + delta, cur.rot);
+      } else if (kind === 'rot') {
+        setLayerScaleAndRot(key, cur.size, cur.rot + delta);
+      }
       pushHistoryNow();
-      renderActivePanelUI();
+      renderPropTrayUI();
       scheduleCanvasRedraw();
       return;
     }
 
-    const colorBtn = targetEl.closest('[data-ds-color]');
-    if (colorBtn instanceof HTMLButtonElement) {
-      const raw = colorBtn.getAttribute('data-ds-color') || '';
-      const sep = raw.indexOf(':');
-      if (sep > 0) {
-        const key = raw.slice(0, sep);
-        const val = raw.slice(sep + 1);
-        editorState[key] = val;
+    const fontId = el.closest('[data-px-set-font]')?.getAttribute('data-px-set-font');
+    if (fontId) {
+      if (selectedLayer.startsWith('extra:')) {
+        const t = findExtraTitle(selectedLayer.slice(6));
+        if (t) t.fontFamily = fontId;
+      } else {
+        editorState.fontFamily = fontId;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const colHex = el.closest('[data-px-set-color]')?.getAttribute('data-px-set-color');
+    if (colHex) {
+      if (selectedLayer === 'badge') editorState.accentColor = colHex;
+      else if (selectedLayer.startsWith('extra:')) {
+        const t = findExtraTitle(selectedLayer.slice(6));
+        if (t) t.color = colHex;
+      } else {
+        editorState.textColor = colHex;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const txtBg = el.closest('[data-px-set-txtbg]')?.getAttribute('data-px-set-txtbg');
+    if (txtBg) {
+      if (selectedLayer.startsWith('extra:')) {
+        const t = findExtraTitle(selectedLayer.slice(6));
+        if (t) t.bgColor = txtBg;
+      } else {
+        editorState.headlineBgColor = txtBg;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const strokeCol = el.closest('[data-px-set-stroke-color]')?.getAttribute('data-px-set-stroke-color');
+    if (strokeCol) {
+      if (selectedLayer.startsWith('extra:')) {
+        const t = findExtraTitle(selectedLayer.slice(6));
+        if (t) t.strokeColor = strokeCol;
+      } else {
+        editorState.headlineStrokeColor = strokeCol;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const alignVal = el.closest('[data-px-align]')?.getAttribute('data-px-align');
+    if (alignVal) {
+      if (selectedLayer.startsWith('extra:')) {
+        const t = findExtraTitle(selectedLayer.slice(6));
+        if (t) t.align = alignVal;
+      } else {
+        editorState.textAlign = alignVal;
+        editorState.textXPercent = alignVal === 'center' ? 50 : alignVal === 'left' ? 8 : 92;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    if (el.closest('[data-px-reset-rot]')) {
+      const cur = getLayerScaleAndRot(selectedLayer || 'headline');
+      setLayerScaleAndRot(selectedLayer || 'headline', cur.size, 0);
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const flipAxis = el.closest('[data-px-flip-img]')?.getAttribute('data-px-flip-img');
+    if (flipAxis && selectedLayer.startsWith('img:')) {
+      const im = findExtraImage(selectedLayer.slice(4));
+      if (im) {
+        if (flipAxis === 'x') im.flipX = !im.flipX;
+        else im.flipY = !im.flipY;
         pushHistoryNow();
-        renderActivePanelUI();
+        renderPropTrayUI();
         scheduleCanvasRedraw();
       }
       return;
     }
 
-    const toggleBtn = targetEl.closest('[data-ds-toggle]');
-    if (toggleBtn instanceof HTMLButtonElement) {
-      const key = toggleBtn.getAttribute('data-ds-toggle') || '';
-      if (key in editorState) {
-        editorState[key] = !editorState[key];
-        if (key === 'showLogo' && editorState.showLogo) {
-          activeLayer = 'logo';
-        }
+    const nudgeAttr = el.closest('[data-px-nudge]')?.getAttribute('data-px-nudge');
+    if (nudgeAttr && selectedLayer) {
+      const [dx, dy] = nudgeAttr.split(':').map((n) => Number(n));
+      const cur = getLayerCoords(selectedLayer);
+      setLayerCoords(selectedLayer, cur.x + dx, cur.y + dy);
+      pushHistoryNow();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const centerAxis = el.closest('[data-px-center-axis]')?.getAttribute('data-px-center-axis');
+    if (centerAxis && selectedLayer) {
+      const cur = getLayerCoords(selectedLayer);
+      const nx = centerAxis === 'x' || centerAxis === 'both' ? 50 : cur.x;
+      const ny = centerAxis === 'y' || centerAxis === 'both' ? 50 : cur.y;
+      setLayerCoords(selectedLayer, nx, ny);
+      pushHistoryNow();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    if (el.closest('[data-px-edit-badge]')) {
+      selectedLayer = 'badge';
+      openSheet('edit-text');
+      return;
+    }
+
+    const badgeStyle = el.closest('[data-px-badge-style]')?.getAttribute('data-px-badge-style');
+    if (badgeStyle) {
+      editorState.badgeStyle = badgeStyle;
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const addShapeKind = el.closest('[data-px-add-shape]')?.getAttribute('data-px-add-shape');
+    if (addShapeKind) {
+      addNewShapeLayer(addShapeKind);
+      return;
+    }
+
+    const elShape = el.closest('[data-px-el-shape]')?.getAttribute('data-px-el-shape');
+    if (elShape) {
+      if (selectedLayer.startsWith('img:')) {
+        const im = findExtraImage(selectedLayer.slice(4));
+        if (im) im.shape = elShape;
+      } else {
+        editorState.logoShape = elShape;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const elColor = el.closest('[data-px-set-elcolor]')?.getAttribute('data-px-set-elcolor');
+    if (elColor) {
+      if (selectedLayer.startsWith('shape:')) {
+        const sh = findExtraShape(selectedLayer.slice(6));
+        if (sh) sh.fillColor = elColor;
+      } else if (selectedLayer.startsWith('img:')) {
+        const im = findExtraImage(selectedLayer.slice(4));
+        if (im) im.borderColor = elColor;
+      } else {
+        editorState.accentColor = elColor;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const bgPresetIdx = el.closest('[data-px-bg-preset]')?.getAttribute('data-px-bg-preset');
+    if (bgPresetIdx !== null && bgPresetIdx !== undefined) {
+      const g = BG_GRADIENT_PRESETS[Number(bgPresetIdx)];
+      if (g) {
+        editorState.bgTransparent = false;
+        editorState.bgColorStart = g.start;
+        editorState.bgColorEnd = g.end;
         pushHistoryNow();
-        renderLayerBarUI();
-        renderActivePanelUI();
+        renderToolsStripUI();
         scheduleCanvasRedraw();
       }
       return;
     }
 
-    const quickPosBtn = targetEl.closest('[data-ds-quick-pos]');
-    if (quickPosBtn instanceof HTMLButtonElement) {
-      const [layer, xStr, yStr] = (quickPosBtn.getAttribute('data-ds-quick-pos') || '').split(':');
-      const x = Number(xStr);
-      const y = Number(yStr);
-      if (layer === 'headline') {
-        editorState.textXPercent = x;
-        editorState.textYPercent = y;
-        editorState.textAlign = x === 50 ? 'center' : x < 30 ? 'left' : 'right';
-      } else if (layer === 'logo') {
-        editorState.logoXPercent = x;
-        editorState.logoYPercent = y;
-        editorState.showLogo = true;
-      }
+    const photoFrame = el.closest('[data-px-photo-frame]')?.getAttribute('data-px-photo-frame');
+    if (photoFrame) {
+      editorState.photoFrame = photoFrame;
       pushHistoryNow();
-      renderActivePanelUI();
+      renderPropTrayUI();
       scheduleCanvasRedraw();
       return;
     }
 
-    const badgeStyleBtn = targetEl.closest('[data-ds-badge-style]');
-    if (badgeStyleBtn instanceof HTMLButtonElement) {
-      editorState.badgeStyle = badgeStyleBtn.getAttribute('data-ds-badge-style') || 'auto';
+    const ovStyle = el.closest('[data-px-ov-style]')?.getAttribute('data-px-ov-style');
+    if (ovStyle) {
+      editorState.overlayStyle = ovStyle;
       pushHistoryNow();
-      renderActivePanelUI();
+      renderPropTrayUI();
       scheduleCanvasRedraw();
       return;
     }
 
-    const frameBtn = targetEl.closest('[data-ds-frame]');
-    if (frameBtn instanceof HTMLButtonElement) {
-      editorState.photoFrame = frameBtn.getAttribute('data-ds-frame') || 'full';
+    const brandStyle = el.closest('[data-px-brand-style]')?.getAttribute('data-px-brand-style');
+    if (brandStyle) {
+      editorState.brandBarStyle = brandStyle;
       pushHistoryNow();
-      renderActivePanelUI();
+      renderPropTrayUI();
       scheduleCanvasRedraw();
       return;
     }
 
-    const filterPresetBtn = targetEl.closest('[data-ds-filter-preset]');
-    if (filterPresetBtn instanceof HTMLButtonElement) {
-      const pid = filterPresetBtn.getAttribute('data-ds-filter-preset') || 'original';
-      const preset = PHOTO_FILTER_PRESETS.find((p) => p.id === pid);
+    const filterId = el.closest('[data-px-filter]')?.getAttribute('data-px-filter');
+    if (filterId) {
+      const preset = PHOTO_FILTER_PRESETS.find((p) => p.id === filterId);
       if (preset) {
         editorState.photoFilterPreset = preset.id;
         Object.assign(editorState, preset.values);
         pushHistoryNow();
-        renderActivePanelUI();
+        renderPropTrayUI();
         scheduleCanvasRedraw();
       }
       return;
     }
 
-    const logoShapeBtn = targetEl.closest('[data-ds-logo-shape]');
-    if (logoShapeBtn instanceof HTMLButtonElement) {
-      editorState.logoShape = logoShapeBtn.getAttribute('data-ds-logo-shape') || 'rounded';
+    if (el.closest('[data-px-reset-photo-pos]')) {
+      editorState.photoScale = 100;
+      editorState.photoOffsetX = 0;
+      editorState.photoOffsetY = 0;
+      editorState.photoRotation = 0;
       pushHistoryNow();
-      renderActivePanelUI();
+      renderPropTrayUI();
       scheduleCanvasRedraw();
       return;
     }
 
-    const brandStyleBtn = targetEl.closest('[data-ds-brand-style]');
-    if (brandStyleBtn instanceof HTMLButtonElement) {
-      editorState.brandBarStyle = brandStyleBtn.getAttribute('data-ds-brand-style') || 'strip';
+    const toggleKey = el.closest('[data-px-toggle]')?.getAttribute('data-px-toggle');
+    if (toggleKey && toggleKey in editorState) {
+      editorState[toggleKey] = !editorState[toggleKey];
       pushHistoryNow();
-      renderActivePanelUI();
+      renderPropTrayUI();
       scheduleCanvasRedraw();
       return;
     }
 
-    const bgPresetBtn = targetEl.closest('[data-ds-bg-preset]');
-    if (bgPresetBtn instanceof HTMLButtonElement) {
-      const idx = Number(bgPresetBtn.getAttribute('data-ds-bg-preset'));
-      const g = BG_GRADIENT_PRESETS[idx];
-      if (g) {
-        editorState.bgColorStart = g.start;
-        editorState.bgColorEnd = g.end;
-        editorState.textColor = g.text;
-        pushHistoryNow();
-        renderActivePanelUI();
-        scheduleCanvasRedraw();
+    // 8) إجراءات درج الطبقات الجانبي
+    const visKey = el.closest('[data-px-layer-vis]')?.getAttribute('data-px-layer-vis');
+    if (visKey) {
+      event.stopPropagation();
+      if (visKey === 'logo') editorState.showLogo = !editorState.showLogo;
+      else if (visKey === 'headline') editorState.showHeadline = !(editorState.showHeadline !== false);
+      else if (visKey === 'badge') editorState.showBadge = !(editorState.showBadge !== false);
+      else if (visKey === 'photo') {
+        editorState.photoFrame = editorState.photoFrame === 'none' ? 'full' : 'none';
+      } else if (visKey.startsWith('extra:')) {
+        const t = findExtraTitle(visKey.slice(6));
+        if (t) t.visible = !(t.visible !== false);
+      } else if (visKey.startsWith('img:')) {
+        const im = findExtraImage(visKey.slice(4));
+        if (im) im.visible = !(im.visible !== false);
+      } else if (visKey.startsWith('shape:')) {
+        const sh = findExtraShape(visKey.slice(6));
+        if (sh) sh.visible = !(sh.visible !== false);
       }
-      return;
-    }
-
-    const ovStyleBtn = targetEl.closest('[data-ds-overlay-style]');
-    if (ovStyleBtn instanceof HTMLButtonElement) {
-      editorState.overlayStyle = ovStyleBtn.getAttribute('data-ds-overlay-style') || 'bottom-gradient';
       pushHistoryNow();
-      renderActivePanelUI();
+      renderLayersDrawerUI();
       scheduleCanvasRedraw();
       return;
     }
 
-    // 8) إجراءات العناوين الإضافية المتعددة
-    const extraDupId = targetEl.closest('[data-ds-extra-dup]')?.getAttribute('data-ds-extra-dup');
-    if (extraDupId) {
-      const orig = (editorState.extraTitles || []).find((t) => t.id === extraDupId);
-      if (orig) {
-        const copy = createExtraTitleLayer({
-          ...orig,
-          id: undefined,
-          yPercent: clamp((orig.yPercent || 44) + 9, 8, 88),
-        });
-        editorState.extraTitles = [...editorState.extraTitles, copy];
-        activeLayer = `extra:${copy.id}`;
-        pushHistoryNow();
-        renderLayerBarUI();
-        renderActivePanelUI();
-        scheduleCanvasRedraw();
+    const lockKey = el.closest('[data-px-layer-lock]')?.getAttribute('data-px-layer-lock');
+    if (lockKey) {
+      event.stopPropagation();
+      if (lockKey === 'logo') editorState.logoLocked = !editorState.logoLocked;
+      else if (lockKey === 'headline') editorState.headlineLocked = !editorState.headlineLocked;
+      else if (lockKey === 'badge') editorState.badgeLocked = !editorState.badgeLocked;
+      else if (lockKey === 'photo') editorState.photoLocked = !editorState.photoLocked;
+      else if (lockKey.startsWith('extra:')) {
+        const t = findExtraTitle(lockKey.slice(6));
+        if (t) t.locked = !t.locked;
+      } else if (lockKey.startsWith('img:')) {
+        const im = findExtraImage(lockKey.slice(4));
+        if (im) im.locked = !im.locked;
+      } else if (lockKey.startsWith('shape:')) {
+        const sh = findExtraShape(lockKey.slice(6));
+        if (sh) sh.locked = !sh.locked;
       }
+      renderLayersDrawerUI();
       return;
     }
 
-    const extraDelId = targetEl.closest('[data-ds-extra-del]')?.getAttribute('data-ds-extra-del');
-    if (extraDelId) {
-      editorState.extraTitles = (editorState.extraTitles || []).filter((t) => t.id !== extraDelId);
-      if (activeLayer === `extra:${extraDelId}`) activeLayer = 'headline';
-      pushHistoryNow();
-      renderLayerBarUI();
-      renderActivePanelUI();
-      scheduleCanvasRedraw();
+    const delLayerKey = el.closest('[data-px-layer-del]')?.getAttribute('data-px-layer-del');
+    if (delLayerKey) {
+      event.stopPropagation();
+      deleteOrHideLayer(delLayerKey);
       return;
     }
 
-    const extraColorBtn = targetEl.closest('[data-ds-extra-color]');
-    if (extraColorBtn instanceof HTMLButtonElement) {
-      const raw = extraColorBtn.getAttribute('data-ds-extra-color') || '';
-      const sep = raw.indexOf(':');
-      if (sep > 0) {
-        const id = raw.slice(0, sep);
-        const hex = raw.slice(sep + 1);
-        const item = (editorState.extraTitles || []).find((t) => t.id === id);
-        if (item) {
-          item.color = hex;
-          pushHistoryNow();
-          renderActivePanelUI();
-          scheduleCanvasRedraw();
+    const pickLayerKey = el.closest('[data-px-layer-pick]')?.getAttribute('data-px-layer-pick');
+    if (pickLayerKey) {
+      layersDrawerOpen = false;
+      renderLayersDrawerUI();
+      selectLayerAndSync(pickLayerKey, { switchCategory: pickLayerKey !== 'photo' });
+      return;
+    }
+
+    // 9) إجراءات النوافذ السفلية (إضافة + / تصدير / تحرير النص / خبر / مشاريع / JSON)
+    const sheetOpBtn = el.closest('[data-px-sheet-op]');
+    if (sheetOpBtn instanceof HTMLButtonElement) {
+      const op = sheetOpBtn.getAttribute('data-px-sheet-op');
+
+      if (op === 'add-text') {
+        openSheet('');
+        addNewTextLayer();
+      } else if (op === 'add-png') {
+        openSheet('');
+        container.querySelector('#px-png-layer-file')?.click();
+      } else if (op === 'pick-logo') {
+        openSheet('');
+        container.querySelector('#px-logo-file')?.click();
+      } else if (op === 'add-shape') {
+        openSheet('');
+        activeCat = 'elements';
+        activeTool = 'el-shapes';
+        renderCatBarUI();
+        renderToolsStripUI();
+        renderPropTrayUI();
+      } else if (op === 'pick-bg-photo') {
+        openSheet('');
+        container.querySelector('#px-bg-photo-file')?.click();
+      } else if (op === 'pull-news') {
+        await openSheet('news');
+      } else if (op === 'download') {
+        await handleDownload(sheetOpBtn);
+      } else if (op === 'share') {
+        await handleShare(sheetOpBtn);
+      } else if (op === 'send-notebook') {
+        await handleSendToNotebook(sheetOpBtn);
+      } else if (op === 'save-project') {
+        openSheet('');
+        await handleSaveProject();
+      } else if (op === 'open-projects') {
+        openSheet('projects');
+      } else if (op === 'open-json') {
+        openSheet('json');
+      } else if (op === 'commit-text') {
+        const mainEl = container.querySelector('#px-edit-main');
+        const subEl = container.querySelector('#px-edit-sub');
+        const mainText = mainEl instanceof HTMLTextAreaElement ? mainEl.value : '';
+
+        if (selectedLayer === 'badge') {
+          editorState.badgeText = mainText.trim();
+          editorState.showBadge = Boolean(editorState.badgeText);
+        } else if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.text = mainText;
+        } else {
+          editorState.headlineText = mainText;
+          if (subEl instanceof HTMLInputElement) {
+            editorState.subtitleText = subEl.value;
+          }
         }
+        openSheet('');
+        pushHistoryNow();
+        renderHudUI();
+        scheduleCanvasRedraw();
       }
       return;
     }
 
-    const extraBgBtn = targetEl.closest('[data-ds-extra-bg]');
-    if (extraBgBtn instanceof HTMLButtonElement) {
-      const raw = extraBgBtn.getAttribute('data-ds-extra-bg') || '';
-      const sep = raw.indexOf(':');
-      if (sep > 0) {
-        const id = raw.slice(0, sep);
-        const bg = raw.slice(sep + 1);
-        const item = (editorState.extraTitles || []).find((t) => t.id === id);
-        if (item) {
-          item.bgColor = bg;
-          pushHistoryNow();
-          renderActivePanelUI();
-          scheduleCanvasRedraw();
-        }
-      }
-      return;
-    }
-
-    // 9) سحب خبر جاهز / فتح وحذف المشاريع المحلية
-    const pullPostId = targetEl.closest('[data-ds-pull-post]')?.getAttribute('data-ds-pull-post');
-    if (pullPostId && Array.isArray(recentPostsCache)) {
-      const p = recentPostsCache.find((item) => item.id === pullPostId);
+    // سحب منشور جاهز
+    const pullId = el.closest('[data-px-pull-post]')?.getAttribute('data-px-pull-post');
+    if (pullId && Array.isArray(recentPostsCache)) {
+      const p = recentPostsCache.find((x) => x.id === pullId);
       if (p) {
         editorState.headlineText = p.title || editorState.headlineText;
         editorState.subtitleText = p.sourceLabel || p.sectionName || editorState.subtitleText;
-        if (p.isBreaking) editorState.badgeText = 'عاجل';
+        if (p.isBreaking) {
+          editorState.badgeText = 'عاجل';
+          editorState.showBadge = true;
+        }
         if (p.coverImageUrl) {
-          if (photoObjectUrl) {
-            URL.revokeObjectURL(photoObjectUrl);
-            photoObjectUrl = '';
-          }
           photoSrc = p.coverImageUrl;
           if (editorState.photoFrame === 'none') editorState.photoFrame = 'full';
+          editorState.bgTransparent = false;
         }
-        activeDrawer = '';
+        openSheet('');
         pushHistoryNow();
-        renderDrawerOverlayUI();
-        renderActivePanelUI();
+        renderHudUI();
         scheduleCanvasRedraw();
-        showToast('تم سحب عنوان وصورة الخبر إلى لوحة المونتاج.', { type: 'success' });
+        showToast('تم سحب عنوان وصورة الخبر إلى لوحة التصميم.', { type: 'success' });
       }
       return;
     }
 
-    const loadProjId = targetEl.closest('[data-ds-load-proj]')?.getAttribute('data-ds-load-proj');
+    // فتح وحذف مشروع محلي
+    const loadProjId = el.closest('[data-px-load-proj]')?.getAttribute('data-px-load-proj');
     if (loadProjId) {
       const pr = readSavedProjects().find((x) => x.id === loadProjId);
-      if (pr && pr.editorState) {
+      if (pr?.editorState) {
         if (pr.templateId && allTemplates.some((t) => t.id === pr.templateId)) {
           selectedTemplateId = pr.templateId;
         }
-        editorState = cloneEditorState(pr.editorState);
+        editorState = cloneState(pr.editorState);
         if (pr.photoUrl) photoSrc = pr.photoUrl;
-        activeDrawer = '';
+        openSheet('');
         pushHistoryNow();
-        renderDrawerOverlayUI();
-        renderLayerBarUI();
-        renderActivePanelUI();
+        renderHudUI();
+        fitCanvasToStage();
         scheduleCanvasRedraw();
         showToast(`تم فتح المشروع «${pr.name}».`, { type: 'success' });
       }
       return;
     }
 
-    const delProjId = targetEl.closest('[data-ds-del-proj]')?.getAttribute('data-ds-del-proj');
+    const delProjId = el.closest('[data-px-del-proj]')?.getAttribute('data-px-del-proj');
     if (delProjId) {
       const next = readSavedProjects().filter((x) => x.id !== delProjId);
       writeSavedProjects(next);
-      renderDrawerOverlayUI();
-      showToast('تم حذف المشروع المحلي.', { type: 'info' });
+      renderSheetUI();
       return;
     }
 
-    // 10) مركز قوالب JSON و Gemini
-    const jsonOpBtn = targetEl.closest('[data-ds-json-op]');
+    // عمليات قوالب JSON و Gemini
+    const jsonOpBtn = el.closest('[data-px-json-op]');
     if (jsonOpBtn instanceof HTMLButtonElement) {
-      const op = jsonOpBtn.getAttribute('data-ds-json-op');
-
+      const op = jsonOpBtn.getAttribute('data-px-json-op');
       if (op === 'copy-prompt') {
-        await copyToClipboard(
-          GEMINI_TEMPLATE_SPEC_PROMPT,
-          'تم نسخ أمر توليد قالب Gemini بنجاح.'
-        );
-        return;
-      }
-
-      if (op === 'export-current') {
+        await copyToClipboard(GEMINI_TEMPLATE_SPEC_PROMPT, 'تم نسخ أمر توليد قالب Gemini.');
+      } else if (op === 'export-cur') {
         const exported = exportTemplateJsonFromState(getSelectedTemplate(), editorState);
-        jsonImportDraft = JSON.stringify(exported, null, 2);
-        renderDrawerOverlayUI();
-        await copyToClipboard(jsonImportDraft, 'تم توليد ونسخ كود JSON لتصميمك الحالي.');
-        return;
-      }
-
-      if (op === 'preview') {
+        jsonDraft = JSON.stringify(exported, null, 2);
+        renderSheetUI();
+        await copyToClipboard(jsonDraft, 'تم توليد ونسخ كود JSON لتصميمك.');
+      } else if (op === 'preview') {
         try {
-          const normalized = validateAndNormalizeTemplateJson(jsonImportDraft);
-          jsonPreviewTemplate = normalized;
+          const norm = validateAndNormalizeTemplateJson(jsonDraft);
+          jsonPreviewTemplate = norm;
           const prevTitle = editorState.headlineText;
-          editorState = buildDefaultEditorStateForTemplate(normalized, { title: prevTitle });
+          editorState = buildDefaultEditorStateForTemplate(norm, { title: prevTitle });
+          openSheet('');
           pushHistoryNow();
-          renderDrawerOverlayUI();
-          updateStageHeaderStatus();
+          fitCanvasToStage();
           scheduleCanvasRedraw();
-          showToast(`تمت معاينة القالب «${normalized.name}» مباشرة على اللوحة.`, {
-            type: 'success',
-          });
+          showToast(`تمت معاينة القالب «${norm.name}».`, { type: 'success' });
         } catch (err) {
           showToast(err?.message || 'كود JSON غير صالح.', { type: 'error', duration: 4800 });
         }
-        return;
-      }
-
-      if (op === 'clear-preview') {
+      } else if (op === 'clear-preview') {
         jsonPreviewTemplate = null;
-        renderDrawerOverlayUI();
-        updateStageHeaderStatus();
+        openSheet('');
         scheduleCanvasRedraw();
-        return;
-      }
-
-      if (op === 'save-cloud') {
-        setButtonBusy(jsonOpBtn, true, 'جارٍ الحفظ...');
+      } else if (op === 'save-cloud') {
+        setButtonBusy(jsonOpBtn, true, 'حفظ...');
         try {
-          const saved = await saveCustomTemplate(jsonImportDraft);
+          const saved = await saveCustomTemplate(jsonDraft);
           if (disposed) return;
           jsonPreviewTemplate = null;
           allTemplates = [saved, ...allTemplates.filter((t) => t.id !== saved.id)];
           templateSearchIndex.updateItems(allTemplates);
           selectedTemplateId = saved.id;
-          activeDrawer = '';
-          renderDrawerOverlayUI();
-          if (activeTab === 'templates') renderTemplateRailUI();
-          updateStageHeaderStatus();
+          openSheet('');
           scheduleCanvasRedraw();
-          showToast(`تم حفظ القالب «${saved.name}» في السحابة وأصبح متاحاً للفريق.`, {
-            type: 'success',
-            duration: 4500,
-          });
+          showToast(`تم حفظ القالب «${saved.name}» في السحابة للفريق.`, { type: 'success' });
         } catch (err) {
-          if (!disposed) {
-            showToast(err?.message || 'تعذّر حفظ القالب السحابي.', {
-              type: 'error',
-              duration: 5000,
-            });
-          }
+          if (!disposed) showToast(err?.message || 'تعذّر حفظ القالب.', { type: 'error' });
         } finally {
           if (!disposed) setButtonBusy(jsonOpBtn, false);
         }
-      }
-      return;
-    }
-
-    // 11) الإجراءات العامة داخل اللوحات
-    const actionBtn = targetEl.closest('[data-ds-action]');
-    if (actionBtn instanceof HTMLButtonElement) {
-      const action = actionBtn.getAttribute('data-ds-action');
-
-      if (action === 'quick-add-extra' || action === 'add-extra-title') {
-        addNewExtraTitle();
-      } else if (action === 'clear-tpl-search') {
-        templateQuery = '';
-        const inp = container.querySelector('#ds-tpl-search');
-        if (inp instanceof HTMLInputElement) {
-          inp.value = '';
-          inp.focus();
-        }
-        renderTemplateRailUI();
-      } else if (action === 'pin-current-tpl') {
-        const tplId = getSelectedTemplate().id;
-        const nowPinned = toggleUserPinnedTemplate(tplId);
-        allTemplates = allTemplates.map((t) =>
-          t.id === tplId
-            ? { ...t, userPinned: nowPinned, isPinned: Boolean(t.adminPinned || nowPinned) }
-            : t
-        );
-        templateSearchIndex.updateItems(allTemplates);
-        renderActivePanelUI();
-        showToast(nowPinned ? 'تم تثبيت القالب في قائمتك.' : 'تم إلغاء التثبيت.', {
-          type: 'info',
-          duration: 2200,
-        });
-      } else if (action === 'reset-current-tpl') {
-        const prevTitle = editorState.headlineText;
-        editorState = buildDefaultEditorStateForTemplate(getSelectedTemplate(), {
-          title: prevTitle,
-        });
-        activeLayer = 'headline';
-        pushHistoryNow();
-        renderLayerBarUI();
-        renderActivePanelUI();
-        scheduleCanvasRedraw();
-        showToast('تمت إعادة ضبط القالب لإعداداته الأصلية.', { type: 'info' });
-      } else if (action === 'delete-cloud-tpl') {
+      } else if (op === 'delete-cloud') {
         const cur = getSelectedTemplate();
         if (cur.source !== 'custom') return;
         const ok = await confirmModal({
           title: 'حذف القالب السحابي',
           icon: 'trash-2',
           tone: 'danger',
-          message: `سيتم حذف القالب «${cur.name}» من مكتبة الفريق نهائياً. هل أنت متأكد؟`,
-          confirmText: 'حذف القالب',
+          message: `هل تريد حذف القالب «${cur.name}»؟`,
+          confirmText: 'حذف',
           cancelText: 'إلغاء',
         });
         if (!ok || disposed) return;
-        try {
-          await deleteCustomTemplate(cur.id);
-          allTemplates = allTemplates.filter((t) => t.id !== cur.id);
-          templateSearchIndex.updateItems(allTemplates);
-          selectedTemplateId = allTemplates[0]?.id || '';
-          renderActivePanelUI();
-          scheduleCanvasRedraw();
-          showToast('تم حذف القالب السحابي بنجاح.', { type: 'info' });
-        } catch (err) {
-          showToast(err?.message || 'تعذّر حذف القالب.', { type: 'error' });
-        }
-      } else if (action === 'pick-photo') {
-        const inp = container.querySelector('#ds-photo-file');
-        if (inp instanceof HTMLInputElement) inp.click();
-      } else if (action === 'clear-photo') {
-        if (photoObjectUrl) {
-          URL.revokeObjectURL(photoObjectUrl);
-          photoObjectUrl = '';
-        }
-        photoSrc = '';
-        pushHistoryNow();
-        renderActivePanelUI();
+        await deleteCustomTemplate(cur.id);
+        allTemplates = allTemplates.filter((t) => t.id !== cur.id);
+        templateSearchIndex.updateItems(allTemplates);
+        selectedTemplateId = allTemplates[0]?.id || '';
         scheduleCanvasRedraw();
-      } else if (action === 'reset-photo-adjust') {
-        Object.assign(editorState, {
-          photoScale: 100,
-          photoOffsetX: 0,
-          photoOffsetY: 0,
-          photoRotation: 0,
-          photoFlipX: false,
-          photoFlipY: false,
-          photoFilterPreset: 'original',
-          ...PHOTO_FILTER_PRESETS[0].values,
-        });
-        pushHistoryNow();
-        renderActivePanelUI();
-        scheduleCanvasRedraw();
-        showToast('تم تصفير موضع وفلاتر الصورة.', { type: 'info' });
-      } else if (action === 'pick-logo') {
-        const inp = container.querySelector('#ds-logo-file');
-        if (inp instanceof HTMLInputElement) inp.click();
-      } else if (action === 'reset-logo') {
-        if (customLogoObjectUrl) {
-          URL.revokeObjectURL(customLogoObjectUrl);
-          customLogoObjectUrl = '';
-        }
-        const defaults = buildDefaultEditorStateForTemplate(getSelectedTemplate());
-        editorState.logoSrc = defaults.logoSrc;
-        editorState.logoSize = defaults.logoSize;
-        editorState.logoOpacity = 100;
-        editorState.logoXPercent = defaults.logoXPercent;
-        editorState.logoYPercent = defaults.logoYPercent;
-        pushHistoryNow();
-        renderActivePanelUI();
-        scheduleCanvasRedraw();
-      } else if (action === 'save-project-now') {
-        await handleSaveLocalProject();
       }
     }
   };
@@ -3055,10 +3326,17 @@ export async function renderDesignerView(container, params = {}) {
     disposed = true;
     if (canvasRenderRaf) window.cancelAnimationFrame(canvasRenderRaf);
     if (historyDebounceTimer) window.clearTimeout(historyDebounceTimer);
-    if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
-    if (customLogoObjectUrl) URL.revokeObjectURL(customLogoObjectUrl);
-    unbindCanvasGestures();
-    clearAdaptiveDock(DOCK_ID);
+    if (resizeObserver) resizeObserver.disconnect();
+    window.removeEventListener('resize', onWinResize);
+    unbindGestures();
+    for (const u of createdObjectUrls) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {
+        // تجاهل
+      }
+    }
+    delete document.body.dataset.designerLock;
     setFullscreenMode(false);
     container.removeEventListener('input', onInput);
     container.removeEventListener('change', onChange);
