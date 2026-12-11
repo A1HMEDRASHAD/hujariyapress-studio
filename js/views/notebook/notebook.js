@@ -1,6 +1,8 @@
 // =============================================================================
-// شاشة «الدفتر المركّز» للكتابة والنشر السريع — استوديو حجرية برس (Hujariya Press)
-// المرحلة 1 — كتابة، تنسيق، رفع صور ذكي لـ R2، حفظ تلقائي، وحوكمة النشر وسرية الكاتب
+// استوديو النشر السريع «الدفتر الأبيض» — استوديو حجرية برس (Hujariya Press)
+// 3 خطوات مبسطة: (1) دفتر أبيض بملء الشاشة بأدوات تنسيق كاملة + شريط سفلي متكيّف
+// (2) تفاصيل مختصرة + تقويم عربي ذكي + سرية الكاتب (بلا إعلانات للمحررين)
+// (3) صورة وقوالب مربعة ببحث ذكي + محرر مونتاج حي + تحميل ومشاركة ونشر فوري
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
 
@@ -14,7 +16,12 @@ import {
   STORAGE_KEYS,
   YEMEN_GOVERNORATES,
 } from '../../config/constants.js';
-import { navigateTo } from '../../core/router.js';
+import { goBack, navigateTo, setFullscreenMode } from '../../core/router.js';
+import {
+  formatSmartDateTimeAr,
+  openSmartCalendar,
+} from '../../core/smart-calendar.js';
+import { createSmartSearchIndex } from '../../core/smart-search.js';
 import {
   consumeModuleHandoff,
   getState,
@@ -37,7 +44,10 @@ import {
   setButtonBusy,
   showToast,
 } from '../../core/ui.js';
-import { uploadImageSmart } from '../../services/media-service.js';
+import {
+  uploadCanvasImage,
+  uploadImageSmart,
+} from '../../services/media-service.js';
 import {
   calculateReadingStats,
   canCurrentUserPublishDirectly,
@@ -46,9 +56,59 @@ import {
   renderBodyToSafeHtml,
   savePost,
 } from '../../services/posts-service.js';
+import {
+  BUILTIN_TEMPLATES,
+  buildDefaultEditorStateForTemplate,
+  downloadCanvasImage,
+  getAvailableTemplateFonts,
+  listStudioTemplates,
+  renderTemplateToCanvas,
+  shareCanvasImage,
+  toggleUserPinnedTemplate,
+} from '../../services/templates-service.js';
+import {
+  clearAdaptiveDock,
+  setAdaptiveDock,
+  setAdaptiveDockCollapsed,
+  setAdaptiveDockPopover,
+  updateAdaptiveDock,
+} from '../../shell/dock.js';
+
+const DOCK_ID = 'notebook';
+const EDITOR_FONT_SIZES = Object.freeze([15, 17, 19, 22, 26]);
+const TEXT_COLOR_SWATCHES = Object.freeze([
+  '#1e161d',
+  '#e11d48',
+  '#0f766e',
+  '#1d4ed8',
+  '#b45309',
+  '#6d28d9',
+]);
+const HIGHLIGHT_SWATCHES = Object.freeze([
+  'transparent',
+  '#ffe4e6',
+  '#fef3c7',
+  '#dcfce7',
+  '#e0f2fe',
+  '#f3e8ff',
+]);
+const TEMPLATE_ACCENT_SWATCHES = Object.freeze([
+  '#e11d48',
+  '#f43f5e',
+  '#0f766e',
+  '#1d4ed8',
+  '#b45309',
+  '#1e161d',
+]);
+const TEMPLATE_TEXT_SWATCHES = Object.freeze([
+  '#ffffff',
+  '#1e161d',
+  '#ffe4e6',
+  '#fef08a',
+]);
 
 // =============================================================================
-// 1. تحميل تنسيقات الدفتر كسولاً مرة واحدة دون إثقال الإقلاع
+// 1. تحميل تنسيقات الدفتر وإدارة المسودة المحلية
 // =============================================================================
 
 function ensureNotebookStylesheet() {
@@ -59,10 +119,6 @@ function ensureNotebookStylesheet() {
   link.href = './css/notebook.css';
   document.head.appendChild(link);
 }
-
-// =============================================================================
-// 2. أدوات المسودات المحلية والتواريخ والنصوص
-// =============================================================================
 
 function getLocalDraftKey(uid, postId = '') {
   const safeUid = String(uid || 'anon').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -104,15 +160,6 @@ function removeLocalDraft(key) {
   }
 }
 
-function toLocalDatetimeInputValue(value) {
-  const date = normalizeToDate(value);
-  if (!date) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
-}
-
 function createEmptyFormState(sections) {
   const firstSection = sections[0] || DEFAULT_SECTIONS[0];
   return {
@@ -121,6 +168,8 @@ function createEmptyFormState(sections) {
     title: '',
     lead: '',
     body: '',
+    richBodyHtml: '',
+    editorFontSize: 17,
     sectionId: firstSection?.id || 'local',
     subcategory: firstSection?.subcategories?.[0] || '',
     governorateId: 'taiz',
@@ -133,9 +182,7 @@ function createEmptyFormState(sections) {
     coverImageMetaText: '',
     authorVisibility: AUTHOR_VISIBILITY.INSTITUTION,
     isBreaking: false,
-    isSponsored: false,
-    sponsorName: '',
-    scheduledFor: '',
+    scheduledForIso: '',
     reviewNote: '',
     dossierId: '',
     liveCoverageId: '',
@@ -145,39 +192,246 @@ function createEmptyFormState(sections) {
 
 function hasAnyContent(form) {
   return Boolean(
-    form.title.trim() ||
-      form.lead.trim() ||
-      form.body.trim() ||
-      form.coverImageUrl.trim() ||
-      form.tags.length > 0
+    String(form.title || '').trim() ||
+      String(form.lead || '').trim() ||
+      String(form.body || '').trim() ||
+      String(form.coverImageUrl || '').trim() ||
+      (Array.isArray(form.tags) && form.tags.length > 0)
   );
 }
 
-/**
- * تعديل ارتفاع مربع العنوان تلقائياً بما يلائم النص المكتوب.
- */
 function autoResizeTextarea(textarea) {
   if (!(textarea instanceof HTMLTextAreaElement)) return;
   textarea.style.height = 'auto';
-  textarea.style.height = `${Math.max(58, textarea.scrollHeight)}px`;
+  textarea.style.height = `${Math.max(48, textarea.scrollHeight)}px`;
 }
 
 // =============================================================================
-// 3. نقطة الدخول الرئيسية لرسم شاشة «الدفتر المركّز»
+// 2. التحويل النظيف بين المحرر الغني (contenteditable) ونص المنشور الآمن
+// =============================================================================
+
+function serializeInlineNodeToMd(node) {
+  if (!node) return '';
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.nodeValue || '').replace(/\u00A0/g, ' ');
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+  const tag = node.tagName.toUpperCase();
+  if (tag === 'BR') return '\n';
+
+  if (tag === 'IMG') {
+    const src = (node.getAttribute('src') || '').trim();
+    const alt = (node.getAttribute('alt') || '').replace(/[\[\]]/g, '').trim();
+    return /^https?:\/\//i.test(src) ? `\n![${alt}](${src})\n` : '';
+  }
+
+  if (tag === 'A') {
+    const href = (node.getAttribute('href') || '').trim();
+    const label = Array.from(node.childNodes).map(serializeInlineNodeToMd).join('').trim();
+    if (/^https?:\/\//i.test(href)) {
+      return `[${label || href}](${href})`;
+    }
+    return label;
+  }
+
+  const inner = Array.from(node.childNodes).map(serializeInlineNodeToMd).join('');
+  if ((tag === 'STRONG' || tag === 'B') && inner.trim()) {
+    return `**${inner.trim()}**`;
+  }
+  return inner;
+}
+
+/**
+ * تحويل محتوى الورقة البيضاء (DOM) إلى نص منسّق متوافق تماماً مع posts-service.js.
+ */
+function editorDomToMarkdown(editorEl) {
+  if (!editorEl) return '';
+  const blocks = [];
+
+  const processNode = (node) => {
+    if (!node) return;
+
+    if (node.nodeType === Node.TEXT_NODE) {
+      const txt = (node.nodeValue || '').replace(/\u00A0/g, ' ').trim();
+      if (txt) blocks.push(txt);
+      return;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toUpperCase();
+
+    if (tag === 'FIGURE') {
+      const img = node.querySelector('img');
+      const cap = node.querySelector('figcaption');
+      const src = (img?.getAttribute('src') || '').trim();
+      const caption = (cap?.textContent || img?.getAttribute('alt') || '')
+        .replace(/[\[\]]/g, '')
+        .trim();
+      if (/^https?:\/\//i.test(src)) {
+        blocks.push(`![${caption}](${src})`);
+      }
+      return;
+    }
+
+    if (tag === 'H2' || tag === 'H1') {
+      const txt = Array.from(node.childNodes).map(serializeInlineNodeToMd).join('').trim();
+      if (txt) blocks.push(`## ${txt}`);
+      return;
+    }
+
+    if (tag === 'H3' || tag === 'H4') {
+      const txt = Array.from(node.childNodes).map(serializeInlineNodeToMd).join('').trim();
+      if (txt) blocks.push(`### ${txt}`);
+      return;
+    }
+
+    if (tag === 'BLOCKQUOTE') {
+      const txt = Array.from(node.childNodes).map(serializeInlineNodeToMd).join('').trim();
+      if (txt) {
+        txt.split('\n').forEach((line) => {
+          const clean = line.trim();
+          if (clean) blocks.push(`> ${clean}`);
+        });
+      }
+      return;
+    }
+
+    if (tag === 'UL' || tag === 'OL') {
+      const items = Array.from(node.querySelectorAll(':scope > li'));
+      items.forEach((li) => {
+        const txt = Array.from(li.childNodes).map(serializeInlineNodeToMd).join('').trim();
+        if (txt) blocks.push(`- ${txt}`);
+      });
+      return;
+    }
+
+    if (node.classList.contains('nb-check-item')) {
+      const textSpan = node.querySelector('.nb-check-text');
+      const txt = (textSpan?.textContent || '').trim();
+      if (txt) blocks.push(`- ${txt}`);
+      return;
+    }
+
+    if (tag === 'HR') {
+      return;
+    }
+
+    if (tag === 'P' || tag === 'DIV') {
+      const hasBlockChild = Array.from(node.children).some((ch) =>
+        ['P', 'DIV', 'H1', 'H2', 'H3', 'UL', 'OL', 'BLOCKQUOTE', 'FIGURE'].includes(
+          ch.tagName.toUpperCase()
+        )
+      );
+      if (hasBlockChild) {
+        Array.from(node.childNodes).forEach(processNode);
+        return;
+      }
+
+      const txt = Array.from(node.childNodes)
+        .map(serializeInlineNodeToMd)
+        .join('')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (txt) blocks.push(txt);
+      return;
+    }
+
+    const fallbackTxt = serializeInlineNodeToMd(node).trim();
+    if (fallbackTxt) blocks.push(fallbackTxt);
+  };
+
+  Array.from(editorEl.childNodes).forEach(processNode);
+  return blocks.join('\n\n').trim();
+}
+
+/**
+ * تنقية HTML الغني المحفوظ محلياً لمنع أي وسوم خطرة عند استعادة المسودة.
+ */
+function sanitizeRichEditorHtml(rawHtml = '') {
+  const html = String(rawHtml || '').trim();
+  if (!html) return '';
+
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+
+  const forbidden = tpl.content.querySelectorAll('script, style, iframe, object, embed, form');
+  forbidden.forEach((el) => el.remove());
+
+  tpl.content.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on')) {
+        el.removeAttribute(attr.name);
+      } else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(attr.value)) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
+
+  return tpl.innerHTML;
+}
+
+/**
+ * تحويل متن المادة المخزّن إلى HTML جاهز داخل المحرر الغني.
+ */
+function buildInitialEditorHtml(form) {
+  if (form.richBodyHtml && form.richBodyHtml.trim()) {
+    return sanitizeRichEditorHtml(form.richBodyHtml);
+  }
+  if (form.body && form.body.trim()) {
+    return renderBodyToSafeHtml(form.body);
+  }
+  return '';
+}
+
+// =============================================================================
+// 3. نقطة الدخول الرئيسية لاستوديو النشر السريع «الدفتر الأبيض»
 // =============================================================================
 
 export async function renderNotebookView(container, params = {}) {
   if (!container) return () => {};
   ensureNotebookStylesheet();
+  setFullscreenMode(true);
 
   let disposed = false;
+  let currentStep = 1; // 1: الكتابة | 2: التفاصيل | 3: الصورة والقوالب والنشر
+  let readPreviewMode = false;
+  let activePopoverName = ''; // '' | 'aa' | 'size' | 'color' | 'insert'
+  let dockCollapsedForTyping = false;
+  let continuousKeystrokes = 0;
+
   let autosaveTimer = null;
-  let previewMode = false;
+  let canvasRenderRaf = 0;
+  let savedSelectionRange = null;
+
   let isUploadingCover = false;
   let isUploadingInline = false;
+  let isSubmittingPost = false;
+  let isExportingTemplate = false;
   let isDirty = false;
   let saveStateLabel = 'مسودة جديدة';
   let saveStateTone = 'idle'; // idle | dirty | saved | saving
+
+  // حالة الخطوة 3 (الصورة والقوالب بالبحث الذكي ومحرّر المونتاج)
+  let mediaMode = 'template'; // 'template' | 'upload'
+  let allTemplates = BUILTIN_TEMPLATES.map((t) => ({ ...t }));
+  let templateSearchIndex = createSmartSearchIndex(allTemplates, {
+    fields: [
+      { key: 'name', weight: 3.6 },
+      { key: 'category', weight: 2.6 },
+      { key: 'tags', weight: 2.5 },
+      { key: 'description', weight: 1.2 },
+    ],
+    pinnedKey: 'isPinned',
+  });
+  let templateQuery = '';
+  let selectedTemplateId = allTemplates[0]?.id || '';
+  let templateStudioTab = 'text'; // 'text' | 'style' | 'photo'
+  let templateEditorState = buildDefaultEditorStateForTemplate(allTemplates[0]);
+  let templatePhotoSrc = '';
+  let templatePhotoObjectUrl = '';
+  let templateDirtySinceLastUpload = false;
 
   const state = getState();
   const staff = state.auth?.staff || {};
@@ -195,18 +449,36 @@ export async function renderNotebookView(container, params = {}) {
   const canPublishDirect = canCurrentUserPublishDirectly(state);
   const forceReview = isForceReviewActive(state);
   const allowBreaking = isAdmin(state) || hasPermission('canManageBreaking', state);
-  const allowAds = isAdmin(state) || hasPermission('canManageAds', state);
   const displayName = staff.displayName || user.displayName || ORG_INFO.defaultAuthorName;
 
   const targetPostId = String(params?.postId || params?.id || '').trim();
   const form = createEmptyFormState(sections);
 
-  // 1) إذا فُتح الدفتر لتعديل مادة قائمة في Firestore
+  // ---------------------------------------------------------------------------
+  // تحميل القوالب السحابية بالتوازي بصمت دون تعطيل فتح الدفتر الأبيض
+  // ---------------------------------------------------------------------------
+  listStudioTemplates()
+    .then((loaded) => {
+      if (disposed || !Array.isArray(loaded) || loaded.length === 0) return;
+      allTemplates = loaded;
+      templateSearchIndex.updateItems(allTemplates);
+      if (!allTemplates.some((t) => t.id === selectedTemplateId)) {
+        selectedTemplateId = allTemplates[0].id;
+      }
+      if (currentStep === 3 && mediaMode === 'template') {
+        renderTemplateRailUI();
+      }
+    })
+    .catch(() => {});
+
+  // ---------------------------------------------------------------------------
+  // 1) تحميل مادة قائمة للتعديل عند تمرير postId
+  // ---------------------------------------------------------------------------
   if (targetPostId) {
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:center;gap:10px;padding:48px 12px;color:var(--hp-crimson);font-weight:700;">
+      <div class="nb-app" style="align-items:center;justify-content:center;gap:10px;color:var(--hp-crimson);font-weight:700;">
         <span class="hp-spinner" aria-hidden="true"></span>
-        <span>جارٍ فتح المادة التحريرية...</span>
+        <span>جارٍ فتح المادة...</span>
       </div>
     `;
 
@@ -222,6 +494,7 @@ export async function renderNotebookView(container, params = {}) {
         form.title = existing.title || '';
         form.lead = existing.lead || '';
         form.body = existing.body || '';
+        form.richBodyHtml = '';
         form.sectionId = existing.sectionId || form.sectionId;
         form.subcategory = existing.subcategory || '';
         form.governorateId = existing.governorateId || 'taiz';
@@ -236,14 +509,17 @@ export async function renderNotebookView(container, params = {}) {
             ? AUTHOR_VISIBILITY.PERSONAL
             : AUTHOR_VISIBILITY.INSTITUTION;
         form.isBreaking = Boolean(existing.isBreaking);
-        form.isSponsored = Boolean(existing.isSponsored);
-        form.sponsorName = existing.sponsorName || '';
-        form.scheduledFor = toLocalDatetimeInputValue(existing.scheduledFor);
+        const existingSched = normalizeToDate(existing.scheduledFor);
+        form.scheduledForIso = existingSched ? existingSched.toISOString() : '';
         form.reviewNote = existing.reviewNote || '';
         form.dossierId = existing.dossierId || '';
         form.liveCoverageId = existing.liveCoverageId || '';
-        form.contextLabel = `تعديل مادة محفوظة (${POST_STATUS_META[form.status]?.label || form.status})`;
-        saveStateLabel = 'محمّلة من السحابة';
+        form.contextLabel = `تعديل مادة (${POST_STATUS_META[form.status]?.label || form.status})`;
+        if (form.coverImageUrl) {
+          mediaMode = 'upload';
+          templatePhotoSrc = form.coverImageUrl;
+        }
+        saveStateLabel = 'محفوظة سحابياً';
         saveStateTone = 'saved';
       }
     } catch (err) {
@@ -252,7 +528,9 @@ export async function renderNotebookView(container, params = {}) {
     }
   }
 
-  // 2) التحقق من وجود سياق تسليم من وحدة أخرى (تغطية حية / قضية / مونتاج صور)
+  // ---------------------------------------------------------------------------
+  // 2) استقبال تسليم سياق من وحدة أخرى (تغطية حية / قضية / مونتاج)
+  // ---------------------------------------------------------------------------
   const handoff = consumeModuleHandoff('notebook');
   if (handoff && typeof handoff === 'object') {
     if (handoff.title && !form.title) form.title = String(handoff.title);
@@ -262,6 +540,8 @@ export async function renderNotebookView(container, params = {}) {
       form.coverImageUrl = String(handoff.coverImageUrl);
       form.coverImageKey = String(handoff.coverImageKey || '');
       form.coverImageSha256 = String(handoff.coverImageSha256 || '');
+      templatePhotoSrc = form.coverImageUrl;
+      mediaMode = 'upload';
     }
     if (handoff.sectionId) form.sectionId = String(handoff.sectionId);
     if (handoff.governorateId) form.governorateId = String(handoff.governorateId);
@@ -272,7 +552,9 @@ export async function renderNotebookView(container, params = {}) {
     markUnsavedChanges(true);
   }
 
-  // 3) استعادة المسودة المحلية المحفوظة تلقائياً على الهاتف (للدفتر الجديد أو التعديل المعلّق)
+  // ---------------------------------------------------------------------------
+  // 3) استعادة المسودة المحلية المحفوظة على الهاتف بصمت
+  // ---------------------------------------------------------------------------
   let localDraftKey = getLocalDraftKey(currentUid, form.postId);
   const recoveredDraft = !handoff ? readLocalDraft(localDraftKey) : null;
 
@@ -282,6 +564,11 @@ export async function renderNotebookView(container, params = {}) {
       title: typeof recoveredDraft.title === 'string' ? recoveredDraft.title : form.title,
       lead: typeof recoveredDraft.lead === 'string' ? recoveredDraft.lead : form.lead,
       body: typeof recoveredDraft.body === 'string' ? recoveredDraft.body : form.body,
+      richBodyHtml:
+        typeof recoveredDraft.richBodyHtml === 'string'
+          ? recoveredDraft.richBodyHtml
+          : form.richBodyHtml,
+      editorFontSize: Number(recoveredDraft.editorFontSize) || 17,
       sectionId: recoveredDraft.sectionId || form.sectionId,
       subcategory: recoveredDraft.subcategory || form.subcategory,
       governorateId: recoveredDraft.governorateId || form.governorateId,
@@ -296,69 +583,58 @@ export async function renderNotebookView(container, params = {}) {
           ? AUTHOR_VISIBILITY.PERSONAL
           : AUTHOR_VISIBILITY.INSTITUTION,
       isBreaking: Boolean(recoveredDraft.isBreaking),
-      isSponsored: Boolean(recoveredDraft.isSponsored),
-      sponsorName: recoveredDraft.sponsorName || '',
-      scheduledFor: recoveredDraft.scheduledFor || '',
-      reviewNote: recoveredDraft.reviewNote || '',
+      scheduledForIso: recoveredDraft.scheduledForIso || form.scheduledForIso,
+      reviewNote: recoveredDraft.reviewNote || form.reviewNote,
     });
+    if (form.coverImageUrl && !templatePhotoSrc) {
+      templatePhotoSrc = form.coverImageUrl;
+    }
     isDirty = true;
     markUnsavedChanges(true);
-    saveStateLabel = recoveredAt ? `مسودة محلية مستعادة (${recoveredAt})` : 'مسودة محلية مستعادة';
+    saveStateLabel = recoveredAt ? `مسودة محلية (${recoveredAt})` : 'مسودة محلية مستعادة';
     saveStateTone = 'dirty';
   }
 
-  // ---------------------------------------------------------------------------
-  // أدوات تحديث عناصر محددة في الواجهة دون إعادة رسم كامل المربع أثناء الكتابة
-  // ---------------------------------------------------------------------------
+  // تهيئة نص القالب الافتراضي بالعنوان والمصدر إن وُجدا
+  templateEditorState = buildDefaultEditorStateForTemplate(allTemplates[0], {
+    title: form.title,
+    source: form.sourceLabel || ORG_INFO.defaultAuthorName,
+  });
 
-  const updateSavePillUI = () => {
-    const pill = container.querySelector('[data-nb-save-pill]');
-    if (!pill) return;
-    pill.className = `nb-save-pill ${
-      saveStateTone === 'saved'
-        ? 'is-saved'
-        : saveStateTone === 'dirty'
-        ? 'is-dirty'
-        : saveStateTone === 'saving'
-        ? 'is-saving'
-        : ''
-    }`;
-    const iconName =
-      saveStateTone === 'saved'
-        ? 'check-circle-2'
-        : saveStateTone === 'saving'
-        ? 'loader-2'
-        : saveStateTone === 'dirty'
-        ? 'cloud-off'
-        : 'file-edit';
-    pill.innerHTML = `${iconHtml(iconName, 'hp-icon hp-icon-sm')}<span>${escapeHtml(
-      saveStateLabel
-    )}</span>`;
-    renderIcons(pill);
-  };
+  // ===========================================================================
+  // 4. الحفظ التلقائي وتحديث المؤشرات المصغّرة
+  // ===========================================================================
 
-  const updateMetricsUI = () => {
-    const metricsEl = container.querySelector('[data-nb-metrics]');
-    if (!metricsEl) return;
-    const stats = calculateReadingStats(form.title, form.lead, form.body);
-    metricsEl.innerHTML = `
-      <span class="nb-metric-item">${iconHtml('type', 'hp-icon hp-icon-sm')}<span>${stats.wordCount} كلمة</span></span>
-      <span class="nb-metric-item">${iconHtml('clock', 'hp-icon hp-icon-sm')}<span>${stats.readingMinutes} د قراءة</span></span>
-    `;
-    renderIcons(metricsEl);
+  const getSelectedTemplate = () =>
+    allTemplates.find((t) => t.id === selectedTemplateId) || allTemplates[0] || BUILTIN_TEMPLATES[0];
+
+  const updateMicroMetaUI = () => {
+    const statusTextEl = container.querySelector('[data-nb-micro-status]');
+    const dotEl = container.querySelector('[data-nb-micro-dot]');
+    const wordsEl = container.querySelector('[data-nb-micro-words]');
+
+    if (statusTextEl) statusTextEl.textContent = saveStateLabel;
+    if (dotEl) {
+      dotEl.className = `nb-micro-dot ${
+        saveStateTone === 'saved' ? 'is-saved' : saveStateTone === 'dirty' ? 'is-dirty' : ''
+      }`;
+    }
+    if (wordsEl) {
+      const stats = calculateReadingStats(form.title, form.lead, form.body);
+      wordsEl.textContent = `${stats.wordCount} كلمة • ${stats.readingMinutes} د`;
+    }
   };
 
   const scheduleLocalAutosave = () => {
     isDirty = hasAnyContent(form);
     markUnsavedChanges(
       isDirty,
-      'لديك نص غير منشور في الدفتر المركّز (محفوظ محلياً على جهازك). هل تريد المغادرة الآن؟'
+      'مسودتك محفوظة محلياً على جهازك. هل تريد مغادرة الدفتر الآن؟'
     );
 
     saveStateTone = isDirty ? 'dirty' : 'idle';
-    saveStateLabel = isDirty ? 'تعديلات غير منشورة' : 'مسودة جديدة';
-    updateSavePillUI();
-    updateMetricsUI();
+    saveStateLabel = isDirty ? 'جارٍ الحفظ محلياً...' : 'دفتر جديد';
+    updateMicroMetaUI();
 
     if (autosaveTimer) window.clearTimeout(autosaveTimer);
     if (!isDirty) {
@@ -369,39 +645,928 @@ export async function renderNotebookView(container, params = {}) {
     autosaveTimer = window.setTimeout(() => {
       autosaveTimer = null;
       if (disposed) return;
-      const saved = writeLocalDraft(localDraftKey, form);
-      if (saved) {
+      if (writeLocalDraft(localDraftKey, form)) {
         saveStateTone = 'saved';
-        saveStateLabel = 'حُفظ محلياً الآن';
-        updateSavePillUI();
+        saveStateLabel = 'حُفظ تلقائياً على الجهاز';
+        updateMicroMetaUI();
       }
-    }, 1400);
+    }, 1100);
   };
 
-  const renderTagsUI = () => {
-    const wrap = container.querySelector('[data-nb-tags-list]');
-    if (!wrap) return;
-    if (form.tags.length === 0) {
-      wrap.innerHTML =
-        '<span style="font-size:0.76rem;color:var(--hp-ink-muted);">لا توجد وسوم مضافة بعد (حد أقصى 12 وسماً).</span>';
+  const syncEditorToForm = () => {
+    const editorEl = container.querySelector('#nb-paper-editor');
+    if (!editorEl) return;
+    form.richBodyHtml = sanitizeRichEditorHtml(editorEl.innerHTML);
+    form.body = editorDomToMarkdown(editorEl);
+    scheduleLocalAutosave();
+  };
+
+  // ===========================================================================
+  // 5. أدوات المحرر الغني (أسلوب Samsung Notes / Word) فوق الشريط السفلي المتكيّف
+  // ===========================================================================
+
+  const captureEditorSelection = () => {
+    const editorEl = container.querySelector('#nb-paper-editor');
+    const sel = window.getSelection();
+    if (!editorEl || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (editorEl.contains(range.commonAncestorContainer)) {
+      savedSelectionRange = range.cloneRange();
+    }
+  };
+
+  const restoreEditorSelection = () => {
+    const editorEl = container.querySelector('#nb-paper-editor');
+    if (!editorEl) return;
+    editorEl.focus({ preventScroll: true });
+    if (savedSelectionRange) {
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(savedSelectionRange);
+      }
+    }
+  };
+
+  const execEditorCmd = (command, value = null) => {
+    if (readPreviewMode) {
+      readPreviewMode = false;
+      renderCurrentStep();
+    }
+    restoreEditorSelection();
+    try {
+      document.execCommand(command, false, value);
+    } catch {
+      // تجاهل الأوامر غير المدعومة
+    }
+    captureEditorSelection();
+    syncEditorToForm();
+  };
+
+  const insertHtmlAtCursor = (htmlSnippet) => {
+    if (readPreviewMode) {
+      readPreviewMode = false;
+      renderCurrentStep();
+    }
+    restoreEditorSelection();
+    let inserted = false;
+    try {
+      inserted = document.execCommand('insertHTML', false, htmlSnippet);
+    } catch {
+      inserted = false;
+    }
+
+    if (!inserted) {
+      const editorEl = container.querySelector('#nb-paper-editor');
+      if (editorEl) {
+        editorEl.insertAdjacentHTML('beforeend', htmlSnippet);
+      }
+    }
+    captureEditorSelection();
+    syncEditorToForm();
+  };
+
+  const insertChecklistItem = () => {
+    insertHtmlAtCursor(
+      '<div class="nb-check-item"><input type="checkbox" contenteditable="false"><span class="nb-check-text">عنصر مهمة جديد</span></div><p><br></p>'
+    );
+  };
+
+  const togglePopover = (name) => {
+    if (activePopoverName === name) {
+      activePopoverName = '';
+      setAdaptiveDockPopover('');
+      syncAdaptiveDockForStep();
       return;
     }
-    wrap.innerHTML = form.tags
-      .map(
-        (tag, idx) => `
-          <span class="nb-tag-pill">
-            <span>#${escapeHtml(tag)}</span>
-            <button type="button" class="nb-tag-remove" data-nb-remove-tag="${idx}" aria-label="حذف الوسم ${escapeAttr(
-          tag
-        )}">
-              ${iconHtml('x', 'hp-icon hp-icon-sm')}
-            </button>
-          </span>
-        `
-      )
-      .join('');
-    renderIcons(wrap);
+
+    activePopoverName = name;
+    dockCollapsedForTyping = false;
+    syncAdaptiveDockForStep();
+
+    if (name === 'aa') {
+      const html = `
+        <div class="nb-pop-panel">
+          <div class="nb-pop-head">
+            <span>تنسيق النص والفقرة</span>
+            <button type="button" class="nb-pop-btn" data-pop-cmd="close" style="height:28px;min-width:28px;padding:0 8px;">${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+          </div>
+          <div class="nb-pop-row">
+            <button type="button" class="nb-pop-btn" data-pop-cmd="bold" data-preserve-focus="true">${iconHtml('bold', 'hp-icon hp-icon-sm')}<span>غامق</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-cmd="italic" data-preserve-focus="true">${iconHtml('italic', 'hp-icon hp-icon-sm')}<span>مائل</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-cmd="underline" data-preserve-focus="true">${iconHtml('underline', 'hp-icon hp-icon-sm')}<span>تسطير</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-cmd="strikeThrough" data-preserve-focus="true">${iconHtml('strikethrough', 'hp-icon hp-icon-sm')}</button>
+          </div>
+          <div class="nb-pop-row">
+            <button type="button" class="nb-pop-btn" data-pop-block="H2" data-preserve-focus="true">${iconHtml('heading-2', 'hp-icon hp-icon-sm')}<span>عنوان رئيسي</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-block="H3" data-preserve-focus="true">${iconHtml('heading-3', 'hp-icon hp-icon-sm')}<span>فرعي</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-block="P" data-preserve-focus="true">فقرة عادية</button>
+            <button type="button" class="nb-pop-btn" data-pop-cmd="removeFormat" data-preserve-focus="true" title="مسح التنسيق">${iconHtml('eraser', 'hp-icon hp-icon-sm')}</button>
+          </div>
+          <div class="nb-pop-row">
+            <button type="button" class="nb-pop-btn" data-pop-cmd="justifyRight" data-preserve-focus="true" title="محاذاة يمين">${iconHtml('align-right', 'hp-icon hp-icon-sm')}</button>
+            <button type="button" class="nb-pop-btn" data-pop-cmd="justifyCenter" data-preserve-focus="true" title="توسيط">${iconHtml('align-center', 'hp-icon hp-icon-sm')}</button>
+            <button type="button" class="nb-pop-btn" data-pop-cmd="justifyLeft" data-preserve-focus="true" title="محاذاة يسار">${iconHtml('align-left', 'hp-icon hp-icon-sm')}</button>
+          </div>
+        </div>
+      `;
+
+      setAdaptiveDockPopover(html, (popEl) => {
+        const onPopClick = (ev) => {
+          const btn = ev.target instanceof Element ? ev.target.closest('button') : null;
+          if (!btn) return;
+          const cmd = btn.getAttribute('data-pop-cmd');
+          const blk = btn.getAttribute('data-pop-block');
+          if (cmd === 'close') {
+            togglePopover('');
+          } else if (cmd) {
+            execEditorCmd(cmd);
+          } else if (blk) {
+            execEditorCmd('formatBlock', blk);
+          }
+        };
+        popEl.addEventListener('click', onPopClick);
+        return () => popEl.removeEventListener('click', onPopClick);
+      });
+      return;
+    }
+
+    if (name === 'size') {
+      const html = `
+        <div class="nb-pop-panel">
+          <div class="nb-pop-head">
+            <span>حجم خط الورقة البيضاء</span>
+            <button type="button" class="nb-pop-btn" data-pop-size="close" style="height:28px;min-width:28px;padding:0 8px;">${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+          </div>
+          <div class="nb-pop-row">
+            ${EDITOR_FONT_SIZES.map(
+              (sz) => `
+                <button
+                  type="button"
+                  class="nb-pop-btn ${form.editorFontSize === sz ? 'is-active' : ''}"
+                  data-pop-size="${sz}"
+                  data-preserve-focus="true"
+                >
+                  ${sz}
+                </button>
+              `
+            ).join('')}
+          </div>
+        </div>
+      `;
+
+      setAdaptiveDockPopover(html, (popEl) => {
+        const onSizeClick = (ev) => {
+          const btn = ev.target instanceof Element ? ev.target.closest('[data-pop-size]') : null;
+          if (!btn) return;
+          const val = btn.getAttribute('data-pop-size');
+          if (val === 'close') {
+            togglePopover('');
+            return;
+          }
+          const num = Number.parseInt(val || '17', 10);
+          if (num >= 14 && num <= 30) {
+            form.editorFontSize = num;
+            const ed = container.querySelector('#nb-paper-editor');
+            if (ed instanceof HTMLElement) {
+              ed.style.setProperty('--nb-editor-font-size', `${num}px`);
+            }
+            scheduleLocalAutosave();
+            activePopoverName = '';
+            setAdaptiveDockPopover('');
+            syncAdaptiveDockForStep();
+          }
+        };
+        popEl.addEventListener('click', onSizeClick);
+        return () => popEl.removeEventListener('click', onSizeClick);
+      });
+      return;
+    }
+
+    if (name === 'color') {
+      const html = `
+        <div class="nb-pop-panel">
+          <div class="nb-pop-head">
+            <span>لون النص والتظليل</span>
+            <button type="button" class="nb-pop-btn" data-pop-color-close="1" style="height:28px;min-width:28px;padding:0 8px;">${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+          </div>
+          <div class="nb-pop-head" style="font-size:0.72rem;">لون الكتابة</div>
+          <div class="nb-pop-swatches">
+            ${TEXT_COLOR_SWATCHES.map(
+              (hex) => `
+                <button
+                  type="button"
+                  class="nb-swatch"
+                  style="background:${hex};"
+                  data-pop-fg="${hex}"
+                  data-preserve-focus="true"
+                  aria-label="لون النص ${hex}"
+                ></button>
+              `
+            ).join('')}
+          </div>
+          <div class="nb-pop-head" style="font-size:0.72rem;">لون التظليل</div>
+          <div class="nb-pop-swatches">
+            ${HIGHLIGHT_SWATCHES.map(
+              (hex) => `
+                <button
+                  type="button"
+                  class="nb-swatch ${hex === 'transparent' ? 'is-none' : ''}"
+                  style="${hex === 'transparent' ? '' : `background:${hex};`}"
+                  data-pop-bg="${hex}"
+                  data-preserve-focus="true"
+                  aria-label="${hex === 'transparent' ? 'إزالة التظليل' : `تظليل ${hex}`}"
+                ></button>
+              `
+            ).join('')}
+          </div>
+        </div>
+      `;
+
+      setAdaptiveDockPopover(html, (popEl) => {
+        const onColorClick = (ev) => {
+          const btn = ev.target instanceof Element ? ev.target.closest('button') : null;
+          if (!btn) return;
+          if (btn.hasAttribute('data-pop-color-close')) {
+            togglePopover('');
+            return;
+          }
+          const fg = btn.getAttribute('data-pop-fg');
+          const bg = btn.getAttribute('data-pop-bg');
+          if (fg) execEditorCmd('foreColor', fg);
+          if (bg) execEditorCmd('hiliteColor', bg);
+        };
+        popEl.addEventListener('click', onColorClick);
+        return () => popEl.removeEventListener('click', onColorClick);
+      });
+      return;
+    }
+
+    if (name === 'insert') {
+      const html = `
+        <div class="nb-pop-panel">
+          <div class="nb-pop-head">
+            <span>إدراج داخل المنشور</span>
+            <button type="button" class="nb-pop-btn" data-pop-ins="close" style="height:28px;min-width:28px;padding:0 8px;">${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+          </div>
+          <div class="nb-pop-row">
+            <button type="button" class="nb-pop-btn" data-pop-ins="image">${iconHtml('image-plus', 'hp-icon hp-icon-sm')}<span>صورة داخلية</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-ins="link">${iconHtml('link', 'hp-icon hp-icon-sm')}<span>رابط خارجي</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-ins="quote">${iconHtml('quote', 'hp-icon hp-icon-sm')}<span>اقتباس</span></button>
+            <button type="button" class="nb-pop-btn" data-pop-ins="hr">${iconHtml('minus', 'hp-icon hp-icon-sm')}<span>فاصل</span></button>
+          </div>
+        </div>
+      `;
+
+      setAdaptiveDockPopover(html, (popEl) => {
+        const onInsClick = async (ev) => {
+          const btn = ev.target instanceof Element ? ev.target.closest('[data-pop-ins]') : null;
+          if (!btn) return;
+          const kind = btn.getAttribute('data-pop-ins');
+          togglePopover('');
+          if (kind === 'image') {
+            const inp = container.querySelector('#nb-inline-file');
+            if (inp instanceof HTMLInputElement) inp.click();
+          } else if (kind === 'link') {
+            await handleInsertLink();
+          } else if (kind === 'quote') {
+            execEditorCmd('formatBlock', 'BLOCKQUOTE');
+          } else if (kind === 'hr') {
+            insertHtmlAtCursor('<hr><p><br></p>');
+          }
+        };
+        popEl.addEventListener('click', onInsClick);
+        return () => popEl.removeEventListener('click', onInsClick);
+      });
+    }
   };
+
+  const handleInsertLink = async () => {
+    const url = await promptModal({
+      title: 'إدراج رابط داخل المنشور',
+      icon: 'link',
+      label: 'الرابط الكامل (يبدأ بـ https://)',
+      placeholder: 'https://hujariyapress.rawi-ye.com/...',
+      multiline: false,
+      required: true,
+      confirmText: 'إدراج الرابط',
+      cancelText: 'إلغاء',
+    });
+    if (!url || disposed) return;
+    const cleanUrl = url.trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      showToast('يجب أن يبدأ الرابط بـ https:// أو http://.', { type: 'warning' });
+      return;
+    }
+    const label = await promptModal({
+      title: 'النص الظاهر للرابط (اختياري)',
+      icon: 'type',
+      label: 'الكلمة التي سيضغط عليها القارئ',
+      placeholder: 'اضغط هنا لمشاهدة المصدر',
+      multiline: false,
+      required: false,
+      confirmText: 'تأكيد',
+      cancelText: 'استخدام الرابط نفسه',
+    });
+    if (disposed) return;
+    const linkText = typeof label === 'string' && label.trim() ? label.trim() : cleanUrl;
+    insertHtmlAtCursor(
+      `<a href="${escapeAttr(cleanUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+        linkText
+      )}</a>&nbsp;`
+    );
+  };
+
+  // ===========================================================================
+  // 6. برمجة الشريط السفلي المتكيّف وفق الخطوة الحالية (1 أو 2 أو 3)
+  // ===========================================================================
+
+  const getPrimaryPublishMeta = () => {
+    if (!canPublishDirect) {
+      return {
+        status: POST_STATUSES.REVIEW,
+        label: 'إرسال للمراجعة',
+        icon: 'clipboard-check',
+      };
+    }
+    if (form.scheduledForIso) {
+      return {
+        status: POST_STATUSES.SCHEDULED,
+        label: 'جدولة النشر',
+        icon: 'calendar-clock',
+      };
+    }
+    return {
+      status: POST_STATUSES.PUBLISHED,
+      label: form.status === POST_STATUSES.PUBLISHED ? 'تحديث المنشور' : 'نشر الآن',
+      icon: 'send',
+    };
+  };
+
+  const syncAdaptiveDockForStep = () => {
+    if (disposed) return;
+
+    if (currentStep === 1) {
+      setAdaptiveDock({
+        id: DOCK_ID,
+        layout: 'scroll',
+        edgeToEdge: true,
+        collapsed: dockCollapsedForTyping,
+        revealLabel: 'أدوات التنسيق',
+        revealIcon: 'sliders-horizontal',
+        onReveal: () => {
+          dockCollapsedForTyping = false;
+          continuousKeystrokes = 0;
+        },
+        pinnedStart: [
+          {
+            id: 'collapse-dock',
+            icon: 'chevron-down',
+            title: 'إخفاء الشريط للتركيز',
+            iconOnly: true,
+            variant: 'ghost',
+            preserveFocus: true,
+          },
+        ],
+        items: [
+          { id: 'undo', icon: 'undo-2', title: 'تراجع', iconOnly: true, preserveFocus: true },
+          { id: 'redo', icon: 'redo-2', title: 'إعادة', iconOnly: true, preserveFocus: true },
+          { type: 'separator' },
+          {
+            id: 'pop-aa',
+            textBadge: 'Aa',
+            title: 'تنسيق النص والعناوين والمحاذاة',
+            active: activePopoverName === 'aa',
+            preserveFocus: true,
+          },
+          {
+            id: 'pop-size',
+            textBadge: String(form.editorFontSize),
+            title: 'حجم خط الكتابة',
+            active: activePopoverName === 'size',
+            preserveFocus: true,
+          },
+          {
+            id: 'pop-color',
+            icon: 'palette',
+            title: 'لون النص والتظليل',
+            iconOnly: true,
+            active: activePopoverName === 'color',
+            preserveFocus: true,
+          },
+          {
+            id: 'checklist',
+            icon: 'check-square',
+            title: 'قائمة مهام',
+            iconOnly: true,
+            preserveFocus: true,
+          },
+          {
+            id: 'ul',
+            icon: 'list',
+            title: 'قائمة نقطية',
+            iconOnly: true,
+            preserveFocus: true,
+          },
+          {
+            id: 'ol',
+            icon: 'list-ordered',
+            title: 'قائمة مرقمة',
+            iconOnly: true,
+            preserveFocus: true,
+          },
+          {
+            id: 'quote',
+            icon: 'quote',
+            title: 'اقتباس صحفي',
+            iconOnly: true,
+            preserveFocus: true,
+          },
+          {
+            id: 'pop-insert',
+            icon: 'image-plus',
+            title: 'إدراج صورة أو رابط أو فاصل',
+            iconOnly: true,
+            active: activePopoverName === 'insert',
+            preserveFocus: true,
+          },
+        ],
+        pinnedEnd: [
+          {
+            id: 'next-step',
+            label: 'التالي',
+            icon: 'arrow-left',
+            variant: 'primary',
+          },
+        ],
+        onAction: async (actionId) => {
+          if (actionId === 'collapse-dock') {
+            activePopoverName = '';
+            dockCollapsedForTyping = true;
+            setAdaptiveDockCollapsed(true, { revealLabel: 'أدوات التنسيق' });
+          } else if (actionId === 'undo') {
+            execEditorCmd('undo');
+          } else if (actionId === 'redo') {
+            execEditorCmd('redo');
+          } else if (actionId === 'pop-aa') {
+            togglePopover('aa');
+          } else if (actionId === 'pop-size') {
+            togglePopover('size');
+          } else if (actionId === 'pop-color') {
+            togglePopover('color');
+          } else if (actionId === 'pop-insert') {
+            togglePopover('insert');
+          } else if (actionId === 'checklist') {
+            insertChecklistItem();
+          } else if (actionId === 'ul') {
+            execEditorCmd('insertUnorderedList');
+          } else if (actionId === 'ol') {
+            execEditorCmd('insertOrderedList');
+          } else if (actionId === 'quote') {
+            execEditorCmd('formatBlock', 'BLOCKQUOTE');
+          } else if (actionId === 'next-step') {
+            goToStep(2);
+          }
+        },
+      });
+      return;
+    }
+
+    if (currentStep === 2) {
+      activePopoverName = '';
+      setAdaptiveDock({
+        id: DOCK_ID,
+        layout: 'actions',
+        crimsonTint: true,
+        pinnedStart: [
+          {
+            id: 'prev-step',
+            label: 'السابق',
+            icon: 'arrow-right',
+            variant: 'ghost',
+          },
+        ],
+        items: [
+          {
+            id: 'save-draft',
+            label: 'مسودة',
+            icon: 'save',
+            variant: 'soft',
+            disabled: isSubmittingPost,
+          },
+        ],
+        pinnedEnd: [
+          {
+            id: 'next-step',
+            label: 'التالي: الصورة',
+            icon: 'arrow-left',
+            variant: 'primary',
+          },
+        ],
+        onAction: async (actionId, btn) => {
+          if (actionId === 'prev-step') goToStep(1);
+          else if (actionId === 'next-step') goToStep(3);
+          else if (actionId === 'save-draft') await handleSubmitPost(POST_STATUSES.DRAFT, btn);
+        },
+      });
+      return;
+    }
+
+    // الخطوة 3: الصورة والقوالب والنشر النهائي
+    activePopoverName = '';
+    const pubMeta = getPrimaryPublishMeta();
+    setAdaptiveDock({
+      id: DOCK_ID,
+      layout: 'actions',
+      crimsonTint: true,
+      pinnedStart: [
+        {
+          id: 'prev-step',
+          label: 'السابق',
+          icon: 'arrow-right',
+          variant: 'ghost',
+        },
+      ],
+      items: [
+        {
+          id: 'save-draft',
+          icon: 'save',
+          title: 'حفظ كمسودة',
+          iconOnly: true,
+          variant: 'soft',
+          disabled: isSubmittingPost,
+        },
+      ],
+      pinnedEnd: [
+        {
+          id: 'publish-final',
+          label: isSubmittingPost ? 'جارٍ التنفيذ...' : pubMeta.label,
+          icon: pubMeta.icon,
+          variant: 'primary',
+          disabled: isSubmittingPost || isUploadingCover || isExportingTemplate,
+        },
+      ],
+      onAction: async (actionId, btn) => {
+        if (actionId === 'prev-step') goToStep(2);
+        else if (actionId === 'save-draft') await handleSubmitPost(POST_STATUSES.DRAFT, btn);
+        else if (actionId === 'publish-final') await handleSubmitPost(pubMeta.status, btn);
+      },
+    });
+  };
+
+  // ===========================================================================
+  // 7. التنقل السلس بين الخطوات الثلاث
+  // ===========================================================================
+
+  const goToStep = (nextStep) => {
+    const safeStep = Math.max(1, Math.min(3, Number(nextStep) || 1));
+    if (safeStep === currentStep) return;
+
+    if (currentStep === 1) {
+      const ed = container.querySelector('#nb-paper-editor');
+      if (ed) {
+        form.richBodyHtml = sanitizeRichEditorHtml(ed.innerHTML);
+        form.body = editorDomToMarkdown(ed);
+      }
+      activePopoverName = '';
+      setAdaptiveDockPopover('');
+    }
+
+    // تعبئة عنوان القالب تلقائياً بعنوان الخبر عند الانتقال للخطوة 3 إذا لم يُخصّص بعد
+    if (safeStep === 3) {
+      if (!templateEditorState.headlineText && form.title.trim()) {
+        templateEditorState.headlineText = form.title.trim();
+      }
+      if (
+        form.sourceLabel.trim() &&
+        (!templateEditorState.subtitleText ||
+          templateEditorState.subtitleText === ORG_INFO.defaultAuthorName)
+      ) {
+        templateEditorState.subtitleText = form.sourceLabel.trim();
+      }
+    }
+
+    currentStep = safeStep;
+    dockCollapsedForTyping = false;
+    window.scrollTo(0, 0);
+    renderCurrentStep();
+  };
+
+  // ===========================================================================
+  // 8. عمليات الرفع إلى R2، رسم القالب الحي، التحميل، والمشاركة
+  // ===========================================================================
+
+  const scheduleCanvasRedraw = () => {
+    if (currentStep !== 3 || mediaMode !== 'template') return;
+    if (canvasRenderRaf) window.cancelAnimationFrame(canvasRenderRaf);
+
+    canvasRenderRaf = window.requestAnimationFrame(async () => {
+      canvasRenderRaf = 0;
+      if (disposed) return;
+      const canvas = container.querySelector('#nb-tpl-canvas');
+      if (!(canvas instanceof HTMLCanvasElement)) return;
+      await renderTemplateToCanvas(
+        canvas,
+        getSelectedTemplate(),
+        templateEditorState,
+        templatePhotoSrc
+      );
+    });
+  };
+
+  const applyTemplateSelection = (tplId) => {
+    const found = allTemplates.find((t) => t.id === tplId);
+    if (!found) return;
+    selectedTemplateId = found.id;
+    const prevHeadline = templateEditorState.headlineText || form.title.trim();
+    const prevSubtitle = form.sourceLabel.trim() || found.subtitle?.defaultText || ORG_INFO.defaultAuthorName;
+    templateEditorState = buildDefaultEditorStateForTemplate(found, {
+      title: prevHeadline,
+      source: prevSubtitle,
+    });
+    templateDirtySinceLastUpload = true;
+    renderTemplateRailUI();
+    renderTemplateControlsUI();
+    scheduleCanvasRedraw();
+  };
+
+  const handleExportTemplateToPost = async (triggerBtn = null, { silent = false } = {}) => {
+    const canvas = container.querySelector('#nb-tpl-canvas');
+    if (!(canvas instanceof HTMLCanvasElement)) return false;
+
+    isExportingTemplate = true;
+    if (triggerBtn instanceof HTMLButtonElement) {
+      setButtonBusy(triggerBtn, true, 'جارٍ الرفع...');
+    }
+    syncAdaptiveDockForStep();
+
+    try {
+      await renderTemplateToCanvas(
+        canvas,
+        getSelectedTemplate(),
+        templateEditorState,
+        templatePhotoSrc
+      );
+
+      const uploaded = await uploadCanvasImage(canvas, {
+        folder: 'posts/covers',
+        fileName: `${getSelectedTemplate().id || 'card'}.webp`,
+        quality: 0.9,
+      });
+
+      if (disposed) return false;
+
+      form.coverImageUrl = uploaded.url;
+      form.coverImageKey = uploaded.key;
+      form.coverImageSha256 = uploaded.sha256;
+      form.coverImageMetaText = `تصميم «${getSelectedTemplate().name}» • ${formatBytesAr(
+        uploaded.size
+      )}`;
+      templateDirtySinceLastUpload = false;
+      scheduleLocalAutosave();
+
+      if (!silent) {
+        showToast('تم اعتماد صورة القالب وربطها بالخبر بنجاح.', { type: 'success' });
+      }
+      renderCoverReadyNoticeUI();
+      return true;
+    } catch (err) {
+      if (!disposed) {
+        showToast(err?.message || 'تعذّر رفع صورة القالب.', { type: 'error', duration: 5500 });
+      }
+      return false;
+    } finally {
+      isExportingTemplate = false;
+      if (!disposed) {
+        if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
+        syncAdaptiveDockForStep();
+      }
+    }
+  };
+
+  const handleCoverUploadFile = async (file) => {
+    if (!file || isUploadingCover) return;
+    isUploadingCover = true;
+    renderDirectUploadAreaUI('جارٍ ضغط الصورة إلى WebP ورفعها...');
+    syncAdaptiveDockForStep();
+
+    try {
+      const uploaded = await uploadImageSmart(file, {
+        folder: 'posts/covers',
+        maxWidth: 1600,
+        maxHeight: 1600,
+        quality: 0.84,
+        onStage: (_st, label) => {
+          if (!disposed) renderDirectUploadAreaUI(label);
+        },
+      });
+
+      if (disposed) return;
+
+      form.coverImageUrl = uploaded.url;
+      form.coverImageKey = uploaded.key;
+      form.coverImageSha256 = uploaded.sha256;
+      templatePhotoSrc = uploaded.url;
+      templateDirtySinceLastUpload = false;
+
+      const dims = uploaded.width && uploaded.height ? `${uploaded.width}×${uploaded.height}` : '';
+      const sz = uploaded.size ? formatBytesAr(uploaded.size) : '';
+      form.coverImageMetaText = [dims, sz, uploaded.deduplicated ? 'دون تكرار' : 'WebP']
+        .filter(Boolean)
+        .join(' • ');
+
+      showToast(
+        uploaded.deduplicated
+          ? 'تم ربط الصورة من المخزن فوراً دون استهلاك مساحة إضافية.'
+          : 'تم ضغط الصورة ورفعها بنجاح.',
+        { type: 'success' }
+      );
+      scheduleLocalAutosave();
+    } catch (err) {
+      if (!disposed) {
+        showToast(err?.message || 'تعذّر رفع الصورة.', { type: 'error', duration: 5500 });
+      }
+    } finally {
+      isUploadingCover = false;
+      if (!disposed) {
+        renderDirectUploadAreaUI();
+        syncAdaptiveDockForStep();
+      }
+    }
+  };
+
+  const handleInlineImageUploadFile = async (file) => {
+    if (!file || isUploadingInline) return;
+    isUploadingInline = true;
+    showToast('جارٍ ضغط ورفع الصورة الداخلية...', { type: 'info', duration: 2400 });
+
+    try {
+      const uploaded = await uploadImageSmart(file, {
+        folder: 'posts/inline',
+        maxWidth: 1400,
+        maxHeight: 1400,
+        quality: 0.84,
+      });
+
+      if (disposed) return;
+
+      const caption = await promptModal({
+        title: 'وصف الصورة الداخلية (اختياري)',
+        icon: 'image',
+        label: 'تعليق قصير يظهر أسفل الصورة',
+        placeholder: 'مثال: جانب من التغطية الميدانية',
+        multiline: false,
+        required: false,
+        confirmText: 'إدراج في المنشور',
+        cancelText: 'إدراج بدون وصف',
+      });
+
+      if (disposed) return;
+      const safeCap = typeof caption === 'string' ? caption.trim() : '';
+      insertHtmlAtCursor(
+        `<figure class="nb-inline-figure" contenteditable="false"><img src="${escapeAttr(
+          uploaded.url
+        )}" alt="${escapeAttr(safeCap || 'صورة توضيحية')}">${
+          safeCap ? `<figcaption>${escapeHtml(safeCap)}</figcaption>` : ''
+        }</figure><p><br></p>`
+      );
+      showToast('تم إدراج الصورة داخل المنشور.', { type: 'success' });
+    } catch (err) {
+      if (!disposed) {
+        showToast(err?.message || 'تعذّر رفع الصورة الداخلية.', { type: 'error', duration: 5500 });
+      }
+    } finally {
+      isUploadingInline = false;
+    }
+  };
+
+  const handleSubmitPost = async (requestedStatus, triggerBtn = null) => {
+    if (isSubmittingPost) return;
+    if (isUploadingCover || isUploadingInline || isExportingTemplate) {
+      showToast('انتظر لحظة حتى يكتمل تجهيز الصورة أولاً.', { type: 'warning' });
+      return;
+    }
+
+    // مزامنة نص الدفتر إذا كان الصحفي لا يزال في الخطوة 1
+    if (currentStep === 1) {
+      const ed = container.querySelector('#nb-paper-editor');
+      if (ed) {
+        form.richBodyHtml = sanitizeRichEditorHtml(ed.innerHTML);
+        form.body = editorDomToMarkdown(ed);
+      }
+    }
+
+    // إذا كان الصحفي في وضع القوالب بالخطوة 3 وعدّل تصميماً ولم يضغط "اعتماد" بعد، نرفعه تلقائياً عند النشر
+    const needsAutoExportTemplate =
+      requestedStatus !== POST_STATUSES.DRAFT &&
+      currentStep === 3 &&
+      mediaMode === 'template' &&
+      (templateDirtySinceLastUpload || !form.coverImageUrl) &&
+      Boolean(templateEditorState.headlineText.trim() || templatePhotoSrc);
+
+    if (needsAutoExportTemplate) {
+      const exported = await handleExportTemplateToPost(null, { silent: true });
+      if (!exported && !form.coverImageUrl) {
+        showToast('تعذّر تصدير صورة القالب؛ يمكنك إعادة المحاولة أو الحفظ كمسودة.', {
+          type: 'warning',
+        });
+        return;
+      }
+    }
+
+    isSubmittingPost = true;
+    if (triggerBtn instanceof HTMLButtonElement) {
+      setButtonBusy(triggerBtn, true, 'جارٍ التنفيذ...');
+    }
+    syncAdaptiveDockForStep();
+
+    try {
+      const result = await savePost(
+        {
+          title: form.title,
+          lead: form.lead,
+          body: form.body,
+          sectionId: form.sectionId,
+          subcategory: form.subcategory,
+          governorateId: form.governorateId,
+          sourceLabel: form.sourceLabel,
+          tags: form.tags,
+          coverImageUrl: form.coverImageUrl,
+          coverImageKey: form.coverImageKey,
+          coverImageSha256: form.coverImageSha256,
+          coverImageCaption: form.coverImageCaption,
+          authorVisibility: form.authorVisibility,
+          isBreaking: form.isBreaking,
+          // الإعلانات والرعاية محصورة بلوحة الإدارة العليا فقط ولا تُدار من الدفتر
+          isSponsored: false,
+          sponsorName: '',
+          scheduledFor: form.scheduledForIso ? new Date(form.scheduledForIso) : null,
+          reviewNote: form.reviewNote,
+          dossierId: form.dossierId,
+          liveCoverageId: form.liveCoverageId,
+        },
+        {
+          postId: form.postId,
+          requestedStatus,
+        }
+      );
+
+      if (disposed) return;
+
+      removeLocalDraft(localDraftKey);
+      form.postId = result.id;
+      form.status = result.status;
+      localDraftKey = getLocalDraftKey(currentUid, form.postId);
+
+      isDirty = false;
+      markUnsavedChanges(false);
+      saveStateTone = 'saved';
+
+      if (result.downgradedToReview) {
+        saveStateLabel = 'أُرسلت لغرفة المراجعة';
+        showToast('تم حفظ المادة وإرسالها تلقائياً لغرفة المراجعة.', {
+          type: 'info',
+          duration: 5000,
+        });
+      } else if (result.status === POST_STATUSES.PUBLISHED) {
+        saveStateLabel = 'منشور الآن';
+        showToast(`تم النشر بنجاح باسم «${result.publicAuthorName}».`, {
+          type: 'success',
+          duration: 4600,
+        });
+      } else if (result.status === POST_STATUSES.SCHEDULED) {
+        saveStateLabel = 'مجدول للنشر';
+        showToast(
+          `تمت جدولة الخبر ليُنشر في: ${formatSmartDateTimeAr(form.scheduledForIso)}`,
+          { type: 'success', duration: 5000 }
+        );
+      } else if (result.status === POST_STATUSES.REVIEW) {
+        saveStateLabel = 'بانتظار المراجعة';
+        showToast('تم إرسال المادة إلى غرفة المراجعة بنجاح.', {
+          type: 'success',
+          duration: 4500,
+        });
+      } else {
+        saveStateLabel = 'مسودة محفوظة سحابياً';
+        showToast('تم حفظ المسودة في قاعدة البيانات.', { type: 'success', duration: 3200 });
+      }
+
+      updateMicroMetaUI();
+    } catch (err) {
+      if (disposed) return;
+      showToast(err?.message || 'حدث خطأ أثناء حفظ المادة.', { type: 'error', duration: 5500 });
+    } finally {
+      isSubmittingPost = false;
+      if (!disposed) {
+        if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
+        syncAdaptiveDockForStep();
+      }
+    }
+  };
+
+  // ===========================================================================
+  // 9. دوال رسم الأجزاء التفاعلية داخل الخطوات 2 و 3
+  // ===========================================================================
 
   const renderSubcategoriesOptions = () => {
     const subSelect = container.querySelector('#nb-subcategory');
@@ -429,16 +1594,372 @@ export async function renderNotebookView(container, params = {}) {
       .join('');
   };
 
-  const renderCoverCardUI = (busyLabel = '') => {
-    const host = container.querySelector('[data-nb-cover-host]');
+  const renderTagsUI = () => {
+    const wrap = container.querySelector('[data-nb-tags-list]');
+    if (!wrap) return;
+    if (form.tags.length === 0) {
+      wrap.innerHTML =
+        '<span style="font-size:0.75rem;color:var(--hp-ink-muted);">لا توجد وسوم مضافة بعد.</span>';
+      return;
+    }
+    wrap.innerHTML = form.tags
+      .map(
+        (tag, idx) => `
+          <span class="nb-tag-pill">
+            <span>#${escapeHtml(tag)}</span>
+            <button type="button" class="nb-tag-remove" data-nb-remove-tag="${idx}" aria-label="حذف الوسم ${escapeAttr(
+          tag
+        )}">
+              ${iconHtml('x', 'hp-icon hp-icon-sm')}
+            </button>
+          </span>
+        `
+      )
+      .join('');
+    renderIcons(wrap);
+  };
+
+  const renderScheduleButtonUI = () => {
+    const btn = container.querySelector('[data-nb-action="open-calendar"]');
+    if (!btn) return;
+    const hasSched = Boolean(form.scheduledForIso);
+    btn.classList.toggle('is-scheduled', hasSched);
+    const labelEl = btn.querySelector('[data-nb-cal-label]');
+    const subEl = btn.querySelector('[data-nb-cal-sub]');
+    if (labelEl) {
+      labelEl.textContent = hasSched
+        ? formatSmartDateTimeAr(form.scheduledForIso)
+        : 'النشر الفوري (أو اضغط للجدولة بالتقويم الذكي)';
+    }
+    if (subEl) {
+      subEl.textContent = hasSched
+        ? 'اضغط لتعديل الموعد أو إزالة الجدولة'
+        : 'اختصارات ذكية وتحديد دقيق لليوم والساعة';
+    }
+  };
+
+  const renderTemplateRailUI = () => {
+    const rail = container.querySelector('[data-nb-tpl-rail]');
+    if (!rail) return;
+
+    const results = templateSearchIndex.search(templateQuery);
+    if (results.length === 0) {
+      rail.innerHTML = `
+        <div style="width:100%;padding:18px 12px;text-align:center;color:var(--hp-ink-muted);font-size:0.84rem;">
+          لا توجد قوالب مطابقة لعبارة «${escapeHtml(templateQuery)}». جرّب كلمة أخرى مثل «عاجل» أو «تصريح».
+        </div>
+      `;
+      return;
+    }
+
+    rail.innerHTML = results
+      .map((tpl) => {
+        const isSelected = tpl.id === selectedTemplateId;
+        const gradA = tpl.thumbGradient?.[0] || tpl.theme?.accent || '#e11d48';
+        const gradB = tpl.thumbGradient?.[1] || tpl.theme?.backgroundEnd || '#881337';
+        const isPinned = Boolean(tpl.adminPinned || tpl.userPinned || tpl.isPinned);
+
+        return `
+          <button
+            type="button"
+            class="nb-tpl-card ${isSelected ? 'is-selected' : ''}"
+            data-nb-select-tpl="${escapeAttr(tpl.id)}"
+            aria-pressed="${isSelected ? 'true' : 'false'}"
+          >
+            <span
+              class="nb-tpl-thumb"
+              style="background:linear-gradient(145deg, ${escapeAttr(gradA)} 0%, ${escapeAttr(gradB)} 100%);"
+            >
+              ${
+                isPinned
+                  ? `<span class="nb-tpl-pin-badge" title="${
+                      tpl.adminPinned ? 'مثبّت من الإدارة' : 'مثبّت من قِبلك'
+                    }">${iconHtml('pin', 'hp-icon hp-icon-sm')}</span>`
+                  : ''
+              }
+              <span class="nb-tpl-thumb-tag">${escapeHtml(tpl.category || 'قالب')}</span>
+              <span class="nb-tpl-thumb-lines" aria-hidden="true"><span></span><span></span></span>
+            </span>
+            <span class="nb-tpl-name">${escapeHtml(tpl.name)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    renderIcons(rail);
+  };
+
+  const renderCoverReadyNoticeUI = () => {
+    const badgeHost = container.querySelector('[data-nb-cover-status-pill]');
+    if (!badgeHost) return;
+    if (form.coverImageUrl) {
+      badgeHost.innerHTML = `
+        <span class="hp-badge hp-badge-success">
+          ${iconHtml('check-circle-2', 'hp-icon hp-icon-sm')}
+          <span>صورة الخبر معتمدة وجاهزة للنشر</span>
+        </span>
+      `;
+      renderIcons(badgeHost);
+    } else {
+      badgeHost.innerHTML = '';
+    }
+  };
+
+  const renderTemplateControlsUI = () => {
+    const controlsHost = container.querySelector('[data-nb-tpl-controls]');
+    if (!controlsHost) return;
+
+    const tpl = getSelectedTemplate();
+    const fonts = getAvailableTemplateFonts();
+    const st = templateEditorState;
+    const isUserPinned = Boolean(tpl.userPinned);
+
+    let panelHtml = '';
+
+    if (templateStudioTab === 'text') {
+      panelHtml = `
+        <div class="nb-field">
+          <label class="nb-label" for="nb-tpl-headline">
+            ${iconHtml('type', 'hp-icon hp-icon-sm')}
+            <span>النص الظاهر على الصورة</span>
+          </label>
+          <textarea
+            id="nb-tpl-headline"
+            class="nb-textarea"
+            rows="2"
+            placeholder="اكتب نص الخبر الذي سيظهر على القالب..."
+          >${escapeHtml(st.headlineText)}</textarea>
+        </div>
+
+        <div class="nb-two-cols">
+          <div class="nb-field">
+            <label class="nb-label" for="nb-tpl-badge">شارة القالب (مثل: عاجل)</label>
+            <input
+              id="nb-tpl-badge"
+              type="text"
+              class="nb-input"
+              maxlength="40"
+              value="${escapeAttr(st.badgeText)}"
+              placeholder="عاجل / تصريح خاص"
+            >
+          </div>
+
+          <div class="nb-field">
+            <label class="nb-label" for="nb-tpl-sub">السطر الثانوي / المصدر</label>
+            <input
+              id="nb-tpl-sub"
+              type="text"
+              class="nb-input"
+              maxlength="90"
+              value="${escapeAttr(st.subtitleText)}"
+              placeholder="حجرية برس — خاص"
+            >
+          </div>
+        </div>
+
+        <div class="nb-chips-wrap">
+          <button type="button" class="nb-chip-btn" data-nb-tpl-toggle="showBadge">
+            ${st.showBadge ? 'إخفاء الشارة' : 'إظهار الشارة'}
+          </button>
+          <button type="button" class="nb-chip-btn" data-nb-tpl-toggle="showBrandBar">
+            ${st.showBrandBar ? 'إخفاء شريط الهوية' : 'إظهار شريط الهوية'}
+          </button>
+          <button type="button" class="nb-chip-btn" data-nb-tpl-pin="${escapeAttr(tpl.id)}">
+            ${isUserPinned ? 'إلغاء تثبيت القالب عندي' : 'تثبيت هذا القالب عندي'}
+          </button>
+        </div>
+      `;
+    } else if (templateStudioTab === 'style') {
+      panelHtml = `
+        <div class="nb-two-cols">
+          <div class="nb-field">
+            <label class="nb-label" for="nb-tpl-font">نوع الخط العربي</label>
+            <select id="nb-tpl-font" class="nb-select">
+              ${fonts
+                .map(
+                  (f) =>
+                    `<option value="${escapeAttr(f.id)}" ${
+                      f.id === st.fontFamily ? 'selected' : ''
+                    }>${escapeHtml(f.label)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+
+          <div class="nb-field">
+            <span class="nb-label">محاذاة النص</span>
+            <div class="nb-pop-row">
+              ${[
+                { id: 'right', icon: 'align-right', label: 'يمين' },
+                { id: 'center', icon: 'align-center', label: 'وسط' },
+                { id: 'left', icon: 'align-left', label: 'يسار' },
+              ]
+                .map(
+                  (a) => `
+                    <button
+                      type="button"
+                      class="nb-pop-btn ${st.textAlign === a.id ? 'is-active' : ''}"
+                      data-nb-tpl-align="${a.id}"
+                      style="flex:1;"
+                    >
+                      ${iconHtml(a.icon, 'hp-icon hp-icon-sm')}
+                    </button>
+                  `
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="nb-range-row">
+          <div class="nb-range-head">
+            <span>حجم خط العنوان</span>
+            <span data-nb-val="fontSize">${st.fontSize} px</span>
+          </div>
+          <input type="range" class="nb-range" data-nb-range="fontSize" min="28" max="90" value="${st.fontSize}">
+        </div>
+
+        <div class="nb-range-row">
+          <div class="nb-range-head">
+            <span>موضع النص عمودياً (أعلى / أسفل)</span>
+            <span data-nb-val="textYPercent">${st.textYPercent}%</span>
+          </div>
+          <input type="range" class="nb-range" data-nb-range="textYPercent" min="14" max="82" value="${st.textYPercent}">
+        </div>
+
+        <div class="nb-two-cols">
+          <div class="nb-field">
+            <span class="nb-label">لون النص</span>
+            <div class="nb-pop-swatches">
+              ${TEMPLATE_TEXT_SWATCHES.map(
+                (hex) => `
+                  <button
+                    type="button"
+                    class="nb-swatch"
+                    style="background:${hex};${
+                      st.textColor === hex ? 'border-color:var(--hp-crimson);transform:scale(1.1);' : ''
+                    }"
+                    data-nb-tpl-tcolor="${hex}"
+                  ></button>
+                `
+              ).join('')}
+            </div>
+          </div>
+
+          <div class="nb-field">
+            <span class="nb-label">اللون البارز والشارة</span>
+            <div class="nb-pop-swatches">
+              ${TEMPLATE_ACCENT_SWATCHES.map(
+                (hex) => `
+                  <button
+                    type="button"
+                    class="nb-swatch"
+                    style="background:${hex};${
+                      st.accentColor === hex ? 'border-color:var(--hp-ink);transform:scale(1.1);' : ''
+                    }"
+                    data-nb-tpl-acolor="${hex}"
+                  ></button>
+                `
+              ).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      panelHtml = `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" style="flex:1;" data-nb-action="pick-tpl-photo">
+            ${iconHtml('image-plus', 'hp-icon hp-icon-sm')}
+            <span>${templatePhotoSrc ? 'تغيير صورة الخلفية' : 'إضافة صورة داخل القالب'}</span>
+          </button>
+          ${
+            templatePhotoSrc
+              ? `
+                <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="clear-tpl-photo">
+                  ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
+                  <span>إزالة</span>
+                </button>
+              `
+              : ''
+          }
+        </div>
+
+        <div class="nb-field">
+          <span class="nb-label">شكل إطار الصورة</span>
+          <div class="nb-chips-wrap">
+            ${[
+              { id: 'full', label: 'ملء التصميم' },
+              { id: 'top-card', label: 'بطاقة علوية' },
+              { id: 'framed', label: 'إطار منحني' },
+              { id: 'circle', label: 'دائري للشخصيات' },
+              { id: 'none', label: 'نص بدون صورة' },
+            ]
+              .map(
+                (fr) => `
+                  <button
+                    type="button"
+                    class="nb-pop-btn ${st.photoFrame === fr.id ? 'is-active' : ''}"
+                    data-nb-tpl-frame="${fr.id}"
+                    style="height:34px;font-size:0.75rem;"
+                  >
+                    ${escapeHtml(fr.label)}
+                  </button>
+                `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="nb-range-row">
+          <div class="nb-range-head">
+            <span>حجم وتكبير الصورة</span>
+            <span data-nb-val="photoScale">${st.photoScale}%</span>
+          </div>
+          <input type="range" class="nb-range" data-nb-range="photoScale" min="80" max="220" value="${st.photoScale}">
+        </div>
+
+        <div class="nb-two-cols">
+          <div class="nb-range-row">
+            <div class="nb-range-head">
+              <span>إزاحة أفقية</span>
+              <span data-nb-val="photoOffsetX">${st.photoOffsetX}</span>
+            </div>
+            <input type="range" class="nb-range" data-nb-range="photoOffsetX" min="-60" max="60" value="${st.photoOffsetX}">
+          </div>
+
+          <div class="nb-range-row">
+            <div class="nb-range-head">
+              <span>إزاحة عمودية</span>
+              <span data-nb-val="photoOffsetY">${st.photoOffsetY}</span>
+            </div>
+            <input type="range" class="nb-range" data-nb-range="photoOffsetY" min="-60" max="60" value="${st.photoOffsetY}">
+          </div>
+        </div>
+
+        <div class="nb-range-row">
+          <div class="nb-range-head">
+            <span>تعتيم الخلفية لوضوح النص</span>
+            <span data-nb-val="overlayOpacity">${st.overlayOpacity}%</span>
+          </div>
+          <input type="range" class="nb-range" data-nb-range="overlayOpacity" min="0" max="95" value="${st.overlayOpacity}">
+        </div>
+      `;
+    }
+
+    controlsHost.innerHTML = panelHtml;
+    renderIcons(controlsHost);
+  };
+
+  const renderDirectUploadAreaUI = (busyText = '') => {
+    const host = container.querySelector('[data-nb-direct-upload-host]');
     if (!host) return;
 
     if (isUploadingCover) {
       host.innerHTML = `
-        <div class="nb-upload-zone is-busy">
+        <div class="nb-upload-drop" style="pointer-events:none;opacity:0.85;">
           <span class="hp-spinner" aria-hidden="true"></span>
-          <div class="nb-upload-title">${escapeHtml(busyLabel || 'جارٍ معالجة ورفع الصورة...')}</div>
-          <div class="nb-upload-sub">يتم التحويل التلقائي إلى WebP وفحص البصمة لمنع التكرار</div>
+          <strong style="font-size:0.9rem;">${escapeHtml(busyText || 'جارٍ رفع الصورة...')}</strong>
+          <span style="font-size:0.76rem;color:var(--hp-ink-muted);">ضغط ذكي WebP + منع التكرار تلقائياً</span>
         </div>
       `;
       return;
@@ -446,805 +1967,632 @@ export async function renderNotebookView(container, params = {}) {
 
     if (form.coverImageUrl) {
       host.innerHTML = `
-        <div class="nb-cover-preview">
-          <img src="${escapeAttr(form.coverImageUrl)}" alt="الصورة البارزة للمادة">
-          <div class="nb-cover-meta-bar">
-            <span>${escapeHtml(form.coverImageMetaText || 'صورة بارزة جاهزة للنشر')}</span>
-            <div class="nb-cover-actions">
+        <div class="nb-cover-ready">
+          <img src="${escapeAttr(form.coverImageUrl)}" alt="الصورة البارزة للخبر">
+          <div class="nb-cover-ready-foot">
+            <span>${escapeHtml(form.coverImageMetaText || 'صورة جاهزة للنشر')}</span>
+            <div style="display:flex;gap:6px;">
               <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-nb-action="pick-cover">
                 ${iconHtml('refresh-cw', 'hp-icon hp-icon-sm')}
-                <span>استبدال</span>
+                <span>تغيير</span>
               </button>
-              <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="remove-cover" aria-label="إزالة الصورة البارزة">
+              <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="remove-cover" aria-label="حذف الصورة">
                 ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
               </button>
             </div>
           </div>
         </div>
-        <div class="nb-field-group" style="margin-top:4px;">
-          <label class="nb-label" for="nb-cover-caption">
-            ${iconHtml('captions', 'hp-icon hp-icon-sm')}
-            <span>وصف أو تعليق الصورة (اختياري)</span>
-          </label>
+        <div class="nb-field">
+          <label class="nb-label" for="nb-cover-caption">وصف الصورة (اختياري)</label>
           <input
             id="nb-cover-caption"
             type="text"
             class="nb-input"
             maxlength="220"
             value="${escapeAttr(form.coverImageCaption)}"
-            placeholder="مثال: جانب من السوق المركزي في التربة — عدسة حجرية برس"
+            placeholder="تعليق قصير أسفل الصورة البارزة"
           >
         </div>
       `;
       renderIcons(host);
-      const captionInput = host.querySelector('#nb-cover-caption');
-      if (captionInput) {
-        captionInput.addEventListener('input', () => {
-          form.coverImageCaption = captionInput.value;
-          scheduleLocalAutosave();
-        });
-      }
       return;
     }
 
     host.innerHTML = `
-      <button type="button" class="nb-upload-zone" data-nb-action="pick-cover">
+      <button type="button" class="nb-upload-drop" data-nb-action="pick-cover">
         <span class="nb-upload-icon">${iconHtml('image-plus', 'hp-icon hp-icon-lg')}</span>
-        <span class="nb-upload-title">اختيار صورة بارزة من الهاتف أو الجهاز</span>
-        <span class="nb-upload-sub">ضغط ذكي إلى WebP + فحص تلقائي لمنع التكرار قبل الرفع إلى R2</span>
+        <strong style="font-size:0.92rem;">اختر صورة جاهزة من الهاتف</strong>
+        <span style="font-size:0.76rem;color:var(--hp-ink-muted);">تُضغط تلقائياً إلى WebP وتُرفع فوراً إلى R2</span>
       </button>
     `;
     renderIcons(host);
   };
 
-  const renderPreviewToggleUI = () => {
-    const bodyEl = container.querySelector('#nb-body');
-    const previewEl = container.querySelector('[data-nb-preview-box]');
-    const toggleBtn = container.querySelector('[data-nb-action="toggle-preview"]');
-    if (!bodyEl || !previewEl || !toggleBtn) return;
+  // ===========================================================================
+  // 10. رسم الشاشة الكاملة حسب الخطوة النشطة (1 / 2 / 3)
+  // ===========================================================================
 
-    if (previewMode) {
-      const renderedHtml = renderBodyToSafeHtml(form.body);
-      previewEl.innerHTML = `
-        ${
-          form.title
-            ? `<h2 style="margin-top:0;color:var(--hp-ink);font-size:1.25rem;">${escapeHtml(
-                form.title
-              )}</h2>`
-            : ''
-        }
-        ${
-          form.lead
-            ? `<p style="font-weight:700;color:var(--hp-ink-secondary);">${escapeHtml(form.lead)}</p>`
-            : ''
-        }
-        ${
-          renderedHtml ||
-          '<p style="color:var(--hp-ink-muted);">لا يوجد متن مكتوب للمعاينة بعد.</p>'
-        }
-      `;
-      bodyEl.hidden = true;
-      previewEl.hidden = false;
-      toggleBtn.classList.add('is-accent');
-      toggleBtn.innerHTML = `${iconHtml('pen-line', 'hp-icon hp-icon-sm')}<span>العودة للكتابة</span>`;
-    } else {
-      bodyEl.hidden = false;
-      previewEl.hidden = true;
-      toggleBtn.classList.remove('is-accent');
-      toggleBtn.innerHTML = `${iconHtml('eye', 'hp-icon hp-icon-sm')}<span>معاينة</span>`;
-    }
-    renderIcons(toggleBtn);
+  const buildStepStripHtml = () => {
+    const steps = [
+      { n: 1, label: 'الكتابة' },
+      { n: 2, label: 'التفاصيل' },
+      { n: 3, label: 'الصورة' },
+    ];
+    return `
+      <div class="nb-step-strip" role="tablist" aria-label="خطوات النشر">
+        ${steps
+          .map(
+            (s) => `
+              <button
+                type="button"
+                role="tab"
+                class="nb-step-pill ${
+                  currentStep === s.n ? 'is-current' : currentStep > s.n ? 'is-done' : ''
+                }"
+                data-nb-goto-step="${s.n}"
+                aria-selected="${currentStep === s.n ? 'true' : 'false'}"
+              >
+                <span class="nb-step-num">${s.n}</span>
+                <span>${s.label}</span>
+              </button>
+            `
+          )
+          .join('')}
+      </div>
+    `;
   };
 
-  // ---------------------------------------------------------------------------
-  // أدوات التنسيق السريع داخل مربع المتن
-  // ---------------------------------------------------------------------------
+  const renderCurrentStep = () => {
+    if (disposed) return;
 
-  const insertBodySyntax = (prefix, suffix = '', placeholder = '') => {
-    const bodyEl = container.querySelector('#nb-body');
-    if (!(bodyEl instanceof HTMLTextAreaElement)) return;
+    const stepClass =
+      currentStep === 2 ? 'is-step-details' : currentStep === 3 ? 'is-step-media' : '';
 
-    if (previewMode) {
-      previewMode = false;
-      renderPreviewToggleUI();
-    }
+    let topBarHtml = '';
+    let mainContentHtml = '';
 
-    const start = bodyEl.selectionStart ?? bodyEl.value.length;
-    const end = bodyEl.selectionEnd ?? bodyEl.value.length;
-    const selected = bodyEl.value.slice(start, end) || placeholder;
+    // -------------------------------------------------------------------------
+    // الخطوة 1: الدفتر الأبيض بملء الشاشة على أسلوب Samsung Notes
+    // -------------------------------------------------------------------------
+    if (currentStep === 1) {
+      topBarHtml = `
+        <header class="nb-top">
+          <button type="button" class="nb-top-icon-btn" data-nb-action="exit-notebook" aria-label="رجوع">
+            ${iconHtml('chevron-right', 'hp-icon')}
+          </button>
 
-    const before = bodyEl.value.slice(0, start);
-    const after = bodyEl.value.slice(end);
-    const needsLeadingNewline =
-      prefix.startsWith('##') || prefix.startsWith('>') || prefix.startsWith('- ') || prefix.startsWith('![');
-    const leadingBreak =
-      needsLeadingNewline && before.length > 0 && !before.endsWith('\n') ? '\n' : '';
-
-    const insertion = `${leadingBreak}${prefix}${selected}${suffix}`;
-    bodyEl.value = `${before}${insertion}${after}`;
-    form.body = bodyEl.value;
-
-    const cursorStart = before.length + leadingBreak.length + prefix.length;
-    const cursorEnd = cursorStart + selected.length;
-    bodyEl.focus();
-    bodyEl.setSelectionRange(cursorStart, cursorEnd);
-    scheduleLocalAutosave();
-  };
-
-  // ---------------------------------------------------------------------------
-  // بناء الهيكل الأساسي للشاشة
-  // ---------------------------------------------------------------------------
-
-  const renderSkeleton = () => {
-    const sectionOptionsHtml = sections
-      .map(
-        (sec) =>
-          `<option value="${escapeAttr(sec.id)}" ${sec.id === form.sectionId ? 'selected' : ''}>${escapeHtml(
-            sec.name
-          )}</option>`
-      )
-      .join('');
-
-    const govOptionsHtml = YEMEN_GOVERNORATES.map(
-      (gov) =>
-        `<option value="${escapeAttr(gov.id)}" ${
-          gov.id === form.governorateId ? 'selected' : ''
-        }>${escapeHtml(gov.name)}</option>`
-    ).join('');
-
-    const sourceChipsHtml = suggestedSources
-      .map(
-        (src) =>
-          `<button type="button" class="nb-chip-btn" data-nb-source-chip="${escapeAttr(
-            src
-          )}">${escapeHtml(src)}</button>`
-      )
-      .join('');
-
-    const isPersonalAuthor = form.authorVisibility === AUTHOR_VISIBILITY.PERSONAL;
-    const currentStatusMeta = POST_STATUS_META[form.status] || POST_STATUS_META.draft;
-
-    container.innerHTML = `
-      <div class="nb-shell">
-        <div class="nb-topbar glass-surface-strong">
-          <div class="nb-topbar-info">
-            <span class="hp-badge ${escapeHtml(currentStatusMeta.badgeClass)}">
-              ${iconHtml(currentStatusMeta.icon, 'hp-icon hp-icon-sm')}
-              <span>${escapeHtml(form.postId ? currentStatusMeta.label : 'الدفتر المركّز')}</span>
-            </span>
-            <span class="nb-save-pill" data-nb-save-pill></span>
-            <span class="nb-metrics-strip" data-nb-metrics></span>
+          <div class="nb-top-title-wrap">
+            ${buildStepStripHtml()}
           </div>
 
-          <div class="nb-topbar-actions">
-            <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="toggle-preview">
-              ${iconHtml('eye', 'hp-icon hp-icon-sm')}
-              <span>معاينة</span>
+          <div class="nb-top-actions">
+            <button
+              type="button"
+              class="nb-top-icon-btn ${readPreviewMode ? 'is-active' : ''}"
+              data-nb-action="toggle-read-mode"
+              aria-label="وضع القراءة والمعاينة"
+              title="معاينة القراءة"
+            >
+              ${iconHtml(readPreviewMode ? 'pen-line' : 'book-open', 'hp-icon hp-icon-sm')}
             </button>
-            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-nb-action="new-blank">
+            <button
+              type="button"
+              class="nb-top-icon-btn"
+              data-nb-action="quick-save-draft"
+              aria-label="حفظ مسودة"
+              title="حفظ مسودة سحابياً"
+            >
+              ${iconHtml('save', 'hp-icon hp-icon-sm')}
+            </button>
+            <button
+              type="button"
+              class="nb-top-icon-btn"
+              data-nb-action="new-blank"
+              aria-label="مادة جديدة فارغة"
+              title="تفريغ والبدء من جديد"
+            >
               ${iconHtml('file-plus-2', 'hp-icon hp-icon-sm')}
-              <span>مادة جديدة</span>
             </button>
           </div>
+        </header>
+      `;
+
+      const initialHtml = buildInitialEditorHtml(form);
+
+      mainContentHtml = `
+        <div class="nb-micro-meta">
+          <span class="nb-micro-status">
+            <span class="nb-micro-dot" data-nb-micro-dot></span>
+            <span data-nb-micro-status>${escapeHtml(saveStateLabel)}</span>
+          </span>
+          <span data-nb-micro-words></span>
         </div>
 
-        ${
-          !canPublishDirect
-            ? `
-              <div class="nb-governance-notice" role="status">
-                ${iconHtml('shield-alert', 'hp-icon')}
-                <span>
+        <div class="nb-paper-wrap">
+          <textarea
+            id="nb-paper-title"
+            class="nb-paper-title-area"
+            rows="1"
+            maxlength="180"
+            placeholder="العنوان"
+          >${escapeHtml(form.title)}</textarea>
+
+          <div class="nb-paper-divider" aria-hidden="true"></div>
+
+          ${
+            readPreviewMode
+              ? `
+                <article class="nb-read-preview">
                   ${
-                    forceReview
-                      ? 'حسابك مضبوط حالياً على وضع «المراجعة الإلزامية»؛ عند إرسال المادة ستنتقل مباشرة إلى غرفة المراجعة للاعتماد.'
-                      : 'دورك الحالي لا يتضمن النشر المباشر؛ يمكنك الحفظ كمسودة أو إرسال المادة إلى غرفة المراجعة التحريرية.'
+                    renderBodyToSafeHtml(form.body) ||
+                    '<p style="color:#a3959e;">لا يوجد نص مكتوب للمعاينة بعد.</p>'
                   }
-                </span>
-              </div>
-            `
-            : ''
-        }
+                </article>
+              `
+              : `
+                <div
+                  id="nb-paper-editor"
+                  class="nb-paper-editor"
+                  contenteditable="true"
+                  spellcheck="true"
+                  style="--nb-editor-font-size:${form.editorFontSize}px;"
+                  data-placeholder="ابدأ كتابة المنشور هنا..."
+                >${initialHtml}</div>
+              `
+          }
+        </div>
+      `;
+    }
 
-        ${
-          form.contextLabel
-            ? `
-              <div class="nb-context-banner" role="status">
-                <span style="display:inline-flex;align-items:center;gap:7px;">
-                  ${iconHtml('link-2', 'hp-icon hp-icon-sm')}
-                  <span>${escapeHtml(form.contextLabel)}</span>
-                </span>
-                ${
-                  form.postId
-                    ? `<button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="open-posts">${iconHtml(
-                        'newspaper',
-                        'hp-icon hp-icon-sm'
-                      )}<span>كل المنشورات</span></button>`
-                    : ''
-                }
-              </div>
-            `
-            : ''
-        }
+    // -------------------------------------------------------------------------
+    // الخطوة 2: التفاصيل المبسّطة + التقويم الذكي + سرية الكاتب (بلا إعلانات)
+    // -------------------------------------------------------------------------
+    else if (currentStep === 2) {
+      const sectionOptionsHtml = sections
+        .map(
+          (sec) =>
+            `<option value="${escapeAttr(sec.id)}" ${
+              sec.id === form.sectionId ? 'selected' : ''
+            }>${escapeHtml(sec.name)}</option>`
+        )
+        .join('');
 
-        <div class="nb-grid">
-          <!-- العمود الرئيسي: الكتابة والتنسيق -->
-          <div class="nb-main-col">
-            <section class="nb-editor-card glass-surface-strong" aria-label="محرر الدفتر المركّز">
-              <div class="nb-field-group">
-                <div class="nb-label-row">
-                  <label class="nb-label" for="nb-title">
-                    ${iconHtml('heading', 'hp-icon hp-icon-sm')}
-                    <span>العنوان الصحفي</span>
-                  </label>
-                  <span class="nb-label-hint" data-nb-title-count>${form.title.length} / 180</span>
-                </div>
-                <textarea
-                  id="nb-title"
-                  class="nb-title-input"
-                  rows="2"
-                  maxlength="180"
-                  placeholder="اكتب عنواناً صحفياً مباشراً وواضحاً..."
-                >${escapeHtml(form.title)}</textarea>
-              </div>
+      const govOptionsHtml = YEMEN_GOVERNORATES.map(
+        (gov) =>
+          `<option value="${escapeAttr(gov.id)}" ${
+            gov.id === form.governorateId ? 'selected' : ''
+          }>${escapeHtml(gov.name)}</option>`
+      ).join('');
 
-              <div class="nb-field-group">
-                <div class="nb-label-row">
-                  <label class="nb-label" for="nb-lead">
-                    ${iconHtml('align-right', 'hp-icon hp-icon-sm')}
-                    <span>المقدمة / الملخص (اختياري)</span>
-                  </label>
-                  <span class="nb-label-hint">تظهر في بطاقة الخبر وروابط المشاركة</span>
-                </div>
-                <textarea
-                  id="nb-lead"
-                  class="nb-lead-input"
-                  rows="2"
-                  maxlength="420"
-                  placeholder="فقرة تمهيدية مكثفة تلخص جوهر الخبر..."
-                >${escapeHtml(form.lead)}</textarea>
-              </div>
+      const sourceChipsHtml = suggestedSources
+        .map(
+          (src) =>
+            `<button type="button" class="nb-chip-btn" data-nb-source-chip="${escapeAttr(
+              src
+            )}">${escapeHtml(src)}</button>`
+        )
+        .join('');
 
-              <div class="nb-field-group">
-                <div class="nb-label-row">
-                  <label class="nb-label" for="nb-body">
-                    ${iconHtml('file-text', 'hp-icon hp-icon-sm')}
-                    <span>متن الخبر أو التقرير</span>
-                  </label>
-                </div>
+      const isPersonalAuthor = form.authorVisibility === AUTHOR_VISIBILITY.PERSONAL;
 
-                <div class="nb-toolbar" role="toolbar" aria-label="أدوات التنسيق السريع">
-                  <button type="button" class="nb-tool-btn" data-nb-tool="bold" title="نص غامق">
-                    ${iconHtml('bold', 'hp-icon hp-icon-sm')}
-                  </button>
-                  <button type="button" class="nb-tool-btn" data-nb-tool="h2" title="عنوان فرعي">
-                    ${iconHtml('heading-2', 'hp-icon hp-icon-sm')}
-                    <span>عنوان</span>
-                  </button>
-                  <button type="button" class="nb-tool-btn" data-nb-tool="quote" title="اقتباس صحفي">
-                    ${iconHtml('quote', 'hp-icon hp-icon-sm')}
-                    <span>اقتباس</span>
-                  </button>
-                  <button type="button" class="nb-tool-btn" data-nb-tool="list" title="قائمة نقطية">
-                    ${iconHtml('list', 'hp-icon hp-icon-sm')}
-                  </button>
-                  <span class="nb-tool-sep" aria-hidden="true"></span>
-                  <button type="button" class="nb-tool-btn" data-nb-tool="link" title="إدراج رابط موثوق">
-                    ${iconHtml('link', 'hp-icon hp-icon-sm')}
-                    <span>رابط</span>
-                  </button>
-                  <button type="button" class="nb-tool-btn is-accent" data-nb-tool="inline-image" title="رفع وإدراج صورة داخل المتن">
-                    ${iconHtml('image-plus', 'hp-icon hp-icon-sm')}
-                    <span>صورة داخلية</span>
-                  </button>
-                </div>
-
-                <textarea
-                  id="nb-body"
-                  class="nb-body-input"
-                  placeholder="ابدأ كتابة تفاصيل الخبر هنا... كل سطر جديد يُعرض كفقرة مستقلة، ويمكنك استخدام أزرار التنسيق أعلاه."
-                >${escapeHtml(form.body)}</textarea>
-
-                <div class="nb-preview-box" data-nb-preview-box hidden></div>
-              </div>
-            </section>
+      topBarHtml = `
+        <header class="nb-top">
+          <button type="button" class="nb-top-icon-btn" data-nb-goto-step="1" aria-label="العودة للكتابة">
+            ${iconHtml('chevron-right', 'hp-icon')}
+          </button>
+          <div class="nb-top-title-wrap">
+            ${buildStepStripHtml()}
           </div>
+          <div class="nb-top-actions">
+            <button type="button" class="nb-top-icon-btn" data-nb-action="exit-notebook" aria-label="إغلاق الدفتر">
+              ${iconHtml('x', 'hp-icon hp-icon-sm')}
+            </button>
+          </div>
+        </header>
+      `;
 
-          <!-- العمود الجانبي: الصورة البارزة، التصنيف، السرية، والنشر -->
-          <aside class="nb-side-col" aria-label="إعدادات النشر السريع">
-            <!-- 1. بطاقة الصورة البارزة -->
-            <section class="nb-card glass-surface-strong">
-              <div class="nb-card-head">
-                <h2 class="nb-card-title">
-                  ${iconHtml('image', 'hp-icon')}
-                  <span>الصورة البارزة</span>
-                </h2>
-                <span class="hp-badge hp-badge-crimson">WebP ذكي</span>
-              </div>
-              <div data-nb-cover-host></div>
-            </section>
-
-            <!-- 2. بطاقة التصنيف والميدان والمصدر والوسوم -->
-            <section class="nb-card glass-surface-strong">
-              <div class="nb-card-head">
-                <h2 class="nb-card-title">
-                  ${iconHtml('layers', 'hp-icon')}
-                  <span>التصنيف والميدان</span>
-                </h2>
-              </div>
-
-              <div class="nb-two-cols">
-                <div class="nb-field-group">
-                  <label class="nb-label" for="nb-section">القسم الرئيسي</label>
-                  <select id="nb-section" class="nb-select">${sectionOptionsHtml}</select>
-                </div>
-
-                <div class="nb-field-group">
-                  <label class="nb-label" for="nb-subcategory">التصنيف الفرعي</label>
-                  <select id="nb-subcategory" class="nb-select"></select>
-                </div>
-              </div>
-
-              <div class="nb-field-group">
-                <label class="nb-label" for="nb-governorate">
-                  ${iconHtml('map-pin', 'hp-icon hp-icon-sm')}
-                  <span>المحافظة اليمنية (نبض الميدان)</span>
-                </label>
-                <select id="nb-governorate" class="nb-select">${govOptionsHtml}</select>
-              </div>
-
-              <div class="nb-field-group">
-                <label class="nb-label" for="nb-source">
-                  ${iconHtml('radio', 'hp-icon hp-icon-sm')}
-                  <span>المصدر التحريري</span>
-                </label>
-                <input
-                  id="nb-source"
-                  type="text"
-                  class="nb-input"
-                  maxlength="120"
-                  value="${escapeAttr(form.sourceLabel)}"
-                  placeholder="مثال: حجرية برس — خاص"
-                >
-                <div class="nb-chips-wrap">${sourceChipsHtml}</div>
-              </div>
-
-              <div class="nb-field-group">
-                <label class="nb-label" for="nb-tag-input">
-                  ${iconHtml('hash', 'hp-icon hp-icon-sm')}
-                  <span>الوسوم (Tags)</span>
-                </label>
-                <div class="nb-tag-input-row">
-                  <input
-                    id="nb-tag-input"
-                    type="text"
-                    class="nb-input"
-                    maxlength="40"
-                    placeholder="اكتب وسماً ثم اضغط إضافة"
-                  >
-                  <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-nb-action="add-tag">
-                    ${iconHtml('plus', 'hp-icon hp-icon-sm')}
-                    <span>إضافة</span>
-                  </button>
-                </div>
-                <div class="nb-chips-wrap" data-nb-tags-list></div>
-              </div>
-            </section>
-
-            <!-- 3. بطاقة سرية اسم الكاتب والخيارات التحريرية -->
-            <section class="nb-card glass-surface-strong">
-              <div class="nb-card-head">
-                <h2 class="nb-card-title">
-                  ${iconHtml('shield-check', 'hp-icon')}
-                  <span>السرية والخيارات التحريرية</span>
-                </h2>
-              </div>
-
-              <div class="nb-switch-row ${isPersonalAuthor ? 'is-highlighted' : ''}" data-nb-author-row>
-                <div class="nb-switch-text">
-                  <span class="nb-switch-title">
-                    ${iconHtml(isPersonalAuthor ? 'eye' : 'eye-off', 'hp-icon hp-icon-sm')}
-                    <span>إظهار اسمي الشخصي للجمهور</span>
-                  </span>
-                  <span class="nb-switch-desc" data-nb-author-desc>
+      mainContentHtml = `
+        <div class="nb-step-body">
+          ${
+            !canPublishDirect
+              ? `
+                <div class="nb-governance-pill">
+                  ${iconHtml('shield-alert', 'hp-icon hp-icon-sm')}
+                  <span>
                     ${
-                      isPersonalAuthor
-                        ? `سيُعرض الخبر باسمك الشخصي: ${escapeHtml(displayName)}`
-                        : `الوضع الافتراضي النشط: يُنشر باسم المؤسسة «${escapeHtml(
-                            ORG_INFO.defaultAuthorName
-                          )}»`
+                      forceReview
+                        ? 'وضع المراجعة الإلزامية مفعّل لحسابك؛ ستُرسل المادة لغرفة المراجعة للاعتماد.'
+                        : 'ستُرسل المادة لغرفة المراجعة لاعتمادها ونشرها من فريق التحرير.'
                     }
                   </span>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  class="nb-switch"
-                  data-nb-switch="author-visibility"
-                  aria-checked="${isPersonalAuthor ? 'true' : 'false'}"
-                  aria-label="تبديل إظهار الاسم الشخصي على المنشور"
-                ></button>
+              `
+              : ''
+          }
+
+          <section class="nb-card">
+            <h2 class="nb-card-title">
+              ${iconHtml('layers', 'hp-icon hp-icon-sm')}
+              <span>القسم والميدان</span>
+            </h2>
+
+            <div class="nb-two-cols">
+              <div class="nb-field">
+                <label class="nb-label" for="nb-section">القسم الرئيسي</label>
+                <select id="nb-section" class="nb-select">${sectionOptionsHtml}</select>
               </div>
+              <div class="nb-field">
+                <label class="nb-label" for="nb-subcategory">التصنيف الفرعي</label>
+                <select id="nb-subcategory" class="nb-select"></select>
+              </div>
+            </div>
 
-              ${
-                allowBreaking
-                  ? `
-                    <div class="nb-switch-row ${form.isBreaking ? 'is-highlighted' : ''}" data-nb-breaking-row>
-                      <div class="nb-switch-text">
-                        <span class="nb-switch-title">
-                          ${iconHtml('zap', 'hp-icon hp-icon-sm')}
-                          <span>وسم الخبر كـ «عاجل»</span>
-                        </span>
-                        <span class="nb-switch-desc">يُبرز الخبر في شريط الأخبار العاجلة بالموقع العام.</span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        class="nb-switch"
-                        data-nb-switch="breaking"
-                        aria-checked="${form.isBreaking ? 'true' : 'false'}"
-                        aria-label="تبديل حالة الخبر العاجل"
-                      ></button>
-                    </div>
-                  `
-                  : ''
-              }
+            <div class="nb-field">
+              <label class="nb-label" for="nb-governorate">
+                ${iconHtml('map-pin', 'hp-icon hp-icon-sm')}
+                <span>المحافظة اليمنية</span>
+              </label>
+              <select id="nb-governorate" class="nb-select">${govOptionsHtml}</select>
+            </div>
+          </section>
 
-              ${
-                allowAds
-                  ? `
-                    <div class="nb-switch-row ${form.isSponsored ? 'is-highlighted' : ''}" data-nb-sponsored-row>
-                      <div class="nb-switch-text">
-                        <span class="nb-switch-title">
-                          ${iconHtml('megaphone', 'hp-icon hp-icon-sm')}
-                          <span>محتوى برعاية / إعلان ممول</span>
-                        </span>
-                        <span class="nb-switch-desc">يضيف شارة الرعاية الرسمية واسم الجهة الراعية.</span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        class="nb-switch"
-                        data-nb-switch="sponsored"
-                        aria-checked="${form.isSponsored ? 'true' : 'false'}"
-                        aria-label="تبديل المحتوى الممول"
-                      ></button>
-                    </div>
+          <section class="nb-card">
+            <h2 class="nb-card-title">
+              ${iconHtml('radio', 'hp-icon hp-icon-sm')}
+              <span>المصدر والوسوم</span>
+            </h2>
 
-                    <div class="nb-field-group" data-nb-sponsor-box ${form.isSponsored ? '' : 'hidden'}>
-                      <label class="nb-label" for="nb-sponsor-name">اسم الجهة الراعية</label>
-                      <input
-                        id="nb-sponsor-name"
-                        type="text"
-                        class="nb-input"
-                        maxlength="120"
-                        value="${escapeAttr(form.sponsorName)}"
-                        placeholder="أدخل اسم الجهة الراعية أو المعلِنة"
-                      >
-                    </div>
-                  `
-                  : ''
-              }
+            <div class="nb-field">
+              <label class="nb-label" for="nb-source">المصدر التحريري</label>
+              <input
+                id="nb-source"
+                type="text"
+                class="nb-input"
+                maxlength="120"
+                value="${escapeAttr(form.sourceLabel)}"
+                placeholder="مثال: حجرية برس — خاص"
+              >
+              <div class="nb-chips-wrap">${sourceChipsHtml}</div>
+            </div>
 
-              <details class="nb-details" ${form.scheduledFor || form.reviewNote ? 'open' : ''}>
-                <summary>
-                  <span style="display:inline-flex;align-items:center;gap:7px;">
-                    ${iconHtml('calendar-clock', 'hp-icon hp-icon-sm')}
-                    <span>الجدولة وملاحظة غرفة المراجعة</span>
-                  </span>
-                  ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
-                </summary>
-                <div class="nb-details-body">
+            <div class="nb-field">
+              <label class="nb-label" for="nb-tag-input">الوسوم (Tags)</label>
+              <div class="nb-tag-row">
+                <input
+                  id="nb-tag-input"
+                  type="text"
+                  class="nb-input"
+                  maxlength="40"
+                  placeholder="أضف وسماً ثم اضغط إضافة"
+                >
+                <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-nb-action="add-tag">
+                  ${iconHtml('plus', 'hp-icon hp-icon-sm')}
+                  <span>إضافة</span>
+                </button>
+              </div>
+              <div class="nb-chips-wrap" data-nb-tags-list></div>
+            </div>
+          </section>
+
+          <section class="nb-card">
+            <h2 class="nb-card-title">
+              ${iconHtml('shield-check', 'hp-icon hp-icon-sm')}
+              <span>السرية والجدولة</span>
+            </h2>
+
+            <div class="nb-switch-row ${isPersonalAuthor ? 'is-highlighted' : ''}" data-nb-author-row>
+              <div>
+                <div class="nb-switch-title">
+                  ${iconHtml(isPersonalAuthor ? 'eye' : 'eye-off', 'hp-icon hp-icon-sm')}
+                  <span>إظهار اسمي الشخصي على المنشور</span>
+                </div>
+                <div class="nb-switch-desc" data-nb-author-desc>
                   ${
-                    canPublishDirect
-                      ? `
-                        <div class="nb-field-group">
-                          <label class="nb-label" for="nb-schedule-at">تاريخ ووقت النشر المجدول</label>
-                          <input
-                            id="nb-schedule-at"
-                            type="datetime-local"
-                            class="nb-input"
-                            dir="ltr"
-                            value="${escapeAttr(form.scheduledFor)}"
-                          >
-                        </div>
-                      `
-                      : ''
+                    isPersonalAuthor
+                      ? `سيُنشر باسمك الشخصي: ${escapeHtml(displayName)}`
+                      : `الافتراضي النشط: يُنشر باسم «${escapeHtml(ORG_INFO.defaultAuthorName)}»`
                   }
-                  <div class="nb-field-group">
-                    <label class="nb-label" for="nb-review-note">ملاحظة داخلية لغرفة المراجعة (اختياري)</label>
-                    <input
-                      id="nb-review-note"
-                      type="text"
-                      class="nb-input"
-                      maxlength="300"
-                      value="${escapeAttr(form.reviewNote)}"
-                      placeholder="ملاحظة للمدقق أو مدير التحرير لا تظهر للجمهور"
-                    >
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="nb-switch"
+                data-nb-switch="author-visibility"
+                aria-checked="${isPersonalAuthor ? 'true' : 'false'}"
+                aria-label="إظهار الاسم الشخصي"
+              ></button>
+            </div>
+
+            ${
+              allowBreaking
+                ? `
+                  <div class="nb-switch-row ${form.isBreaking ? 'is-highlighted' : ''}" data-nb-breaking-row>
+                    <div>
+                      <div class="nb-switch-title">
+                        ${iconHtml('zap', 'hp-icon hp-icon-sm')}
+                        <span>خبر عاجل</span>
+                      </div>
+                      <div class="nb-switch-desc">يُبرز الخبر في شريط الأخبار العاجلة بالموقع.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      class="nb-switch"
+                      data-nb-switch="breaking"
+                      aria-checked="${form.isBreaking ? 'true' : 'false'}"
+                      aria-label="تفعيل حالة الخبر العاجل"
+                    ></button>
                   </div>
-                </div>
-              </details>
-            </section>
+                `
+                : ''
+            }
 
-            <!-- 4. بطاقة إجراءات النشر والحفظ السريع -->
-            <section class="nb-publish-card glass-surface-strong">
-              <div class="nb-publish-actions">
-                ${
-                  canPublishDirect
-                    ? `
-                      <button type="button" class="hp-btn hp-btn-primary hp-btn-block" data-nb-submit="published">
-                        ${iconHtml('send', 'hp-icon')}
-                        <span>${form.status === POST_STATUSES.PUBLISHED ? 'تحديث المنشور الآن' : 'نشر فوري الآن'}</span>
-                      </button>
-                    `
-                    : `
-                      <button type="button" class="hp-btn hp-btn-primary hp-btn-block" data-nb-submit="review">
-                        ${iconHtml('clipboard-check', 'hp-icon')}
-                        <span>إرسال إلى غرفة المراجعة</span>
-                      </button>
-                    `
-                }
-
-                <div class="nb-publish-secondary-row">
-                  <button type="button" class="hp-btn hp-btn-soft" data-nb-submit="draft">
-                    ${iconHtml('save', 'hp-icon hp-icon-sm')}
-                    <span>حفظ كمسودة</span>
+            ${
+              canPublishDirect
+                ? `
+                  <button
+                    type="button"
+                    class="nb-cal-trigger ${form.scheduledForIso ? 'is-scheduled' : ''}"
+                    data-nb-action="open-calendar"
+                  >
+                    <span class="nb-cal-trigger-main">
+                      ${iconHtml('calendar-clock', 'hp-icon')}
+                      <span style="min-width:0;">
+                        <span class="nb-cal-trigger-label" data-nb-cal-label></span>
+                        <span class="nb-cal-trigger-sub" data-nb-cal-sub style="display:block;"></span>
+                      </span>
+                    </span>
+                    ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
                   </button>
+                `
+                : ''
+            }
 
-                  ${
-                    canPublishDirect
-                      ? `
-                        <button type="button" class="hp-btn hp-btn-ghost" data-nb-submit="scheduled">
-                          ${iconHtml('calendar-clock', 'hp-icon hp-icon-sm')}
-                          <span>جدولة النشر</span>
-                        </button>
-                      `
-                      : `
-                        <button type="button" class="hp-btn hp-btn-ghost" data-nb-action="clear-draft">
-                          ${iconHtml('eraser', 'hp-icon hp-icon-sm')}
-                          <span>تفريغ الدفتر</span>
-                        </button>
-                      `
-                  }
+            <details class="nb-details-fold" ${form.lead || form.reviewNote ? 'open' : ''}>
+              <summary>
+                <span>خيارات إضافية (مقدمة مخصصة / ملاحظة المراجعة)</span>
+                ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
+              </summary>
+              <div class="nb-details-fold-body">
+                <div class="nb-field">
+                  <label class="nb-label" for="nb-lead">ملخص أو مقدمة مخصصة (اختياري)</label>
+                  <textarea
+                    id="nb-lead"
+                    class="nb-textarea"
+                    maxlength="420"
+                    placeholder="إذا تركته فارغاً سيُستخلص الملخص تلقائياً من أول فقرة..."
+                  >${escapeHtml(form.lead)}</textarea>
+                </div>
+
+                <div class="nb-field">
+                  <label class="nb-label" for="nb-review-note">ملاحظة داخلية لغرفة المراجعة</label>
+                  <input
+                    id="nb-review-note"
+                    type="text"
+                    class="nb-input"
+                    maxlength="300"
+                    value="${escapeAttr(form.reviewNote)}"
+                    placeholder="ملاحظة للمدقق لا تظهر للجمهور"
+                  >
                 </div>
               </div>
-            </section>
-          </aside>
+            </details>
+          </section>
         </div>
+      `;
+    }
 
-        <!-- مدخلات اختيار الملفات المخفية -->
+    // -------------------------------------------------------------------------
+    // الخطوة 3: الصورة، البحث الذكي، بطاقات القوالب المربعة، المونتاج، والنشر
+    // -------------------------------------------------------------------------
+    else {
+      topBarHtml = `
+        <header class="nb-top">
+          <button type="button" class="nb-top-icon-btn" data-nb-goto-step="2" aria-label="العودة للتفاصيل">
+            ${iconHtml('chevron-right', 'hp-icon')}
+          </button>
+          <div class="nb-top-title-wrap">
+            ${buildStepStripHtml()}
+          </div>
+          <div class="nb-top-actions">
+            <button type="button" class="nb-top-icon-btn" data-nb-action="exit-notebook" aria-label="إغلاق الدفتر">
+              ${iconHtml('x', 'hp-icon hp-icon-sm')}
+            </button>
+          </div>
+        </header>
+      `;
+
+      mainContentHtml = `
+        <div class="nb-step-body">
+          <div class="nb-mode-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="nb-mode-tab ${mediaMode === 'template' ? 'is-active' : ''}"
+              data-nb-media-mode="template"
+              aria-selected="${mediaMode === 'template' ? 'true' : 'false'}"
+            >
+              ${iconHtml('sparkles', 'hp-icon hp-icon-sm')}
+              <span>تصميم بقالب جاهز</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="nb-mode-tab ${mediaMode === 'upload' ? 'is-active' : ''}"
+              data-nb-media-mode="upload"
+              aria-selected="${mediaMode === 'upload' ? 'true' : 'false'}"
+            >
+              ${iconHtml('upload', 'hp-icon hp-icon-sm')}
+              <span>رفع صورة جاهزة</span>
+            </button>
+          </div>
+
+          <div data-nb-cover-status-pill></div>
+
+          ${
+            mediaMode === 'template'
+              ? `
+                <section class="nb-card">
+                  <div class="nb-search-wrap">
+                    <span class="nb-search-icon">${iconHtml('search', 'hp-icon hp-icon-sm')}</span>
+                    <input
+                      id="nb-tpl-search"
+                      type="search"
+                      class="nb-search-input"
+                      value="${escapeAttr(templateQuery)}"
+                      placeholder="ابحث بذكاء عن قالب (عاجل، تصريح، تقرير، ميداني...)"
+                      autocomplete="off"
+                    >
+                    ${
+                      templateQuery
+                        ? `<button type="button" class="nb-search-clear" data-nb-action="clear-tpl-search" aria-label="مسح البحث">${iconHtml(
+                            'x',
+                            'hp-icon hp-icon-sm'
+                          )}</button>`
+                        : ''
+                    }
+                  </div>
+
+                  <div class="nb-tpl-rail" data-nb-tpl-rail aria-label="قائمة القوالب المتاحة"></div>
+                </section>
+
+                <section class="nb-card">
+                  <div class="nb-canvas-stage">
+                    <canvas id="nb-tpl-canvas" width="1080" height="1080"></canvas>
+                  </div>
+
+                  <div class="nb-studio-tabs" role="tablist">
+                    <button type="button" class="nb-studio-tab ${templateStudioTab === 'text' ? 'is-active' : ''}" data-nb-studio-tab="text">
+                      ${iconHtml('type', 'hp-icon hp-icon-sm')}
+                      <span>النص والشارة</span>
+                    </button>
+                    <button type="button" class="nb-studio-tab ${templateStudioTab === 'style' ? 'is-active' : ''}" data-nb-studio-tab="style">
+                      ${iconHtml('sliders-horizontal', 'hp-icon hp-icon-sm')}
+                      <span>الخط والموضع</span>
+                    </button>
+                    <button type="button" class="nb-studio-tab ${templateStudioTab === 'photo' ? 'is-active' : ''}" data-nb-studio-tab="photo">
+                      ${iconHtml('image', 'hp-icon hp-icon-sm')}
+                      <span>الصورة والإطار</span>
+                    </button>
+                  </div>
+
+                  <div data-nb-tpl-controls style="display:flex;flex-direction:column;gap:12px;"></div>
+
+                  <div class="nb-export-bar">
+                    <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-nb-action="apply-template-cover">
+                      ${iconHtml('check', 'hp-icon hp-icon-sm')}
+                      <span>اعتماد للخبر</span>
+                    </button>
+                    <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-nb-action="download-template">
+                      ${iconHtml('download', 'hp-icon hp-icon-sm')}
+                      <span>تحميل</span>
+                    </button>
+                    <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="share-template">
+                      ${iconHtml('share-2', 'hp-icon hp-icon-sm')}
+                      <span>مشاركة</span>
+                    </button>
+                  </div>
+                </section>
+              `
+              : `
+                <section class="nb-card">
+                  <h2 class="nb-card-title">
+                    ${iconHtml('image', 'hp-icon hp-icon-sm')}
+                    <span>الصورة البارزة المباشرة</span>
+                  </h2>
+                  <div data-nb-direct-upload-host style="display:flex;flex-direction:column;gap:12px;"></div>
+                </section>
+              `
+          }
+        </div>
+      `;
+    }
+
+    container.innerHTML = `
+      <div class="nb-app ${stepClass}">
+        ${topBarHtml}
+        ${mainContentHtml}
         <input type="file" id="nb-cover-file" accept="image/*" hidden>
         <input type="file" id="nb-inline-file" accept="image/*" hidden>
+        <input type="file" id="nb-tpl-photo-file" accept="image/*" hidden>
       </div>
     `;
 
     renderIcons(container);
-    renderSubcategoriesOptions();
-    renderTagsUI();
-    renderCoverCardUI();
-    updateSavePillUI();
-    updateMetricsUI();
 
-    const titleEl = container.querySelector('#nb-title');
-    autoResizeTextarea(titleEl);
+    if (currentStep === 1) {
+      const titleEl = container.querySelector('#nb-paper-title');
+      autoResizeTextarea(titleEl);
+      updateMicroMetaUI();
+    } else if (currentStep === 2) {
+      renderSubcategoriesOptions();
+      renderTagsUI();
+      renderScheduleButtonUI();
+    } else if (currentStep === 3) {
+      renderCoverReadyNoticeUI();
+      if (mediaMode === 'template') {
+        renderTemplateRailUI();
+        renderTemplateControlsUI();
+        scheduleCanvasRedraw();
+      } else {
+        renderDirectUploadAreaUI();
+      }
+    }
+
+    syncAdaptiveDockForStep();
   };
 
-  renderSkeleton();
+  renderCurrentStep();
 
-  // ---------------------------------------------------------------------------
-  // ربط أحداث الكتابة والحقول والرفع والنشر
-  // ---------------------------------------------------------------------------
+  // ===========================================================================
+  // 11. معالجة كافة أحداث التفاعل في الخطوات الثلاث
+  // ===========================================================================
 
   const handleTagAdd = () => {
     const tagInput = container.querySelector('#nb-tag-input');
     if (!(tagInput instanceof HTMLInputElement)) return;
     const raw = tagInput.value.trim();
     if (!raw) return;
-
-    const merged = normalizeTags([...form.tags, raw]);
-    form.tags = merged;
+    form.tags = normalizeTags([...form.tags, raw]);
     tagInput.value = '';
     renderTagsUI();
     scheduleLocalAutosave();
   };
 
-  const handleCoverUploadFile = async (file) => {
-    if (!file || isUploadingCover) return;
-    isUploadingCover = true;
-    renderCoverCardUI('جارٍ تجهيز الصورة...');
-
-    try {
-      const uploaded = await uploadImageSmart(file, {
-        folder: 'posts/covers',
-        maxWidth: 1600,
-        maxHeight: 1600,
-        quality: 0.84,
-        onStage: (_stage, label) => {
-          if (!disposed) renderCoverCardUI(label);
-        },
-      });
-
-      if (disposed) return;
-
-      form.coverImageUrl = uploaded.url;
-      form.coverImageKey = uploaded.key;
-      form.coverImageSha256 = uploaded.sha256;
-
-      const sizePart = uploaded.size ? formatBytesAr(uploaded.size) : '';
-      const dimsPart =
-        uploaded.width && uploaded.height ? `${uploaded.width}×${uploaded.height}` : '';
-      const dedupePart = uploaded.deduplicated ? 'مرتبطة مسبقاً دون تكرار' : 'مضغوطة WebP';
-      form.coverImageMetaText = [dimsPart, sizePart, dedupePart].filter(Boolean).join(' • ');
-
-      showToast(
-        uploaded.deduplicated
-          ? 'تم ربط الصورة من المخزن فوراً دون استهلاك مساحة إضافية.'
-          : 'تم ضغط الصورة ورفعها بنجاح إلى مخزن الوسائط.',
-        { type: 'success' }
-      );
-      scheduleLocalAutosave();
-    } catch (err) {
-      if (!disposed) {
-        showToast(err?.message || 'تعذّر رفع الصورة البارزة.', { type: 'error', duration: 6000 });
-      }
-    } finally {
-      isUploadingCover = false;
-      if (!disposed) renderCoverCardUI();
-    }
-  };
-
-  const handleInlineImageUploadFile = async (file) => {
-    if (!file || isUploadingInline) return;
-    isUploadingInline = true;
-    const inlineBtn = container.querySelector('[data-nb-tool="inline-image"]');
-    if (inlineBtn instanceof HTMLButtonElement) {
-      setButtonBusy(inlineBtn, true, 'جارٍ الرفع...');
-    }
-
-    try {
-      const uploaded = await uploadImageSmart(file, {
-        folder: 'posts/inline',
-        maxWidth: 1400,
-        maxHeight: 1400,
-        quality: 0.84,
-      });
-
-      if (disposed) return;
-
-      const caption = await promptModal({
-        title: 'تعليق الصورة الداخلية (اختياري)',
-        icon: 'image',
-        label: 'وصف مختصر يظهر أسفل الصورة',
-        placeholder: 'مثال: جانب من التغطية الميدانية في الحجرية',
-        multiline: false,
-        required: false,
-        confirmText: 'إدراج في المتن',
-        cancelText: 'إدراج بدون وصف',
-      });
-
-      if (disposed) return;
-      const safeCap = typeof caption === 'string' ? caption.replace(/[\[\]]/g, '').trim() : '';
-      insertBodySyntax(`![${safeCap}](${uploaded.url})`, '\n', '');
-      showToast('تم إدراج الصورة داخل متن الخبر.', { type: 'success' });
-    } catch (err) {
-      if (!disposed) {
-        showToast(err?.message || 'تعذّر رفع الصورة الداخلية.', { type: 'error', duration: 6000 });
-      }
-    } finally {
-      isUploadingInline = false;
-      if (!disposed && inlineBtn instanceof HTMLButtonElement) {
-        setButtonBusy(inlineBtn, false);
-      }
-    }
-  };
-
-  const handleSubmit = async (targetStatus, triggerBtn) => {
-    if (isUploadingCover || isUploadingInline) {
-      showToast('انتظر لحظات حتى يكتمل رفع الصورة الجارية أولاً.', { type: 'warning' });
-      return;
-    }
-
-    if (targetStatus === POST_STATUSES.SCHEDULED && !form.scheduledFor) {
-      const detailsEl = container.querySelector('.nb-details');
-      if (detailsEl) detailsEl.setAttribute('open', '');
-      const schedInput = container.querySelector('#nb-schedule-at');
-      if (schedInput instanceof HTMLInputElement) schedInput.focus();
-      showToast('حدّد تاريخ ووقت النشر المجدول أولاً من خانة الجدولة.', { type: 'warning' });
-      return;
-    }
-
-    const busyLabels = {
-      [POST_STATUSES.PUBLISHED]: 'جارٍ النشر...',
-      [POST_STATUSES.REVIEW]: 'جارٍ الإرسال...',
-      [POST_STATUSES.SCHEDULED]: 'جارٍ الجدولة...',
-      [POST_STATUSES.DRAFT]: 'جارٍ الحفظ...',
-    };
-
-    if (triggerBtn instanceof HTMLButtonElement) {
-      setButtonBusy(triggerBtn, true, busyLabels[targetStatus] || 'جارٍ الحفظ...');
-    }
-
-    saveStateTone = 'saving';
-    saveStateLabel = 'جارٍ الحفظ السحابي...';
-    updateSavePillUI();
-
-    try {
-      const result = await savePost(
-        {
-          ...form,
-          scheduledFor: form.scheduledFor ? new Date(form.scheduledFor) : null,
-        },
-        {
-          postId: form.postId,
-          requestedStatus: targetStatus,
-        }
-      );
-
-      if (disposed) return;
-
-      // تنظيف المسودة المحلية السابقة وتحديث معرّف المادة
-      removeLocalDraft(localDraftKey);
-      form.postId = result.id;
-      form.status = result.status;
-      localDraftKey = getLocalDraftKey(currentUid, form.postId);
-
-      isDirty = false;
-      markUnsavedChanges(false);
-
-      if (result.downgradedToReview) {
-        saveStateTone = 'saved';
-        saveStateLabel = 'أُرسلت للمراجعة';
-        showToast(
-          'تم حفظ المادة وإرسالها تلقائياً إلى غرفة المراجعة وفق إعدادات صلاحياتك.',
-          { type: 'info', duration: 5500 }
-        );
-      } else if (result.status === POST_STATUSES.PUBLISHED) {
-        saveStateTone = 'saved';
-        saveStateLabel = 'منشور على المنصة';
-        showToast(
-          `تم نشر المادة بنجاح باسم «${result.publicAuthorName}».`,
-          { type: 'success', duration: 4800 }
-        );
-      } else if (result.status === POST_STATUSES.SCHEDULED) {
-        saveStateTone = 'saved';
-        saveStateLabel = 'مجدول للنشر';
-        showToast('تمت جدولة المادة بنجاح في موعدها المحدد.', { type: 'success', duration: 4500 });
-      } else if (result.status === POST_STATUSES.REVIEW) {
-        saveStateTone = 'saved';
-        saveStateLabel = 'قيد المراجعة';
-        showToast('تم إرسال المادة إلى غرفة المراجعة التحريرية.', {
-          type: 'success',
-          duration: 4500,
-        });
-      } else {
-        saveStateTone = 'saved';
-        saveStateLabel = 'مسودة محفوظة سحابياً';
-        showToast('تم حفظ المسودة بنجاح في قاعدة البيانات.', { type: 'success', duration: 3600 });
-      }
-
-      updateSavePillUI();
-    } catch (err) {
-      if (disposed) return;
-      saveStateTone = 'dirty';
-      saveStateLabel = 'تعذّر الحفظ السحابي';
-      updateSavePillUI();
-      showToast(err?.message || 'حدث خطأ أثناء حفظ المادة.', { type: 'error', duration: 6000 });
-    } finally {
-      if (!disposed && triggerBtn instanceof HTMLButtonElement) {
-        setButtonBusy(triggerBtn, false);
-      }
-    }
-  };
-
-  // مستمعو الإدخال النصي
   const onInput = (event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
 
-    if (target.id === 'nb-title' && target instanceof HTMLTextAreaElement) {
+    // الخطوة 1: العنوان والمتن
+    if (target.id === 'nb-paper-title' && target instanceof HTMLTextAreaElement) {
       form.title = target.value;
       autoResizeTextarea(target);
-      const counter = container.querySelector('[data-nb-title-count]');
-      if (counter) counter.textContent = `${form.title.length} / 180`;
+      scheduleLocalAutosave();
+      return;
+    }
+
+    if (target.id === 'nb-paper-editor') {
+      captureEditorSelection();
+      syncEditorToForm();
+
+      // إغلاق الدرج الفرعي تلقائياً عند الكتابة المسترسلة وتفعيل وضع التركيز بهدوء
+      if (activePopoverName) {
+        activePopoverName = '';
+        setAdaptiveDockPopover('');
+        syncAdaptiveDockForStep();
+      }
+      continuousKeystrokes += 1;
+      if (continuousKeystrokes >= 18 && !dockCollapsedForTyping) {
+        dockCollapsedForTyping = true;
+        setAdaptiveDockCollapsed(true, { revealLabel: 'أدوات التنسيق' });
+      }
+      return;
+    }
+
+    // الخطوة 2: التفاصيل
+    if (target.id === 'nb-source' && target instanceof HTMLInputElement) {
+      form.sourceLabel = target.value;
       scheduleLocalAutosave();
       return;
     }
@@ -1255,33 +2603,77 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    if (target.id === 'nb-body' && target instanceof HTMLTextAreaElement) {
-      form.body = target.value;
-      scheduleLocalAutosave();
-      return;
-    }
-
-    if (target.id === 'nb-source' && target instanceof HTMLInputElement) {
-      form.sourceLabel = target.value;
-      scheduleLocalAutosave();
-      return;
-    }
-
-    if (target.id === 'nb-sponsor-name' && target instanceof HTMLInputElement) {
-      form.sponsorName = target.value;
-      scheduleLocalAutosave();
-      return;
-    }
-
     if (target.id === 'nb-review-note' && target instanceof HTMLInputElement) {
       form.reviewNote = target.value;
       scheduleLocalAutosave();
+      return;
+    }
+
+    if (target.id === 'nb-cover-caption' && target instanceof HTMLInputElement) {
+      form.coverImageCaption = target.value;
+      scheduleLocalAutosave();
+      return;
+    }
+
+    // الخطوة 3: البحث الذكي الفوري في القوالب وتحديث المونتاج الحي
+    if (target.id === 'nb-tpl-search' && target instanceof HTMLInputElement) {
+      templateQuery = target.value;
+      renderTemplateRailUI();
+      return;
+    }
+
+    if (target.id === 'nb-tpl-headline' && target instanceof HTMLTextAreaElement) {
+      templateEditorState.headlineText = target.value;
+      templateDirtySinceLastUpload = true;
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    if (target.id === 'nb-tpl-badge' && target instanceof HTMLInputElement) {
+      templateEditorState.badgeText = target.value;
+      templateDirtySinceLastUpload = true;
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    if (target.id === 'nb-tpl-sub' && target instanceof HTMLInputElement) {
+      templateEditorState.subtitleText = target.value;
+      templateDirtySinceLastUpload = true;
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const rangeKey = target.getAttribute('data-nb-range');
+    if (rangeKey && target instanceof HTMLInputElement) {
+      const val = Number(target.value);
+      templateEditorState[rangeKey] = val;
+      templateDirtySinceLastUpload = true;
+      const valLabel = container.querySelector(`[data-nb-val="${rangeKey}"]`);
+      if (valLabel) {
+        valLabel.textContent =
+          rangeKey === 'fontSize'
+            ? `${val} px`
+            : rangeKey === 'photoOffsetX' || rangeKey === 'photoOffsetY'
+            ? String(val)
+            : `${val}%`;
+      }
+      scheduleCanvasRedraw();
     }
   };
 
   const onChange = (event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
+
+    // مربعات الاختيار داخل قائمة المهام في الدفتر
+    if (target instanceof HTMLInputElement && target.type === 'checkbox') {
+      const checkRow = target.closest('.nb-check-item');
+      if (checkRow) {
+        checkRow.classList.toggle('is-checked', target.checked);
+        syncEditorToForm();
+      }
+      return;
+    }
 
     if (target.id === 'nb-section' && target instanceof HTMLSelectElement) {
       form.sectionId = target.value;
@@ -1302,9 +2694,10 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    if (target.id === 'nb-schedule-at' && target instanceof HTMLInputElement) {
-      form.scheduledFor = target.value;
-      scheduleLocalAutosave();
+    if (target.id === 'nb-tpl-font' && target instanceof HTMLSelectElement) {
+      templateEditorState.fontFamily = target.value;
+      templateDirtySinceLastUpload = true;
+      scheduleCanvasRedraw();
       return;
     }
 
@@ -1319,6 +2712,25 @@ export async function renderNotebookView(container, params = {}) {
       const picked = target.files?.[0];
       target.value = '';
       if (picked) handleInlineImageUploadFile(picked);
+      return;
+    }
+
+    if (target.id === 'nb-tpl-photo-file' && target instanceof HTMLInputElement) {
+      const picked = target.files?.[0];
+      target.value = '';
+      if (picked) {
+        if (templatePhotoObjectUrl) {
+          URL.revokeObjectURL(templatePhotoObjectUrl);
+        }
+        templatePhotoObjectUrl = URL.createObjectURL(picked);
+        templatePhotoSrc = templatePhotoObjectUrl;
+        templateDirtySinceLastUpload = true;
+        if (templateEditorState.photoFrame === 'none') {
+          templateEditorState.photoFrame = 'full';
+        }
+        renderTemplateControlsUI();
+        scheduleCanvasRedraw();
+      }
     }
   };
 
@@ -1327,6 +2739,19 @@ export async function renderNotebookView(container, params = {}) {
     if (target instanceof HTMLInputElement && target.id === 'nb-tag-input' && event.key === 'Enter') {
       event.preventDefault();
       handleTagAdd();
+      return;
+    }
+    if (target instanceof HTMLTextAreaElement && target.id === 'nb-paper-title' && event.key === 'Enter') {
+      event.preventDefault();
+      const ed = container.querySelector('#nb-paper-editor');
+      if (ed instanceof HTMLElement) ed.focus();
+    }
+  };
+
+  const onKeyupOrPointerUp = (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && target.closest('#nb-paper-editor')) {
+      captureEditorSelection();
     }
   };
 
@@ -1334,52 +2759,134 @@ export async function renderNotebookView(container, params = {}) {
     const targetEl = event.target instanceof Element ? event.target : null;
     if (!targetEl) return;
 
-    // 1) أزرار شريط التنسيق السريع
-    const toolBtn = targetEl.closest('[data-nb-tool]');
-    if (toolBtn instanceof HTMLButtonElement) {
-      const tool = toolBtn.getAttribute('data-nb-tool');
-      if (tool === 'bold') insertBodySyntax('**', '**', 'نص مهم');
-      else if (tool === 'h2') insertBodySyntax('## ', '', 'عنوان فرعي');
-      else if (tool === 'quote') insertBodySyntax('> ', '', 'تصريح أو اقتباس صحفي');
-      else if (tool === 'list') insertBodySyntax('- ', '', 'نقطة رئيسية');
-      else if (tool === 'link') {
-        const url = await promptModal({
-          title: 'إدراج رابط داخل المتن',
-          icon: 'link',
-          label: 'الرابط الكامل (يبدأ بـ https://)',
-          placeholder: 'https://hujariyapress.rawi-ye.com/...',
-          multiline: false,
-          required: true,
-          confirmText: 'إدراج الرابط',
-          cancelText: 'إلغاء',
-        });
-        if (url && /^https?:\/\//i.test(url.trim())) {
-          insertBodySyntax('[', `](${url.trim()})`, 'نص الرابط');
-        } else if (url) {
-          showToast('يجب أن يبدأ الرابط بـ https:// أو http://.', { type: 'warning' });
-        }
-      } else if (tool === 'inline-image') {
-        const inlineInput = container.querySelector('#nb-inline-file');
-        if (inlineInput instanceof HTMLInputElement) inlineInput.click();
+    // 1) التنقل بين الخطوات عبر مؤشر الخطوات العلوي
+    const stepBtn = targetEl.closest('[data-nb-goto-step]');
+    if (stepBtn instanceof HTMLButtonElement) {
+      const targetStep = Number.parseInt(stepBtn.getAttribute('data-nb-goto-step') || '1', 10);
+      goToStep(targetStep);
+      return;
+    }
+
+    // 2) تبديل وضع الخطوة 3 (قالب جاهز / رفع مباشر)
+    const modeBtn = targetEl.closest('[data-nb-media-mode]');
+    if (modeBtn instanceof HTMLButtonElement) {
+      const nextMode = modeBtn.getAttribute('data-nb-media-mode');
+      if (nextMode && nextMode !== mediaMode) {
+        mediaMode = nextMode;
+        renderCurrentStep();
       }
       return;
     }
 
-    // 2) رقائق المصادر السريعة
+    // 3) اختيار قالب من صف البطاقات المربعة
+    const tplCard = targetEl.closest('[data-nb-select-tpl]');
+    if (tplCard instanceof HTMLButtonElement) {
+      const tplId = tplCard.getAttribute('data-nb-select-tpl');
+      if (tplId) applyTemplateSelection(tplId);
+      return;
+    }
+
+    // 4) تبويبات استوديو المونتاج داخل الخطوة 3
+    const studioTabBtn = targetEl.closest('[data-nb-studio-tab]');
+    if (studioTabBtn instanceof HTMLButtonElement) {
+      const tab = studioTabBtn.getAttribute('data-nb-studio-tab');
+      if (tab && tab !== templateStudioTab) {
+        templateStudioTab = tab;
+        container.querySelectorAll('[data-nb-studio-tab]').forEach((el) => {
+          el.classList.toggle('is-active', el.getAttribute('data-nb-studio-tab') === tab);
+        });
+        renderTemplateControlsUI();
+      }
+      return;
+    }
+
+    // 5) أزرار تخصيص القالب (المحاذاة، الألوان، الإطار، الإظهار، التثبيت)
+    const alignBtn = targetEl.closest('[data-nb-tpl-align]');
+    if (alignBtn instanceof HTMLButtonElement) {
+      templateEditorState.textAlign = alignBtn.getAttribute('data-nb-tpl-align') || 'right';
+      templateDirtySinceLastUpload = true;
+      renderTemplateControlsUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const tColorBtn = targetEl.closest('[data-nb-tpl-tcolor]');
+    if (tColorBtn instanceof HTMLButtonElement) {
+      templateEditorState.textColor = tColorBtn.getAttribute('data-nb-tpl-tcolor') || '#ffffff';
+      templateDirtySinceLastUpload = true;
+      renderTemplateControlsUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const aColorBtn = targetEl.closest('[data-nb-tpl-acolor]');
+    if (aColorBtn instanceof HTMLButtonElement) {
+      templateEditorState.accentColor = aColorBtn.getAttribute('data-nb-tpl-acolor') || '#e11d48';
+      templateDirtySinceLastUpload = true;
+      renderTemplateControlsUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const frameBtn = targetEl.closest('[data-nb-tpl-frame]');
+    if (frameBtn instanceof HTMLButtonElement) {
+      templateEditorState.photoFrame = frameBtn.getAttribute('data-nb-tpl-frame') || 'full';
+      templateDirtySinceLastUpload = true;
+      renderTemplateControlsUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const tplToggleBtn = targetEl.closest('[data-nb-tpl-toggle]');
+    if (tplToggleBtn instanceof HTMLButtonElement) {
+      const key = tplToggleBtn.getAttribute('data-nb-tpl-toggle');
+      if (key === 'showBadge' || key === 'showBrandBar') {
+        templateEditorState[key] = !templateEditorState[key];
+        templateDirtySinceLastUpload = true;
+        renderTemplateControlsUI();
+        scheduleCanvasRedraw();
+      }
+      return;
+    }
+
+    const pinBtn = targetEl.closest('[data-nb-tpl-pin]');
+    if (pinBtn instanceof HTMLButtonElement) {
+      const tplId = pinBtn.getAttribute('data-nb-tpl-pin') || '';
+      const nowPinned = toggleUserPinnedTemplate(tplId);
+      allTemplates = allTemplates.map((t) =>
+        t.id === tplId
+          ? { ...t, userPinned: nowPinned, isPinned: Boolean(t.adminPinned || nowPinned) }
+          : t
+      );
+      allTemplates.sort((a, b) => {
+        const sA = (a.adminPinned ? 2 : 0) + (a.userPinned ? 1 : 0);
+        const sB = (b.adminPinned ? 2 : 0) + (b.userPinned ? 1 : 0);
+        return sB - sA;
+      });
+      templateSearchIndex.updateItems(allTemplates);
+      renderTemplateRailUI();
+      renderTemplateControlsUI();
+      showToast(nowPinned ? 'تم تثبيت القالب في قائمتك.' : 'تم إلغاء تثبيت القالب.', {
+        type: 'info',
+        duration: 2400,
+      });
+      return;
+    }
+
+    // 6) رقائق المصادر وحذف الوسوم
     const sourceChip = targetEl.closest('[data-nb-source-chip]');
     if (sourceChip instanceof HTMLButtonElement) {
-      const srcVal = sourceChip.getAttribute('data-nb-source-chip') || '';
-      form.sourceLabel = srcVal;
-      const sourceInput = container.querySelector('#nb-source');
-      if (sourceInput instanceof HTMLInputElement) sourceInput.value = srcVal;
+      const val = sourceChip.getAttribute('data-nb-source-chip') || '';
+      form.sourceLabel = val;
+      const inp = container.querySelector('#nb-source');
+      if (inp instanceof HTMLInputElement) inp.value = val;
       scheduleLocalAutosave();
       return;
     }
 
-    // 3) حذف وسم
-    const removeTagBtn = targetEl.closest('[data-nb-remove-tag]');
-    if (removeTagBtn instanceof HTMLButtonElement) {
-      const idx = Number.parseInt(removeTagBtn.getAttribute('data-nb-remove-tag') || '-1', 10);
+    const remTagBtn = targetEl.closest('[data-nb-remove-tag]');
+    if (remTagBtn instanceof HTMLButtonElement) {
+      const idx = Number.parseInt(remTagBtn.getAttribute('data-nb-remove-tag') || '-1', 10);
       if (idx >= 0 && idx < form.tags.length) {
         form.tags.splice(idx, 1);
         renderTagsUI();
@@ -1388,7 +2895,7 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 4) مفاتيح التبديل الزجاجية (سرية الكاتب، عاجل، رعاية)
+    // 7) مفاتيح التبديل (سرية اسم الكاتب + عاجل)
     const switchBtn = targetEl.closest('[data-nb-switch]');
     if (switchBtn instanceof HTMLButtonElement) {
       const kind = switchBtn.getAttribute('data-nb-switch');
@@ -1396,14 +2903,12 @@ export async function renderNotebookView(container, params = {}) {
       if (kind === 'author-visibility') {
         const currentlyPersonal = form.authorVisibility === AUTHOR_VISIBILITY.PERSONAL;
         if (!currentlyPersonal) {
-          // سياسة السرية المشدّدة: تأكيد زجاجي إلزامي قبل إظهار اسم الصحفي الشخصي
           const confirmed = await confirmAuthorNameReveal(displayName, 'هذا المنشور');
           if (!confirmed || disposed) return;
           form.authorVisibility = AUTHOR_VISIBILITY.PERSONAL;
         } else {
           form.authorVisibility = AUTHOR_VISIBILITY.INSTITUTION;
         }
-
         const nowPersonal = form.authorVisibility === AUTHOR_VISIBILITY.PERSONAL;
         switchBtn.setAttribute('aria-checked', nowPersonal ? 'true' : 'false');
         const row = container.querySelector('[data-nb-author-row]');
@@ -1411,8 +2916,8 @@ export async function renderNotebookView(container, params = {}) {
         if (row) row.classList.toggle('is-highlighted', nowPersonal);
         if (desc) {
           desc.textContent = nowPersonal
-            ? `سيُعرض الخبر باسمك الشخصي: ${displayName}`
-            : `الوضع الافتراضي النشط: يُنشر باسم المؤسسة «${ORG_INFO.defaultAuthorName}»`;
+            ? `سيُنشر باسمك الشخصي: ${displayName}`
+            : `الافتراضي النشط: يُنشر باسم «${ORG_INFO.defaultAuthorName}»`;
         }
         scheduleLocalAutosave();
         return;
@@ -1426,41 +2931,150 @@ export async function renderNotebookView(container, params = {}) {
         scheduleLocalAutosave();
         return;
       }
-
-      if (kind === 'sponsored') {
-        form.isSponsored = !form.isSponsored;
-        switchBtn.setAttribute('aria-checked', form.isSponsored ? 'true' : 'false');
-        const row = container.querySelector('[data-nb-sponsored-row]');
-        const box = container.querySelector('[data-nb-sponsor-box]');
-        if (row) row.classList.toggle('is-highlighted', form.isSponsored);
-        if (box) box.hidden = !form.isSponsored;
-        scheduleLocalAutosave();
-        return;
-      }
     }
 
-    // 5) أزرار الحفظ والنشر
-    const submitBtn = targetEl.closest('[data-nb-submit]');
-    if (submitBtn instanceof HTMLButtonElement) {
-      const requested = submitBtn.getAttribute('data-nb-submit') || POST_STATUSES.DRAFT;
-      await handleSubmit(requested, submitBtn);
-      return;
-    }
-
-    // 6) إجراءات الدفتر الأخرى
+    // 8) الإجراءات العامة للدفتر والتقويم الذكي والتصدير
     const actionBtn = targetEl.closest('[data-nb-action]');
     if (actionBtn instanceof HTMLButtonElement) {
       const action = actionBtn.getAttribute('data-nb-action');
 
-      if (action === 'toggle-preview') {
-        previewMode = !previewMode;
-        renderPreviewToggleUI();
+      if (action === 'exit-notebook') {
+        await goBack('dashboard');
+        return;
+      }
+
+      if (action === 'toggle-read-mode') {
+        if (!readPreviewMode) {
+          const ed = container.querySelector('#nb-paper-editor');
+          if (ed) {
+            form.richBodyHtml = sanitizeRichEditorHtml(ed.innerHTML);
+            form.body = editorDomToMarkdown(ed);
+          }
+        }
+        readPreviewMode = !readPreviewMode;
+        activePopoverName = '';
+        renderCurrentStep();
+        return;
+      }
+
+      if (action === 'quick-save-draft') {
+        await handleSubmitPost(POST_STATUSES.DRAFT, actionBtn);
+        return;
+      }
+
+      if (action === 'add-tag') {
+        handleTagAdd();
+        return;
+      }
+
+      if (action === 'open-calendar') {
+        const picked = await openSmartCalendar({
+          title: 'جدولة موعد النشر',
+          value: form.scheduledForIso || null,
+          minDate: new Date(Date.now() + 2 * 60 * 1000),
+          includeTime: true,
+          allowClear: true,
+        });
+        if (disposed || picked === undefined) return;
+        form.scheduledForIso = picked ? picked.toISOString() : '';
+        renderScheduleButtonUI();
+        scheduleLocalAutosave();
+        showToast(
+          picked
+            ? `تم ضبط موعد النشر: ${formatSmartDateTimeAr(picked)}`
+            : 'تم إلغاء الجدولة والعودة للنشر الفوري.',
+          { type: 'info', duration: 3200 }
+        );
+        return;
+      }
+
+      if (action === 'clear-tpl-search') {
+        templateQuery = '';
+        const inp = container.querySelector('#nb-tpl-search');
+        if (inp instanceof HTMLInputElement) {
+          inp.value = '';
+          inp.focus();
+        }
+        renderTemplateRailUI();
+        return;
+      }
+
+      if (action === 'pick-tpl-photo') {
+        const inp = container.querySelector('#nb-tpl-photo-file');
+        if (inp instanceof HTMLInputElement) inp.click();
+        return;
+      }
+
+      if (action === 'clear-tpl-photo') {
+        if (templatePhotoObjectUrl) {
+          URL.revokeObjectURL(templatePhotoObjectUrl);
+          templatePhotoObjectUrl = '';
+        }
+        templatePhotoSrc = '';
+        templateDirtySinceLastUpload = true;
+        renderTemplateControlsUI();
+        scheduleCanvasRedraw();
+        return;
+      }
+
+      if (action === 'apply-template-cover') {
+        await handleExportTemplateToPost(actionBtn, { silent: false });
+        return;
+      }
+
+      if (action === 'download-template') {
+        const canvas = container.querySelector('#nb-tpl-canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) return;
+        setButtonBusy(actionBtn, true, 'جارٍ الحفظ...');
+        try {
+          await renderTemplateToCanvas(
+            canvas,
+            getSelectedTemplate(),
+            templateEditorState,
+            templatePhotoSrc
+          );
+          await downloadCanvasImage(canvas, form.title || getSelectedTemplate().name);
+          showToast('تم تحميل الصورة إلى جهازك بجودة عالية.', { type: 'success' });
+        } catch (err) {
+          showToast(err?.message || 'تعذّر تحميل الصورة.', { type: 'error' });
+        } finally {
+          if (!disposed) setButtonBusy(actionBtn, false);
+        }
+        return;
+      }
+
+      if (action === 'share-template') {
+        const canvas = container.querySelector('#nb-tpl-canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) return;
+        setButtonBusy(actionBtn, true, 'تجهيز...');
+        try {
+          await renderTemplateToCanvas(
+            canvas,
+            getSelectedTemplate(),
+            templateEditorState,
+            templatePhotoSrc
+          );
+          const res = await shareCanvasImage(canvas, {
+            title: form.title || ORG_INFO.defaultAuthorName,
+            text: form.title || '',
+            baseName: getSelectedTemplate().name,
+          });
+          if (res.downloaded) {
+            showToast('تم تحميل الصورة لمشاركتها من جهازك.', { type: 'info' });
+          }
+        } catch (err) {
+          if (err?.name !== 'AbortError') {
+            showToast(err?.message || 'تعذّرت مشاركة الصورة.', { type: 'error' });
+          }
+        } finally {
+          if (!disposed) setButtonBusy(actionBtn, false);
+        }
         return;
       }
 
       if (action === 'pick-cover') {
-        const coverInput = container.querySelector('#nb-cover-file');
-        if (coverInput instanceof HTMLInputElement) coverInput.click();
+        const inp = container.querySelector('#nb-cover-file');
+        if (inp instanceof HTMLInputElement) inp.click();
         return;
       }
 
@@ -1470,29 +3084,20 @@ export async function renderNotebookView(container, params = {}) {
         form.coverImageSha256 = '';
         form.coverImageCaption = '';
         form.coverImageMetaText = '';
-        renderCoverCardUI();
+        renderDirectUploadAreaUI();
+        renderCoverReadyNoticeUI();
         scheduleLocalAutosave();
         return;
       }
 
-      if (action === 'add-tag') {
-        handleTagAdd();
-        return;
-      }
-
-      if (action === 'open-posts') {
-        await navigateTo('posts');
-        return;
-      }
-
-      if (action === 'new-blank' || action === 'clear-draft') {
+      if (action === 'new-blank') {
         if (hasAnyContent(form)) {
           const ok = await confirmModal({
-            title: 'بدء مادة جديدة فارغة',
+            title: 'بدء منشور جديد فارغ',
             icon: 'file-plus-2',
             tone: 'warning',
-            message: 'هل تريد تفريغ الدفتر والبدء بمادة جديدة؟ سيتم حذف المسودة المحلية الحالية على هذا الجهاز.',
-            confirmText: 'تفريغ والبدء من جديد',
+            message: 'سيتم تفريغ الدفتر وحذف المسودة المحلية الحالية على هذا الجهاز. هل تريد المتابعة؟',
+            confirmText: 'البدء من جديد',
             cancelText: 'إلغاء',
           });
           if (!ok || disposed) return;
@@ -1501,28 +3106,59 @@ export async function renderNotebookView(container, params = {}) {
         removeLocalDraft(localDraftKey);
         Object.assign(form, createEmptyFormState(sections));
         localDraftKey = getLocalDraftKey(currentUid, '');
-        previewMode = false;
+        if (templatePhotoObjectUrl) {
+          URL.revokeObjectURL(templatePhotoObjectUrl);
+          templatePhotoObjectUrl = '';
+        }
+        templatePhotoSrc = '';
+        templateEditorState = buildDefaultEditorStateForTemplate(getSelectedTemplate());
+        templateDirtySinceLastUpload = false;
+        currentStep = 1;
+        readPreviewMode = false;
         isDirty = false;
         markUnsavedChanges(false);
         saveStateTone = 'idle';
-        saveStateLabel = 'مسودة جديدة';
-        renderSkeleton();
-        showToast('تم تجهيز دفتر جديد فارغ.', { type: 'info' });
+        saveStateLabel = 'دفتر جديد';
+        renderCurrentStep();
+        showToast('تم فتح دفتر أبيض جديد.', { type: 'info' });
       }
+      return;
+    }
+
+    // 9) النقر داخل الورقة البيضاء يعيد إظهار شريط الأدوات إذا كان مطوياً للتركيز
+    if (
+      currentStep === 1 &&
+      dockCollapsedForTyping &&
+      targetEl.closest('.nb-paper-wrap')
+    ) {
+      dockCollapsedForTyping = false;
+      continuousKeystrokes = 0;
+      updateAdaptiveDock({ collapsed: false });
     }
   };
 
   container.addEventListener('input', onInput);
   container.addEventListener('change', onChange);
   container.addEventListener('keydown', onKeydown);
+  container.addEventListener('keyup', onKeyupOrPointerUp);
+  container.addEventListener('pointerup', onKeyupOrPointerUp);
   container.addEventListener('click', onClick);
 
   return () => {
     disposed = true;
     if (autosaveTimer) window.clearTimeout(autosaveTimer);
+    if (canvasRenderRaf) window.cancelAnimationFrame(canvasRenderRaf);
+    if (templatePhotoObjectUrl) {
+      URL.revokeObjectURL(templatePhotoObjectUrl);
+      templatePhotoObjectUrl = '';
+    }
+    clearAdaptiveDock(DOCK_ID);
+    setFullscreenMode(false);
     container.removeEventListener('input', onInput);
     container.removeEventListener('change', onChange);
     container.removeEventListener('keydown', onKeydown);
+    container.removeEventListener('keyup', onKeyupOrPointerUp);
+    container.removeEventListener('pointerup', onKeyupOrPointerUp);
     container.removeEventListener('click', onClick);
   };
 }
