@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#e11d48">
+  <meta name="color-scheme" content="light">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="استوديو حجرية برس — غرفة الأخبار ومنظومة التحرير الرقمي التابعة لمؤسسة RAWI-YE.COM الإعلامية">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="استوديو حجرية">
+
+  <title>استوديو حجرية برس | غرفة الأخبار الرقمية</title>
+
+  <!-- أيقونة مدمجة متجهة تمنع أخطاء 404 أثناء الإقلاع -->
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23f43f5e'/%3E%3Cstop offset='100%25' stop-color='%23e11d48'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='18' fill='url(%23g)'/%3E%3Cpath d='M18 22h28v6H18zm0 11h20v6H18zm0 11h28v6H18z' fill='%23ffffff' opacity='0.95'/%3E%3Ccircle cx='44' cy='36' r='4' fill='%23ffe4e6'/%3E%3C/svg%3E"
+  >
+  <link rel="manifest" href="./manifest.webmanifest">
+
+  <!-- تسريع الاتصالات الخارجية الحرجة (Preconnect) -->
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://hujariyapress-bridge.a1hmedrashad.workers.dev" crossorigin>
+  <link rel="preconnect" href="https://pub-2dcfd502148d4e73970c604e181b194e.r2.dev" crossorigin>
+
+  <!-- الخطوط العربية المعتمدة: Alexandria للعناوين و Almarai للنصوص والواجهة -->
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Alexandria:wght@500;600;700;800&family=Almarai:wght@400;700;800&display=swap"
+  >
+
+  <!-- طبقة الهوية والمتغيرات الأساسية للمرحلة 0 -->
+  <link rel="stylesheet" href="./css/tokens.css">
+</head>
+<body data-theme="daylight" data-emergency="off">
+  <!-- طبقة الهالات الضوئية النهارية (لا تعترض اللمس نهائياً) -->
+  <div id="ambient-layer" class="ambient-layer" aria-hidden="true">
+    <span class="ambient-orb ambient-orb-primary"></span>
+    <span class="ambient-orb ambient-orb-secondary"></span>
+  </div>
+
+  <!-- مضيف شريط وضع الطوارئ المؤسسي -->
+  <div id="emergency-banner-host" class="emergency-banner-host" hidden></div>
+
+  <!-- شاشة الإقلاع الزجاجية النقية -->
+  <div id="boot-splash" class="boot-splash" role="status" aria-live="polite">
+    <div class="boot-card glass-surface">
+      <div class="boot-emblem" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
+          <rect x="6" y="6" width="52" height="52" rx="16" fill="url(#hpBootGrad)"/>
+          <path d="M19 23h26v5H19zm0 10h18v5H19zm0 10h26v5H19z" fill="#ffffff"/>
+          <circle cx="43" cy="35.5" r="3.5" fill="#ffe4e6"/>
+          <defs>
+            <linearGradient id="hpBootGrad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#f43f5e"/>
+              <stop offset="1" stop-color="#e11d48"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+      <h1 class="boot-title">استوديو حجرية برس</h1>
+      <p id="boot-status-text" class="boot-subtitle">جارٍ تهيئة النواة المعزولة والتحقق من الجلسة...</p>
+      <div class="boot-progress" aria-hidden="true">
+        <span class="boot-progress-bar"></span>
+      </div>
+
+      <!-- خيارات الإنقاذ التلقائي على الجوال إذا تأخر الإقلاع -->
+      <div id="boot-fallback" class="boot-fallback" hidden>
+        <p id="boot-fallback-msg" class="boot-fallback-msg">
+          استغرق الإقلاع وقتاً أطول من المعتاد. يمكنك فتح الفاحص الجراحي أو تحديث الجلسة.
+        </p>
+        <div class="boot-fallback-actions">
+          <button type="button" id="boot-open-diag" class="hp-btn hp-btn-primary">
+            فتح الفاحص الجراحي
+          </button>
+          <button type="button" id="boot-hard-reload" class="hp-btn hp-btn-ghost">
+            إعادة التحميل
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- الهيكل العام للاستوديو (تمرير موحّد على النافذة الرئيسية فقط) -->
+  <div id="studio-shell" class="studio-shell" hidden>
+    <header id="studio-header-host" class="studio-header-host"></header>
+    <main id="studio-main" class="studio-main" tabindex="-1"></main>
+    <nav id="studio-dock-host" class="studio-dock-host" aria-label="التنقل الرئيسي للاستوديو"></nav>
+  </div>
+
+  <!-- طبقات النوافذ والتنبيهات والأمان الحيوي والتشخيص -->
+  <div id="modal-root" class="modal-root" aria-live="polite"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+  <div id="lock-overlay-root" class="lock-overlay-root" hidden></div>
+  <div id="diag-root" class="diag-root" hidden></div>
+
+  <!-- مصيدة تشخيص مبكرة تعمل قبل تحميل وحدات ES لحماية تجربة الجوال -->
+  <script>
+    (function () {
+      var bootLog = [];
+      var booted = false;
+
+      window.__HP_BOOT_STARTED_AT__ = Date.now();
+      window.__HP_BOOT_LOG__ = bootLog;
+
+      function pushBootEvent(level, message, detail) {
+        bootLog.push({
+          time: new Date().toISOString(),
+          level: level,
+          message: String(message || ''),
+          detail: detail ? String(detail) : ''
+        });
+        if (bootLog.length > 50) bootLog.shift();
+      }
+
+      window.__HP_BOOT_RECORD__ = pushBootEvent;
+
+      window.addEventListener('error', function (event) {
+        var src = event && event.filename ? event.filename + ':' + event.lineno : '';
+        pushBootEvent('error', (event && event.message) || 'خطأ برمجي مبكر', src);
+      });
+
+      window.addEventListener('unhandledrejection', function (event) {
+        var reason = event && event.reason;
+        var text = reason && reason.message ? reason.message : String(reason || 'رفض وعد غير معالج');
+        pushBootEvent('rejection', text, reason && reason.stack ? reason.stack.slice(0, 260) : '');
+      });
+
+      window.__HP_SET_BOOT_STATUS__ = function (text) {
+        var el = document.getElementById('boot-status-text');
+        if (el && typeof text === 'string') el.textContent = text;
+      };
+
+      window.__HP_MARK_BOOTED__ = function () {
+        booted = true;
+        var splash = document.getElementById('boot-splash');
+        if (splash) {
+          splash.classList.add('is-hidden');
+          window.setTimeout(function () {
+            splash.hidden = true;
+          }, 260);
+        }
+      };
+
+      window.setTimeout(function () {
+        if (booted) return;
+        var fallback = document.getElementById('boot-fallback');
+        var msg = document.getElementById('boot-fallback-msg');
+        if (fallback) fallback.hidden = false;
+        if (msg && bootLog.length > 0) {
+          msg.textContent = 'رُصد تعثر أثناء الإقلاع: ' + bootLog[bootLog.length - 1].message;
+        }
+      }, 9000);
+
+      document.addEventListener('DOMContentLoaded', function () {
+        var openDiagBtn = document.getElementById('boot-open-diag');
+        var reloadBtn = document.getElementById('boot-hard-reload');
+
+        if (openDiagBtn) {
+          openDiagBtn.addEventListener('click', function () {
+            if (typeof window.__HP_OPEN_DIAGNOSTICS__ === 'function') {
+              window.__HP_OPEN_DIAGNOSTICS__();
+            } else {
+              var u = new URL(window.location.href);
+              u.searchParams.set('diag', '1');
+              window.location.href = u.toString();
+            }
+          });
+        }
+
+        if (reloadBtn) {
+          reloadBtn.addEventListener('click', function () {
+            window.location.reload();
+          });
+        }
+      });
+    })();
+  </script>
+
+  <!-- مكتبة الأيقونات الهندسية Lucide Icons (صفر إيموجي) -->
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
+
+  <!-- نقطة إقلاع النواة المعزولة للاستوديو -->
+  <script type="module" src="./js/core/router.js"></script>
+</body>
+</html>
+<!-- === END OF index.html === -->
