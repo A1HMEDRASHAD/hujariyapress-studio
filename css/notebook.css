@@ -20,28 +20,49 @@
 }
 
 /* =============================================================================
-   1. الشريط العلوي النحيف للدفتر (سهم الرجوع + العنوان بدون حدود + إجراءات خفيفة)
+   1. الشريط العلوي النحيف للدفتر (صفّان مرتّبان على الهاتف دون أي تداخل)
    ============================================================================= */
 
 .nb-top {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid rgba(30, 22, 29, 0.06);
-  padding: calc(8px + var(--hp-safe-top, 0px)) 10px 8px;
+  border-bottom: 1px solid rgba(30, 22, 29, 0.07);
+  padding: calc(6px + var(--hp-safe-top, 0px)) 10px 8px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  column-gap: 8px;
+  row-gap: 6px;
   transition: transform 200ms var(--hp-ease, ease), opacity 180ms ease;
 }
 
+.nb-top > .nb-top-icon-btn {
+  order: 1;
+}
+
+.nb-top > .nb-top-actions {
+  order: 2;
+}
+
+.nb-top > .nb-top-title-wrap {
+  order: 3;
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .nb-top-icon-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
   border: 0;
   background: transparent;
   color: var(--hp-ink, #1e161d);
@@ -65,13 +86,6 @@
 .nb-top-icon-btn.is-active {
   background: var(--hp-rose-100, #ffe4e6);
   color: var(--hp-crimson, #e11d48);
-}
-
-.nb-top-title-wrap {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
 }
 
 .nb-top-title-input {
@@ -105,27 +119,36 @@
 .nb-top-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
-/* مؤشر الخطوات الثلاث النحيف (الكتابة • التفاصيل • الصورة) */
+/* مؤشر الخطوات الثلاث (الكتابة • التفاصيل • الصورة) */
 .nb-step-strip {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 14px 4px;
+  padding: 2px 0;
   background: transparent;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nb-step-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .nb-step-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
   border: 1px solid rgba(225, 29, 72, 0.14);
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.92);
   color: var(--hp-ink-muted, #87717f);
   border-radius: 999px;
   padding: 5px 11px;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
@@ -157,6 +180,7 @@
   justify-content: center;
   font-size: 0.7rem;
   font-weight: 800;
+  flex-shrink: 0;
 }
 
 .nb-step-pill.is-current .nb-step-num {
@@ -1088,6 +1112,11 @@
     font-size: 1.32rem;
   }
 
+  .nb-step-pill {
+    padding: 5px 9px;
+    font-size: 0.72rem;
+  }
+
   .nb-two-cols {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1102,6 +1131,24 @@
 
   .nb-tpl-card {
     flex: 0 0 104px;
+  }
+}
+
+@media (min-width: 680px) {
+  .nb-top {
+    flex-wrap: nowrap;
+    padding: 8px 14px;
+  }
+
+  .nb-top > .nb-top-icon-btn,
+  .nb-top > .nb-top-title-wrap,
+  .nb-top > .nb-top-actions {
+    order: 0;
+  }
+
+  .nb-top > .nb-top-title-wrap {
+    flex: 1 1 auto;
+    width: auto;
   }
 }
 
