@@ -1,19 +1,13 @@
 // =============================================================================
 // النواة المعزولة والموجّه الرئيسي — استوديو حجرية برس (Hujariya Press)
 // إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر + دعم الشريط السفلي المتكيّف
-// تفعيل المرحلة 1 (الدفتر الأبيض) + المرحلة 2 (المنشورات وغرفة المراجعة واستوديو المنشور)
+// تفعيل المراحل 1 (الدفتر الأبيض) + 2 (المنشورات والمراجعة) + 3 (غرفة الأخبار)
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
 
 import {
-  checkBridgeHealth,
-  generateVapidKeysOnBridge,
-  refreshBridgeCors,
-} from '../config/bridge-client.js';
-import {
   ORG_INFO,
-  PERMISSION_KEYS,
   ROLE_META,
   STORAGE_KEYS,
   STUDIO_ROUTES,
@@ -32,7 +26,6 @@ import {
   isActualDeveloper,
   isDeveloper,
   isJournalistPreviewActive,
-  isRootUser,
   markUnsavedChanges,
   setPreviewAsJournalist,
   subscribeState,
@@ -42,12 +35,10 @@ import {
   bindLogoDiagnosticsTap,
   closeAllModals,
   confirmModal,
-  copyToClipboard,
   escapeHtml,
   iconHtml,
   installExternalLinkGuard,
   renderIcons,
-  setButtonBusy,
   showToast,
 } from './ui.js';
 
@@ -74,6 +65,7 @@ let customDockRenderer = null;
 
 // خريطة المسارات المبنية فعلياً (تمنع أي محاولة تحميل لمسار لم تُبنَ مرحلته بعد)
 const BUILT_ROUTE_MODULES = Object.freeze({
+  dashboard: '../views/dashboard/dashboard.js',
   notebook: '../views/notebook/notebook.js',
   posts: '../views/posts/posts.js',
 });
@@ -82,7 +74,7 @@ const BUILT_ROUTE_MODULES = Object.freeze({
 const FULLSCREEN_ROUTES = new Set(['notebook']);
 
 // المرحلة الحالية المكتملة في البناء
-const ACTIVE_BUILT_PHASE = 2;
+const ACTIVE_BUILT_PHASE = 3;
 
 // =============================================================================
 // 1. إدارة وضع ملء الشاشة وإشعار الشريط السفلي المتكيّف
@@ -541,227 +533,64 @@ function unmountStudioChrome() {
 }
 
 // =============================================================================
-// 6. شاشة الاستقبال النظيفة للمسارات المجدولة (دون أي فحص تلقائي أو رسائل مزعجة)
+// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المراحل القادمة (بدءاً من المرحلة 4)
 // =============================================================================
 
 function renderPhaseHubView(container, routeDef) {
-  let disposed = false;
-  const state = getState();
-  const staff = state.auth?.staff || {};
-  const user = state.auth?.user || {};
-  const effectiveRole = getEffectiveRole(state);
-  const roleInfo = ROLE_META[effectiveRole] || ROLE_META.correspondent;
-  const activePermsCount = PERMISSION_KEYS.filter((k) => hasPermission(k, state)).length;
-  const devMode = isDeveloper(state);
-  const rootFlag = isRootUser(state);
-  const isFutureRoute = Boolean(routeDef && routeDef.id !== 'dashboard' && !BUILT_ROUTE_MODULES[routeDef.id]);
+  const targetPhase = routeDef?.phase || ACTIVE_BUILT_PHASE + 1;
+  const routeIcon = routeDef?.icon || 'layers';
 
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:14px;">
-      <section class="hp-card glass-surface-strong">
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-          <div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-              <span class="hp-badge ${escapeHtml(roleInfo.badgeClass)}">
-                ${iconHtml(roleInfo.icon, 'hp-icon hp-icon-sm')}
-                <span>${escapeHtml(roleInfo.label)}</span>
-              </span>
-              ${
-                rootFlag
-                  ? `<span class="hp-badge hp-badge-crimson">${iconHtml(
-                      'crown',
-                      'hp-icon hp-icon-sm'
-                    )}<span>المؤسس</span></span>`
-                  : ''
-              }
-            </div>
+      <section class="hp-card glass-surface-strong" style="text-align:center;align-items:center;padding:28px 18px;display:flex;flex-direction:column;gap:12px;">
+        <span style="width:58px;height:58px;border-radius:20px;background:var(--hp-rose-50);color:var(--hp-crimson);display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(225,29,72,0.18);">
+          ${iconHtml(routeIcon, 'hp-icon hp-icon-lg')}
+        </span>
 
-            <h1 style="font-size:1.24rem;font-weight:800;">
-              ${
-                isFutureRoute
-                  ? `قسم «${escapeHtml(routeDef.title)}» قيد التجهيز في المرحلة ${routeDef.phase || ACTIVE_BUILT_PHASE + 1}`
-                  : `أهلاً ${escapeHtml(staff.displayName || user.displayName || 'بك')} في استوديو حجرية برس`
-              }
-            </h1>
+        <span class="hp-badge hp-badge-crimson">
+          ${iconHtml('clock', 'hp-icon hp-icon-sm')}
+          <span>مجدول في المرحلة ${escapeHtml(String(targetPhase))}</span>
+        </span>
 
-            <p style="margin-top:6px;font-size:0.88rem;color:var(--hp-ink-secondary);">
-              استوديو النشر السريع «الدفتر الأبيض» وشاشة المنشورات وغرفة المراجعة جاهزان للعمل الآن.
-            </p>
-          </div>
+        <h1 style="font-size:1.18rem;font-weight:800;">
+          قسم «${escapeHtml(routeDef?.title || 'القسم المطلوب')}» قيد التجهيز
+        </h1>
 
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-hub-action="open-notebook">
-              ${iconHtml('pen-tool', 'hp-icon hp-icon-sm')}
-              <span>كتابة خبر جديد</span>
-            </button>
-            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-hub-action="open-posts">
-              ${iconHtml('newspaper', 'hp-icon hp-icon-sm')}
-              <span>المنشورات والمراجعة</span>
-            </button>
-          </div>
-        </div>
+        <p style="font-size:0.86rem;color:var(--hp-ink-secondary);max-width:420px;line-height:1.6;">
+          سيتم تفعيل هذا القسم بالكامل ضمن خارطة البناء المتسلسلة دون المساس بالأقسام الجاهزة حالياً.
+        </p>
 
-        <div class="hp-section-grid">
-          <div class="hp-stat-tile">
-            <span class="hp-stat-label">حالة الجلسة</span>
-            <span class="hp-stat-value" style="color:var(--hp-success);">جهاز موثوق — دخول مباشر</span>
-          </div>
-          <div class="hp-stat-tile">
-            <span class="hp-stat-label">الصلاحيات المفعّلة</span>
-            <span class="hp-stat-value">${activePermsCount} / ${PERMISSION_KEYS.length} صلاحية</span>
-          </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px;">
+          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-hub-route="dashboard">
+            ${iconHtml('home', 'hp-icon hp-icon-sm')}
+            <span>غرفة الأخبار</span>
+          </button>
+          <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-hub-route="notebook">
+            ${iconHtml('pen-tool', 'hp-icon hp-icon-sm')}
+            <span>كتابة خبر</span>
+          </button>
+          <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-hub-route="posts">
+            ${iconHtml('newspaper', 'hp-icon hp-icon-sm')}
+            <span>المنشورات</span>
+          </button>
         </div>
       </section>
-
-      ${
-        devMode
-          ? `
-            <details class="hp-card glass-surface-strong" style="padding:14px 16px;">
-              <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:800;font-size:0.9rem;">
-                <span style="display:inline-flex;align-items:center;gap:8px;color:var(--hp-ink-secondary);">
-                  ${iconHtml('wrench', 'hp-icon hp-icon-sm')}
-                  <span>أدوات المطور اليدوية (اختيارية)</span>
-                </span>
-                ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
-              </summary>
-
-              <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--hp-divider);padding-top:12px;">
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-hub-action="check-bridge">
-                    ${iconHtml('activity', 'hp-icon hp-icon-sm')}
-                    <span>فحص الجسر يدوياً</span>
-                  </button>
-                  <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-hub-action="sync-cors">
-                    ${iconHtml('refresh-cw', 'hp-icon hp-icon-sm')}
-                    <span>مزامنة CORS</span>
-                  </button>
-                  <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-hub-action="open-diag">
-                    ${iconHtml('stethoscope', 'hp-icon hp-icon-sm')}
-                    <span>الفاحص الجراحي</span>
-                  </button>
-                  <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-hub-action="generate-vapid">
-                    ${iconHtml('key-round', 'hp-icon hp-icon-sm')}
-                    <span>توليد VAPID</span>
-                  </button>
-                </div>
-                <div id="hub-dev-output"></div>
-              </div>
-            </details>
-          `
-          : ''
-      }
     </div>
   `;
 
   renderIcons(container);
 
-  const devOutput = container.querySelector('#hub-dev-output');
-
   const onViewClick = async (event) => {
     const btn =
-      event.target instanceof Element ? event.target.closest('[data-hub-action]') : null;
+      event.target instanceof Element ? event.target.closest('[data-hub-route]') : null;
     if (!(btn instanceof HTMLButtonElement)) return;
-
-    const action = btn.getAttribute('data-hub-action');
-
-    if (action === 'open-notebook') {
-      await navigateTo('notebook');
-      return;
-    }
-
-    if (action === 'open-posts') {
-      await navigateTo('posts');
-      return;
-    }
-
-    if (action === 'open-diag') {
-      openDiagnostics();
-      return;
-    }
-
-    if (action === 'check-bridge') {
-      setButtonBusy(btn, true, 'جارٍ الفحص...');
-      try {
-        const health = await checkBridgeHealth({ timeoutMs: 10000 });
-        if (disposed) return;
-        const checks = health?.checks || {};
-        if (devOutput) {
-          devOutput.innerHTML = `
-            <div class="login-alert login-alert-info" style="margin-bottom:0;">
-              ${iconHtml('check-circle-2', 'hp-icon')}
-              <span>الجسر السحابي متصل (v${escapeHtml(health?.version || '1.0.0')}) — R2: ${
-            checks.r2BucketBound ? 'مربوط' : 'لا'
-          } | VAPID: ${checks.vapidConfigured ? 'جاهز' : 'لا'}</span>
-            </div>
-          `;
-          renderIcons(devOutput);
-        }
-      } catch (err) {
-        if (!disposed) {
-          showToast(err?.message || 'تعذّر الاتصال بالجسر السحابي.', { type: 'error' });
-        }
-      } finally {
-        if (!disposed) setButtonBusy(btn, false);
-      }
-      return;
-    }
-
-    if (action === 'sync-cors') {
-      setButtonBusy(btn, true, 'جارٍ المزامنة...');
-      try {
-        const res = await refreshBridgeCors();
-        if (!disposed) {
-          showToast(`تمت مزامنة ${Number(res?.count || 0)} نطاقات في الجسر السحابي.`, {
-            type: 'success',
-          });
-        }
-      } catch (err) {
-        if (!disposed) showToast(err?.message || 'تعذّرت مزامنة CORS.', { type: 'error' });
-      } finally {
-        if (!disposed) setButtonBusy(btn, false);
-      }
-      return;
-    }
-
-    if (action === 'generate-vapid') {
-      const ok = await confirmModal({
-        title: 'توليد مفاتيح VAPID جديدة',
-        icon: 'key-round',
-        tone: 'warning',
-        message: 'سيتطلب ذلك تحديث المفاتيح داخل Cloudflare. هل تريد المتابعة؟',
-        confirmText: 'توليد',
-        cancelText: 'إلغاء',
-      });
-      if (!ok || disposed) return;
-
-      setButtonBusy(btn, true, 'جارٍ التوليد...');
-      try {
-        const keys = await generateVapidKeysOnBridge();
-        if (disposed || !devOutput) return;
-        devOutput.innerHTML = `
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-copy-v="pub">نسخ VAPID_PUBLIC_KEY</button>
-            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-copy-v="priv">نسخ VAPID_PRIVATE_KEY</button>
-          </div>
-        `;
-        devOutput
-          .querySelector('[data-copy-v="pub"]')
-          ?.addEventListener('click', () => copyToClipboard(keys.vapidPublicKey, 'تم نسخ المفتاح العام.'));
-        devOutput
-          .querySelector('[data-copy-v="priv"]')
-          ?.addEventListener('click', () => copyToClipboard(keys.vapidPrivateKey, 'تم نسخ المفتاح الخاص.'));
-      } catch (err) {
-        if (!disposed) showToast(err?.message || 'تعذّر توليد المفاتيح.', { type: 'error' });
-      } finally {
-        if (!disposed) setButtonBusy(btn, false);
-      }
-    }
+    const target = btn.getAttribute('data-hub-route');
+    if (target) await navigateTo(target);
   };
 
   container.addEventListener('click', onViewClick);
 
   return () => {
-    disposed = true;
     container.removeEventListener('click', onViewClick);
   };
 }
@@ -771,6 +600,11 @@ function renderPhaseHubView(container, routeDef) {
 // =============================================================================
 
 function renderIsolatedRouteError(container, routeDef, importError) {
+  const isOnDashboard = routeDef?.id === 'dashboard';
+  const fallbackTarget = isOnDashboard ? 'posts' : 'dashboard';
+  const fallbackLabel = isOnDashboard ? 'المنشورات' : 'غرفة الأخبار';
+  const fallbackIcon = isOnDashboard ? 'newspaper' : 'home';
+
   container.innerHTML = `
     <div class="hp-error-panel glass-surface-strong" role="alert">
       <span class="hp-badge hp-badge-danger">
@@ -787,9 +621,9 @@ function renderIsolatedRouteError(container, routeDef, importError) {
           ${iconHtml('refresh-cw', 'hp-icon')}
           <span>إعادة المحاولة</span>
         </button>
-        <button type="button" class="hp-btn hp-btn-ghost" data-route-err="posts">
-          ${iconHtml('newspaper', 'hp-icon')}
-          <span>المنشورات</span>
+        <button type="button" class="hp-btn hp-btn-ghost" data-route-err="fallback">
+          ${iconHtml(fallbackIcon, 'hp-icon')}
+          <span>${fallbackLabel}</span>
         </button>
       </div>
     </div>
@@ -805,8 +639,8 @@ function renderIsolatedRouteError(container, routeDef, importError) {
     const action = btn.getAttribute('data-route-err');
     if (action === 'retry') {
       renderCurrentRoute({ forceReload: true, retryBust: true });
-    } else if (action === 'posts') {
-      navigateTo('posts');
+    } else if (action === 'fallback') {
+      navigateTo(fallbackTarget);
     }
   };
 
