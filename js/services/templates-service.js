@@ -1,8 +1,8 @@
 // =============================================================================
 // خدمة محرك القوالب ومونتاج الصور عالي الدقة — استوديو حجرية برس
 // حزمة القوالب المثبّتة + دمج قوالب Firestore + عقد JSON لاستيراد أكواد Gemini
-// شارة عاجل فخمة وبارزة + هوية «حجرية برس» النقية (بدون أي إشارة لهوية أخرى)
-// رسم حي على Canvas + تحكم كامل بالنص والصورة والإطار والخطوط + تحميل ومشاركة فورية
+// يدعم: طبقة شعار الموقع المستقل + عناوين متعددة بمواضع حرة X/Y + مقاسات متعددة
+// شارة عاجل فخمة وبارزة + هوية «حجرية برس» النقية — رسم حي على Canvas وتحميل ومشاركة
 // =============================================================================
 
 import { COLLECTIONS, ORG_INFO } from '../config/constants.js';
@@ -24,22 +24,29 @@ import { getState } from '../core/state.js';
 const TEMPLATES_COLLECTION = COLLECTIONS?.TEMPLATES || 'templates';
 const USER_PINNED_TPL_KEY = 'hp_user_pinned_templates_v1';
 
-// ذاكرة مؤقتة خفيفة للصور المفكوكة لتسريع السحب والتعديل الحي على شاشة الهاتف
+// ذاكرة مؤقتة خفيفة للصور والشعارات المفكوكة لتسريع السحب المباشر على شاشة الهاتف
 const decodedImageCache = new Map();
-const MAX_IMAGE_CACHE_SIZE = 16;
+const MAX_IMAGE_CACHE_SIZE = 20;
 
 // =============================================================================
-// 1. مواصفة الكود الخارجي القياسية (عقد JSON لإنشاء قوالب عبر Gemini)
+// 1. مقاسات التصميم القياسية ومواصفة الكود الخارجي (عقد JSON لقوالب Gemini)
 // =============================================================================
 
-export const TEMPLATE_SCHEMA_VERSION = '1.1';
+export const TEMPLATE_SCHEMA_VERSION = '1.2';
+
+export const CANVAS_SIZE_PRESETS = Object.freeze([
+  { id: 'square', label: 'مربع 1:1', width: 1080, height: 1080 },
+  { id: 'portrait', label: 'بورتريه 4:5', width: 1080, height: 1350 },
+  { id: 'story', label: 'ستوري 9:16', width: 1080, height: 1920 },
+  { id: 'wide', label: 'عريض 16:9', width: 1600, height: 900 },
+]);
 
 /**
  * نص الأمر الجاهز للنسخ وإرساله إلى Gemini عند الرغبة في توليد كود قالب جديد للاستوديو.
  */
 export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب إخباري لاستوديو «حجرية برس» بصيغة JSON صالحة فقط (بدون أي شرح خارج كود JSON) وفق هذا العقد القياسي تماماً:
 {
-  "schemaVersion": "1.1",
+  "schemaVersion": "1.2",
   "name": "اسم القالب المختصر بالعربية",
   "category": "عاجل | بطاقة | تقرير | ميداني | بيان | إنفوجرافيك",
   "tags": ["عاجل", "الحجرية", "تصميم"],
@@ -93,6 +100,14 @@ export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب 
     "yOffset": 30,
     "fontSize": 28
   },
+  "logo": {
+    "visible": false,
+    "x": 0.12,
+    "y": 0.1,
+    "size": 112,
+    "opacity": 100,
+    "shape": "rounded | circle | none"
+  },
   "brandBar": {
     "visible": true,
     "position": "bottom | top",
@@ -137,7 +152,7 @@ export function getAvailableTemplateFonts() {
 export const BUILTIN_TEMPLATES = Object.freeze([
   {
     id: 'tpl-breaking-crimson',
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     source: 'builtin',
     name: 'عاجل — قرمزي',
     category: 'عاجل',
@@ -193,6 +208,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       yOffset: 28,
       fontSize: 28,
     },
+    logo: {
+      visible: false,
+      x: 0.11,
+      y: 0.1,
+      size: 108,
+      opacity: 100,
+      shape: 'rounded',
+    },
     brandBar: {
       visible: true,
       position: 'bottom',
@@ -201,7 +224,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-quote-portrait',
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     source: 'builtin',
     name: 'بطاقة تصريح',
     category: 'بطاقة',
@@ -257,6 +280,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       yOffset: 28,
       fontSize: 28,
     },
+    logo: {
+      visible: false,
+      x: 0.11,
+      y: 0.09,
+      size: 98,
+      opacity: 100,
+      shape: 'circle',
+    },
     brandBar: {
       visible: true,
       position: 'bottom',
@@ -265,7 +296,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-report-feature',
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     source: 'builtin',
     name: 'غلاف تقرير خاص',
     category: 'تقرير',
@@ -321,6 +352,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       yOffset: 24,
       fontSize: 26,
     },
+    logo: {
+      visible: false,
+      x: 0.12,
+      y: 0.11,
+      size: 100,
+      opacity: 100,
+      shape: 'rounded',
+    },
     brandBar: {
       visible: true,
       position: 'bottom',
@@ -329,7 +368,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-field-pulse',
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     source: 'builtin',
     name: 'نبض الميدان',
     category: 'ميداني',
@@ -385,6 +424,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       yOffset: 26,
       fontSize: 26,
     },
+    logo: {
+      visible: false,
+      x: 0.14,
+      y: 0.13,
+      size: 102,
+      opacity: 100,
+      shape: 'rounded',
+    },
     brandBar: {
       visible: true,
       position: 'bottom',
@@ -393,7 +440,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-official-statement',
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     source: 'builtin',
     name: 'بيان وتنويه',
     category: 'بيان',
@@ -449,6 +496,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       yOffset: 36,
       fontSize: 28,
     },
+    logo: {
+      visible: false,
+      x: 0.11,
+      y: 0.09,
+      size: 104,
+      opacity: 100,
+      shape: 'none',
+    },
     brandBar: {
       visible: true,
       position: 'bottom',
@@ -457,7 +512,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-stat-highlight',
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     source: 'builtin',
     name: 'إنفوجرافيك رقمي',
     category: 'إنفوجرافيك',
@@ -512,6 +567,14 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       defaultText: 'رصد اقتصادي وميداني',
       yOffset: 34,
       fontSize: 28,
+    },
+    logo: {
+      visible: false,
+      x: 0.11,
+      y: 0.09,
+      size: 104,
+      opacity: 100,
+      shape: 'rounded',
     },
     brandBar: {
       visible: true,
@@ -601,10 +664,12 @@ export function validateAndNormalizeTemplateJson(input) {
   const badge = obj.badge && typeof obj.badge === 'object' ? obj.badge : {};
   const headline = obj.headline && typeof obj.headline === 'object' ? obj.headline : {};
   const subtitle = obj.subtitle && typeof obj.subtitle === 'object' ? obj.subtitle : {};
+  const logo = obj.logo && typeof obj.logo === 'object' ? obj.logo : {};
   const brandBar = obj.brandBar && typeof obj.brandBar === 'object' ? obj.brandBar : {};
 
   const allowedPhotoModes = new Set(['full', 'top-card', 'circle', 'framed', 'none']);
   const allowedAlign = new Set(['right', 'center', 'left']);
+  const allowedLogoShapes = new Set(['none', 'rounded', 'circle']);
 
   return {
     id: String(obj.id || '').trim() || `tpl-custom-${Date.now().toString(36)}`,
@@ -671,6 +736,14 @@ export function validateAndNormalizeTemplateJson(input) {
       yOffset: Number.isFinite(Number(subtitle.yOffset)) ? Number(subtitle.yOffset) : 28,
       fontSize: Math.max(18, Math.min(48, Number(subtitle.fontSize) || 26)),
     },
+    logo: {
+      visible: Boolean(logo.visible),
+      x: Number.isFinite(Number(logo.x)) ? Number(logo.x) : 0.11,
+      y: Number.isFinite(Number(logo.y)) ? Number(logo.y) : 0.1,
+      size: Math.max(48, Math.min(260, Number(logo.size) || 108)),
+      opacity: Math.max(15, Math.min(100, Number(logo.opacity) || 100)),
+      shape: allowedLogoShapes.has(logo.shape) ? logo.shape : 'rounded',
+    },
     brandBar: {
       visible: brandBar.visible !== false,
       position: brandBar.position === 'top' ? 'top' : 'bottom',
@@ -718,7 +791,6 @@ export async function listStudioTemplates() {
     };
   });
 
-  // ترتيب ذكي: المثبّت من الإدارة أولاً، ثم المثبّت من المحرر، ثم البقية
   combined.sort((a, b) => {
     const scoreA = (a.adminPinned ? 2 : 0) + (a.userPinned ? 1 : 0);
     const scoreB = (b.adminPinned ? 2 : 0) + (b.userPinned ? 1 : 0);
@@ -766,7 +838,88 @@ export async function deleteCustomTemplate(templateId) {
 }
 
 // =============================================================================
-// 5. محرك الرسم الحي عالي الدقة على HTML5 Canvas (شارة عاجل فخمة + هوية نقية)
+// 5. إنشاء طبقة عنوان إضافي وحالة المحرر الافتراضية (متوافق مع الدفتر والمونتاج)
+// =============================================================================
+
+export function createExtraTitleLayer(overrides = {}) {
+  return {
+    id: String(overrides.id || `ttl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`),
+    text: String(overrides.text || 'عنوان إضافي جديد'),
+    xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
+    yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 44,
+    fontSize: Math.max(20, Math.min(92, Number(overrides.fontSize) || 38)),
+    fontFamily: String(overrides.fontFamily || 'Alexandria'),
+    color: String(overrides.color || '#ffffff'),
+    align: ['right', 'center', 'left'].includes(overrides.align) ? overrides.align : 'center',
+    bgColor: String(overrides.bgColor || 'rgba(20,12,18,0.68)'),
+    maxWidthPercent: Math.max(30, Math.min(92, Number(overrides.maxWidthPercent) || 80)),
+  };
+}
+
+function resolveDefaultPublicLogoUrl() {
+  const branding = getState().settings?.branding || {};
+  return String(
+    branding.publicLogoUrl ||
+      branding.siteLogoUrl ||
+      branding.squareLogoUrl ||
+      './assets/icons/studio-icon.svg'
+  ).trim();
+}
+
+/**
+ * استخراج الإعدادات الافتراضية القابلة للتعديل لقالب معيّن (تشمل الشعار والعناوين المتعددة).
+ */
+export function buildDefaultEditorStateForTemplate(template, { title = '', source = '' } = {}) {
+  const tpl = template || BUILTIN_TEMPLATES[0];
+  const branding = getState().settings?.branding || {};
+  const hasExplicitPublicLogo = Boolean(branding.publicLogoUrl || branding.siteLogoUrl);
+  const headlineAlign = tpl.headline?.align || 'right';
+  const defaultTextX =
+    Number.isFinite(Number(tpl.headline?.x))
+      ? Math.round(Number(tpl.headline.x) * 100)
+      : headlineAlign === 'center'
+      ? 50
+      : headlineAlign === 'left'
+      ? 8
+      : 92;
+
+  return {
+    canvasWidth: Number(tpl.width) || 1080,
+    canvasHeight: Number(tpl.height) || 1080,
+    headlineText: String(title || '').trim(),
+    badgeText: tpl.badge?.defaultText || tpl.category || 'عاجل',
+    badgeXPercent: Math.round((Number(tpl.badge?.x) || 0.92) * 100),
+    badgeYPercent: Math.round((Number(tpl.badge?.y) || 0.065) * 100),
+    subtitleText: String(source || tpl.subtitle?.defaultText || ORG_INFO.defaultAuthorName).trim(),
+    fontFamily: tpl.headline?.fontFamily || 'Alexandria',
+    fontSize: Number(tpl.headline?.fontSize) || 56,
+    textXPercent: defaultTextX,
+    textYPercent: Math.round((Number(tpl.headline?.y) || 0.62) * 100),
+    textAlign: headlineAlign,
+    textColor: tpl.theme?.textColor || '#ffffff',
+    accentColor: tpl.theme?.accent || '#d91b3e',
+    photoFrame: tpl.photo?.mode || 'full',
+    photoScale: 100,
+    photoOffsetX: 0,
+    photoOffsetY: 0,
+    overlayOpacity: Math.round((Number(tpl.photo?.overlayOpacity) || 0.72) * 100),
+    showBadge: true,
+    showBrandBar: tpl.brandBar?.visible !== false,
+    // طبقة شعار الموقع المستقل
+    showLogo: Boolean(tpl.logo?.visible || hasExplicitPublicLogo),
+    logoSrc: resolveDefaultPublicLogoUrl(),
+    logoXPercent: Math.round((Number(tpl.logo?.x) || 0.11) * 100),
+    logoYPercent: Math.round((Number(tpl.logo?.y) || 0.1) * 100),
+    logoSize: Number(tpl.logo?.size) || 108,
+    logoOpacity: Number(tpl.logo?.opacity) || 100,
+    logoShape: tpl.logo?.shape || 'rounded',
+    // طبقة العناوين الإضافية الحرة
+    extraTitles: [],
+  };
+}
+
+// =============================================================================
+// 6. محرك الرسم الحي عالي الدقة على HTML5 Canvas
 // =============================================================================
 
 function loadImageCached(src) {
@@ -799,9 +952,6 @@ function loadImageCached(src) {
   });
 }
 
-/**
- * توليد درجة أغمق أو أفتح من أي لون Hex لصناعة تدرّج فخم ومتناغم تلقائياً.
- */
 function shiftHexColor(hex, factor = 0.72) {
   const clean = String(hex || '').trim().replace(/^#/, '');
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#880d25';
@@ -826,9 +976,6 @@ function drawRoundedRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-/**
- * رسم الصورة داخل إطار مع دعم التكبير والتحريك (cover + scale + offset).
- */
 function drawPhotoCover(ctx, img, boxX, boxY, boxW, boxH, scale = 1, offsetX = 0, offsetY = 0) {
   const iw = img.naturalWidth || img.width || 1;
   const ih = img.naturalHeight || img.height || 1;
@@ -841,9 +988,17 @@ function drawPhotoCover(ctx, img, boxX, boxY, boxW, boxH, scale = 1, offsetX = 0
   ctx.drawImage(img, cx, cy, drawW, drawH);
 }
 
-/**
- * تقسيم النص العربي إلى أسطر متوازنة داخل عرض محدد مع احترام فواصل الأسطر اليدوية.
- */
+function drawPhotoContain(ctx, img, boxX, boxY, boxW, boxH) {
+  const iw = img.naturalWidth || img.width || 1;
+  const ih = img.naturalHeight || img.height || 1;
+  const ratio = Math.min(boxW / iw, boxH / ih);
+  const drawW = iw * ratio;
+  const drawH = ih * ratio;
+  const dx = boxX + (boxW - drawW) / 2;
+  const dy = boxY + (boxH - drawH) / 2;
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+}
+
 function wrapArabicLines(ctx, text, maxWidth, maxLines = 4) {
   const clean = String(text || '').trim();
   if (!clean) return [];
@@ -876,26 +1031,23 @@ function wrapArabicLines(ctx, text, maxWidth, maxLines = 4) {
   return lines.slice(0, maxLines);
 }
 
-/**
- * استخلاص اسم الهوية النظيف للعرض في شريط القالب (حجرية برس فقط دون أي هوية أخرى).
- */
+function resolveFontStack(fontId) {
+  const fontsList = getAvailableTemplateFonts();
+  const found = fontsList.find((f) => f.id === fontId) || fontsList[0];
+  return found.family;
+}
+
 function resolveCleanPublicBrandName() {
   const branding = getState().settings?.branding || {};
   const customPublic = String(branding.publicBrandName || branding.templateBrandName || '').trim();
   return customPublic || ORG_INFO.defaultAuthorName;
 }
 
-/**
- * استخلاص شعار أو جملة فرعية اختيارية لشريط القالب فقط إذا أضافتها الإدارة يدوياً.
- */
 function resolveOptionalBrandTagline() {
   const branding = getState().settings?.branding || {};
   return String(branding.templateBrandTagline || '').trim();
 }
 
-/**
- * رسم شارة فخمة وبارزة بطراز نشرات الأخبار (كبيرة ومهيبة لـ «عاجل» وأنيقة لبقية الشارات).
- */
 function drawLuxuryBadge(
   ctx,
   {
@@ -903,6 +1055,8 @@ function drawLuxuryBadge(
     H,
     tpl,
     badgeText,
+    badgeXPercent,
+    badgeYPercent,
     accent,
     badgeTextColor,
     fontFamilyStack,
@@ -914,24 +1068,35 @@ function drawLuxuryBadge(
     tpl.category === 'عاجل' ||
     /(عاجل|طارئ|هام|مباشر|الآن|فوري)/.test(badgeText);
 
+  const scaleFactor = Math.min(W, H) / 1080;
+
   ctx.save();
   ctx.direction = 'rtl';
 
-  const badgeFontSize = isBreakingStyle ? 44 : 34;
+  const badgeFontSize = Math.round((isBreakingStyle ? 44 : 34) * scaleFactor);
   ctx.font = `800 ${badgeFontSize}px ${fontFamilyStack}`;
   const textWidth = ctx.measureText(badgeText).width;
 
-  const dotSpace = isBreakingStyle ? 44 : 26;
-  const padStart = isBreakingStyle ? 34 : 28;
-  const padEnd = isBreakingStyle ? 36 : 30;
-  const minW = isBreakingStyle ? 228 : 176;
+  const dotSpace = Math.round((isBreakingStyle ? 44 : 26) * scaleFactor);
+  const padStart = Math.round((isBreakingStyle ? 34 : 28) * scaleFactor);
+  const padEnd = Math.round((isBreakingStyle ? 36 : 30) * scaleFactor);
+  const minW = Math.round((isBreakingStyle ? 228 : 176) * scaleFactor);
   const pillW = Math.min(W * 0.82, Math.max(minW, textWidth + dotSpace + padStart + padEnd));
-  const pillH = isBreakingStyle ? 82 : 66;
-  const radius = isBreakingStyle ? 22 : 18;
+  const pillH = Math.round((isBreakingStyle ? 82 : 66) * scaleFactor);
+  const radius = Math.round((isBreakingStyle ? 22 : 18) * scaleFactor);
 
-  const badgeY = Math.round(H * (Number(tpl.badge?.y) || 0.065));
+  const normY = Number.isFinite(Number(badgeYPercent))
+    ? Math.max(2, Math.min(88, Number(badgeYPercent))) / 100
+    : Number(tpl.badge?.y) || 0.065;
+  const badgeY = Math.round(H * normY);
+
   let pillX;
-  if (align === 'center') {
+  if (Number.isFinite(Number(badgeXPercent))) {
+    const xRatio = Math.max(4, Math.min(96, Number(badgeXPercent))) / 100;
+    if (align === 'center') pillX = Math.round(W * xRatio - pillW / 2);
+    else if (align === 'left') pillX = Math.round(W * xRatio);
+    else pillX = Math.round(W * xRatio - pillW);
+  } else if (align === 'center') {
     pillX = Math.round((W - pillW) / 2);
   } else if (align === 'left') {
     pillX = Math.round(W * 0.08);
@@ -939,10 +1104,8 @@ function drawLuxuryBadge(
     pillX = Math.round(W * (Number(tpl.badge?.x) || 0.92) - pillW);
   }
 
-  // ضمان بقاء الشارة داخل حدود التصميم بأمان
-  pillX = Math.max(36, Math.min(W - pillW - 36, pillX));
+  pillX = Math.max(24, Math.min(W - pillW - 24, pillX));
 
-  // 1) الظل العميق والتدرج اللوني الفخم
   const badgeGrad = ctx.createLinearGradient(pillX, badgeY, pillX + pillW, badgeY + pillH);
   badgeGrad.addColorStop(0, shiftHexColor(accent, 1.14));
   badgeGrad.addColorStop(0.52, accent);
@@ -950,14 +1113,13 @@ function drawLuxuryBadge(
 
   ctx.save();
   ctx.shadowColor = isBreakingStyle ? 'rgba(0, 0, 0, 0.42)' : 'rgba(0, 0, 0, 0.28)';
-  ctx.shadowBlur = isBreakingStyle ? 28 : 20;
-  ctx.shadowOffsetY = isBreakingStyle ? 10 : 7;
+  ctx.shadowBlur = Math.round((isBreakingStyle ? 28 : 20) * scaleFactor);
+  ctx.shadowOffsetY = Math.round((isBreakingStyle ? 10 : 7) * scaleFactor);
   drawRoundedRectPath(ctx, pillX, badgeY, pillW, pillH, radius);
   ctx.fillStyle = badgeGrad;
   ctx.fill();
   ctx.restore();
 
-  // 2) لمعة زجاجية علوية ناعمة داخل الشارة (Glass Specular Highlight)
   ctx.save();
   drawRoundedRectPath(ctx, pillX, badgeY, pillW, pillH, radius);
   ctx.clip();
@@ -967,14 +1129,13 @@ function drawLuxuryBadge(
   ctx.fillStyle = glossGrad;
   ctx.fillRect(pillX, badgeY, pillW, pillH * 0.55);
 
-  // شريط زخرفي جانبي مشرق على الحافة اليمنى لإبراز طابع «عاجل»
   if (isBreakingStyle) {
+    const sideBarW = Math.max(6, Math.round(9 * scaleFactor));
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.fillRect(pillX + pillW - 9, badgeY, 9, pillH);
+    ctx.fillRect(pillX + pillW - sideBarW, badgeY, sideBarW, pillH);
   }
   ctx.restore();
 
-  // 3) إطار خارجي رفيع حاد يزيد الفخامة
   ctx.save();
   drawRoundedRectPath(ctx, pillX, badgeY, pillW, pillH, radius);
   ctx.lineWidth = isBreakingStyle ? 2.5 : 1.8;
@@ -982,35 +1143,32 @@ function drawLuxuryBadge(
   ctx.stroke();
   ctx.restore();
 
-  // 4) نقطة النبض المضيئة على يمين النص + نص الشارة البارز
   const centerY = badgeY + pillH / 2;
-  const dotX = pillX + pillW - (isBreakingStyle ? 34 : 26);
+  const dotX = pillX + pillW - Math.round((isBreakingStyle ? 34 : 26) * scaleFactor);
 
   if (isBreakingStyle) {
-    // هالة نبض مزدوجة بيضاء
     ctx.beginPath();
-    ctx.arc(dotX, centerY, 15, 0, Math.PI * 2);
+    ctx.arc(dotX, centerY, 15 * scaleFactor, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(dotX, centerY, 10, 0, Math.PI * 2);
+    ctx.arc(dotX, centerY, 10 * scaleFactor, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(dotX, centerY, 6, 0, Math.PI * 2);
+    ctx.arc(dotX, centerY, 6 * scaleFactor, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
   } else {
     ctx.beginPath();
-    ctx.arc(dotX, centerY, 5.5, 0, Math.PI * 2);
+    ctx.arc(dotX, centerY, 5.5 * scaleFactor, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
     ctx.fill();
   }
 
-  // نص الشارة بوضوح عالٍ وظل خفيف
-  const textAreaRight = dotX - (isBreakingStyle ? 22 : 16);
+  const textAreaRight = dotX - Math.round((isBreakingStyle ? 22 : 16) * scaleFactor);
   const textAreaLeft = pillX + padEnd * 0.65;
   const textCenterX = (textAreaLeft + textAreaRight) / 2;
   const maxInnerTextW = Math.max(80, textAreaRight - textAreaLeft);
@@ -1029,39 +1187,155 @@ function drawLuxuryBadge(
 }
 
 /**
- * استخراج الإعدادات الافتراضية القابلة للتعديل لقالب معيّن (لربط أزرار وشرائط المونتاج).
+ * رسم طبقة شعار الموقع المستقل بموضع وحجم وشفافية وإطار قابل للتخصيص الكامل.
  */
-export function buildDefaultEditorStateForTemplate(template, { title = '', source = '' } = {}) {
-  const tpl = template || BUILTIN_TEMPLATES[0];
-  return {
-    headlineText: String(title || '').trim(),
-    badgeText: tpl.badge?.defaultText || tpl.category || 'عاجل',
-    subtitleText: String(source || tpl.subtitle?.defaultText || ORG_INFO.defaultAuthorName).trim(),
-    fontFamily: tpl.headline?.fontFamily || 'Alexandria',
-    fontSize: Number(tpl.headline?.fontSize) || 56,
-    textYPercent: Math.round((Number(tpl.headline?.y) || 0.62) * 100),
-    textAlign: tpl.headline?.align || 'right',
-    textColor: tpl.theme?.textColor || '#ffffff',
-    accentColor: tpl.theme?.accent || '#d91b3e',
-    photoFrame: tpl.photo?.mode || 'full',
-    photoScale: 100,
-    photoOffsetX: 0,
-    photoOffsetY: 0,
-    overlayOpacity: Math.round((Number(tpl.photo?.overlayOpacity) || 0.72) * 100),
-    showBadge: true,
-    showBrandBar: tpl.brandBar?.visible !== false,
-  };
+async function drawSiteLogoLayer(ctx, { W, H, editorState }) {
+  if (!editorState.showLogo) return;
+  const logoUrl = String(editorState.logoSrc || resolveDefaultPublicLogoUrl()).trim();
+  if (!logoUrl) return;
+
+  const logoImg = await loadImageCached(logoUrl);
+  if (!logoImg) return;
+
+  const scaleFactor = Math.min(W, H) / 1080;
+  const size = Math.round(
+    Math.max(44, Math.min(280, Number(editorState.logoSize) || 108)) * scaleFactor
+  );
+  const xRatio = Math.max(4, Math.min(96, Number(editorState.logoXPercent ?? 11))) / 100;
+  const yRatio = Math.max(4, Math.min(96, Number(editorState.logoYPercent ?? 10))) / 100;
+  const opacity = Math.max(0.15, Math.min(1, (Number(editorState.logoOpacity ?? 100)) / 100));
+  const shape = editorState.logoShape || 'rounded';
+
+  const cx = Math.round(W * xRatio);
+  const cy = Math.round(H * yRatio);
+  const boxX = Math.round(cx - size / 2);
+  const boxY = Math.round(cy - size / 2);
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+
+  if (shape === 'circle' || shape === 'rounded') {
+    const pad = Math.round(size * 0.12);
+    const outerX = boxX - pad;
+    const outerY = boxY - pad;
+    const outerSize = size + pad * 2;
+    const rad = shape === 'circle' ? outerSize / 2 : Math.round(outerSize * 0.24);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 6;
+    drawRoundedRectPath(ctx, outerX, outerY, outerSize, outerSize, rad);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    drawRoundedRectPath(ctx, outerX, outerY, outerSize, outerSize, rad);
+    ctx.clip();
+    drawPhotoContain(ctx, logoImg, boxX, boxY, size, size);
+    ctx.restore();
+  } else {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    drawPhotoContain(ctx, logoImg, boxX, boxY, size, size);
+  }
+
+  ctx.restore();
 }
 
 /**
- * رسم القالب الكامل بدقة عالية على عنصر Canvas مع تطبيق جميع تعديلات الصحفي لحظياً.
+ * رسم طبقة العناوين الإضافية الحرة (يمكن إضافة عدة عناوين وتحديد موقع كل عنوان بدقة).
+ */
+function drawExtraTitleLayers(ctx, { W, H, extraTitles = [] }) {
+  if (!Array.isArray(extraTitles) || extraTitles.length === 0) return;
+  const scaleFactor = Math.min(W, H) / 1080;
+
+  for (const rawItem of extraTitles) {
+    const text = String(rawItem?.text || '').trim();
+    if (!text) continue;
+
+    const fontSize = Math.round(
+      Math.max(18, Math.min(96, Number(rawItem.fontSize) || 38)) * scaleFactor
+    );
+    const lineH = Math.round(fontSize * 1.38);
+    const fontStack = resolveFontStack(rawItem.fontFamily || 'Alexandria');
+    const align = ['right', 'center', 'left'].includes(rawItem.align) ? rawItem.align : 'center';
+    const xRatio = Math.max(4, Math.min(96, Number(rawItem.xPercent ?? 50))) / 100;
+    const yRatio = Math.max(4, Math.min(94, Number(rawItem.yPercent ?? 44))) / 100;
+    const maxW = Math.round(
+      W * (Math.max(28, Math.min(92, Number(rawItem.maxWidthPercent) || 80)) / 100)
+    );
+    const anchorX = Math.round(W * xRatio);
+    const anchorY = Math.round(H * yRatio);
+    const color = String(rawItem.color || '#ffffff');
+    const bgColor = String(rawItem.bgColor || 'none');
+
+    ctx.save();
+    ctx.direction = 'rtl';
+    ctx.font = `800 ${fontSize}px ${fontStack}`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'top';
+
+    const lines = wrapArabicLines(ctx, text, maxW, 4);
+    if (lines.length === 0) {
+      ctx.restore();
+      continue;
+    }
+
+    // رسم خلفية كبسولية أنيقة للعنوان الإضافي إذا تم اختيار لون خلفية
+    if (bgColor && bgColor !== 'none' && bgColor !== 'transparent') {
+      let maxMeasured = 0;
+      for (const ln of lines) {
+        maxMeasured = Math.max(maxMeasured, ctx.measureText(ln).width);
+      }
+      const padX = Math.round(22 * scaleFactor);
+      const padY = Math.round(12 * scaleFactor);
+      const boxW = Math.min(W - 36, maxMeasured + padX * 2);
+      const boxH = lines.length * lineH + padY * 2 - Math.round(fontSize * 0.16);
+
+      let boxX;
+      if (align === 'center') boxX = Math.round(anchorX - boxW / 2);
+      else if (align === 'left') boxX = Math.round(anchorX - padX);
+      else boxX = Math.round(anchorX - boxW + padX);
+
+      const boxY = Math.round(anchorY - padY);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 4;
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, Math.round(16 * scaleFactor));
+      ctx.fillStyle = bgColor;
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 3;
+    }
+
+    ctx.fillStyle = color;
+    for (let i = 0; i < lines.length; i += 1) {
+      ctx.fillText(lines[i], anchorX, anchorY + i * lineH, maxW);
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * رسم القالب الكامل بدقة عالية على Canvas مع تطبيق جميع الطبقات وتعديلات المصمم لحظياً.
  */
 export async function renderTemplateToCanvas(canvas, template, editorState = {}, photoSrc = '') {
   if (!(canvas instanceof HTMLCanvasElement)) return;
 
   const tpl = template || BUILTIN_TEMPLATES[0];
-  const W = Number(tpl.width) || 1080;
-  const H = Number(tpl.height) || 1080;
+  const W = Math.max(480, Math.min(2400, Number(editorState.canvasWidth || tpl.width) || 1080));
+  const H = Math.max(480, Math.min(2400, Number(editorState.canvasHeight || tpl.height) || 1080));
 
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
@@ -1069,6 +1343,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  const scaleFactor = Math.min(W, H) / 1080;
   const theme = tpl.theme || {};
   const accent = editorState.accentColor || theme.accent || '#d91b3e';
   const textColor = editorState.textColor || theme.textColor || '#ffffff';
@@ -1086,7 +1361,6 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // هالة ضوئية زخرفية خفيفة عند غياب الصورة أو في القوالب النهارية
   ctx.save();
   const orbGrad = ctx.createRadialGradient(W * 0.16, H * 0.14, 10, W * 0.16, H * 0.14, W * 0.52);
   orbGrad.addColorStop(0, `${accent}2b`);
@@ -1104,7 +1378,8 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   let photoBox = { x: 0, y: 0, w: W, h: H, radius: 0, isCircle: false, borderWidth: 0 };
 
   if (frameMode === 'circle') {
-    const size = Math.round(W * (tpl.photo?.mode === 'circle' ? tpl.photo.w || 0.32 : 0.32));
+    const baseSide = Math.min(W, H);
+    const size = Math.round(baseSide * (tpl.photo?.mode === 'circle' ? tpl.photo.w || 0.32 : 0.32));
     const cx = Math.round(W * (tpl.photo?.mode === 'circle' ? tpl.photo.x || 0.5 : 0.5));
     const cy = Math.round(H * (tpl.photo?.mode === 'circle' ? tpl.photo.y || 0.22 : 0.22));
     photoBox = {
@@ -1122,7 +1397,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       y: Math.round(H * 0.045),
       w: Math.round(W * 0.9),
       h: Math.round(H * 0.46),
-      radius: 34,
+      radius: Math.round(34 * scaleFactor),
       isCircle: false,
       borderWidth: 2,
     };
@@ -1132,7 +1407,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       y: Math.round(H * 0.05),
       w: Math.round(W * 0.9),
       h: Math.round(H * 0.9),
-      radius: 40,
+      radius: Math.round(40 * scaleFactor),
       isCircle: false,
       borderWidth: 4,
     };
@@ -1217,11 +1492,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   }
 
   // 3) رسم الشارة الفخمة البارزة (عاجل / تصريح / تقرير / حسب التخصيص)
-  const fontsList = getAvailableTemplateFonts();
-  const selectedFontObj =
-    fontsList.find((f) => f.id === editorState.fontFamily) || fontsList[0];
-  const fontFamilyStack = selectedFontObj.family;
-
+  const fontFamilyStack = resolveFontStack(editorState.fontFamily || tpl.headline?.fontFamily);
   const showBadge = editorState.showBadge !== false;
   const badgeText = String(editorState.badgeText || '').trim();
   const textAlign = editorState.textAlign || tpl.headline?.align || 'right';
@@ -1232,6 +1503,8 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       H,
       tpl,
       badgeText,
+      badgeXPercent: editorState.badgeXPercent,
+      badgeYPercent: editorState.badgeYPercent,
       accent,
       badgeTextColor: theme.badgeText || '#ffffff',
       fontFamilyStack,
@@ -1239,13 +1512,30 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     });
   }
 
-  // 4) رسم العنوان الرئيسي بتحكم كامل (الموضع، الحجم، المحاذاة، الخط، واللون)
+  // 4) رسم العنوان الرئيسي بتحكم كامل (الموضع الأفقي والعمودي X/Y، الحجم، المحاذاة، الخط، اللون)
   const headlineText =
     String(editorState.headlineText || '').trim() || 'اكتب عنوان الخبر ليظهر هنا مباشرة';
-  const fontSize = Math.max(26, Math.min(96, Number(editorState.fontSize) || 56));
+  const fontSize = Math.round(
+    Math.max(24, Math.min(104, Number(editorState.fontSize) || 56)) * scaleFactor
+  );
   const lineHeightPx = Math.round(fontSize * (Number(tpl.headline?.lineHeight) || 1.38));
   const maxTextW = Math.round(W * (Number(tpl.headline?.maxWidth) || 0.84));
-  const startY = Math.round((Math.max(12, Math.min(84, Number(editorState.textYPercent) || 62)) / 100) * H);
+  const startY = Math.round(
+    (Math.max(8, Math.min(86, Number(editorState.textYPercent ?? 62))) / 100) * H
+  );
+
+  let anchorX;
+  if (Number.isFinite(Number(editorState.textXPercent))) {
+    anchorX = Math.round(
+      (Math.max(6, Math.min(94, Number(editorState.textXPercent))) / 100) * W
+    );
+  } else if (textAlign === 'center') {
+    anchorX = W / 2;
+  } else if (textAlign === 'left') {
+    anchorX = W * 0.08;
+  } else {
+    anchorX = W * 0.92;
+  }
 
   ctx.save();
   ctx.direction = 'rtl';
@@ -1255,15 +1545,16 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
 
   const lines = wrapArabicLines(ctx, headlineText, maxTextW, tpl.headline?.maxLines || 4);
 
-  let anchorX;
-  if (textAlign === 'center') anchorX = W / 2;
-  else if (textAlign === 'left') anchorX = W * 0.08;
-  else anchorX = W * 0.92;
-
-  // شريط قرمزي جانبي أنيق بجانب العنوان في القوالب ذات المحاذاة اليمنى
   if (tpl.headline?.accentBar && textAlign === 'right' && lines.length > 0) {
     const barH = Math.max(lineHeightPx, lines.length * lineHeightPx - 8);
-    drawRoundedRectPath(ctx, anchorX + 18, startY + 6, 10, barH, 5);
+    drawRoundedRectPath(
+      ctx,
+      Math.min(W - 18, anchorX + Math.round(16 * scaleFactor)),
+      startY + 6,
+      Math.max(7, Math.round(10 * scaleFactor)),
+      barH,
+      5
+    );
     ctx.fillStyle = accent;
     ctx.fill();
   }
@@ -1285,11 +1576,13 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   const subtitleText = String(editorState.subtitleText || '').trim();
   if (subtitleText) {
     const subY =
-      startY + Math.max(1, lines.length) * lineHeightPx + (Number(tpl.subtitle?.yOffset) || 24);
-    if (subY < H - 84) {
+      startY +
+      Math.max(1, lines.length) * lineHeightPx +
+      Math.round((Number(tpl.subtitle?.yOffset) || 24) * scaleFactor);
+    if (subY < H - Math.round(84 * scaleFactor)) {
       ctx.save();
       ctx.direction = 'rtl';
-      const subSize = Number(tpl.subtitle?.fontSize) || 26;
+      const subSize = Math.round((Number(tpl.subtitle?.fontSize) || 26) * scaleFactor);
       ctx.font = `700 ${subSize}px ${fontFamilyStack}`;
       ctx.textAlign = textAlign;
       ctx.textBaseline = 'top';
@@ -1299,7 +1592,17 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     }
   }
 
-  // 6) شريط الهوية الرسمي النقي في الأسفل («حجرية برس» فقط دون أي اسم أو رابط خارجي)
+  // 6) طبقة العناوين الإضافية المتعددة بمواضعها الحرة X/Y
+  drawExtraTitleLayers(ctx, {
+    W,
+    H,
+    extraTitles: editorState.extraTitles,
+  });
+
+  // 7) طبقة شعار الموقع المستقل
+  await drawSiteLogoLayer(ctx, { W, H, editorState });
+
+  // 8) شريط الهوية الرسمي النقي في الأسفل («حجرية برس» فقط دون أي اسم أو رابط خارجي)
   if (editorState.showBrandBar !== false) {
     const brandName = resolveCleanPublicBrandName();
     const optionalTagline = resolveOptionalBrandTagline();
@@ -1309,7 +1612,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     ctx.direction = 'rtl';
 
     if (brandStyle === 'strip') {
-      const stripH = 68;
+      const stripH = Math.round(68 * scaleFactor);
       const stripGrad = ctx.createLinearGradient(0, H - stripH, W, H);
       stripGrad.addColorStop(0, shiftHexColor(accent, 0.72));
       stripGrad.addColorStop(0.5, accent);
@@ -1317,39 +1620,38 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       ctx.fillStyle = stripGrad;
       ctx.fillRect(0, H - stripH, W, stripH);
 
-      // خط علوي رفيع أنيق يفصل الشريط عن التصميم
       ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
       ctx.fillRect(0, H - stripH, W, 2);
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = `800 28px ${fontFamilyStack}`;
+      ctx.font = `800 ${Math.round(28 * scaleFactor)}px ${fontFamilyStack}`;
       ctx.textBaseline = 'middle';
 
       if (optionalTagline) {
         ctx.textAlign = 'right';
-        ctx.fillText(brandName, W - 46, H - stripH / 2 + 1);
-        ctx.font = `700 22px ${fontFamilyStack}`;
+        ctx.fillText(brandName, W - Math.round(46 * scaleFactor), H - stripH / 2 + 1);
+        ctx.font = `700 ${Math.round(22 * scaleFactor)}px ${fontFamilyStack}`;
         ctx.textAlign = 'left';
         ctx.globalAlpha = 0.92;
-        ctx.fillText(optionalTagline, 46, H - stripH / 2 + 1);
+        ctx.fillText(optionalTagline, Math.round(46 * scaleFactor), H - stripH / 2 + 1);
       } else {
         ctx.textAlign = 'center';
         ctx.fillText(brandName, W / 2, H - stripH / 2 + 1);
       }
     } else if (brandStyle === 'pill') {
-      ctx.font = `800 25px ${fontFamilyStack}`;
+      ctx.font = `800 ${Math.round(25 * scaleFactor)}px ${fontFamilyStack}`;
       const displayLabel = optionalTagline ? `${brandName}  •  ${optionalTagline}` : brandName;
       const measuredW = ctx.measureText(displayLabel).width;
-      const pillW = Math.min(W * 0.72, Math.max(220, measuredW + 76));
-      const pillH = 52;
+      const pillW = Math.min(W * 0.72, Math.max(Math.round(220 * scaleFactor), measuredW + 76));
+      const pillH = Math.round(52 * scaleFactor);
       const pillX = (W - pillW) / 2;
-      const pillY = H - 76;
+      const pillY = H - Math.round(76 * scaleFactor);
 
       const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
       pillGrad.addColorStop(0, shiftHexColor(accent, 1.08));
       pillGrad.addColorStop(1, shiftHexColor(accent, 0.74));
 
-      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 26);
+      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
       ctx.fillStyle = pillGrad;
       ctx.fill();
 
@@ -1360,17 +1662,17 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     } else {
       ctx.fillStyle = textColor;
       ctx.globalAlpha = 0.82;
-      ctx.font = `800 24px ${fontFamilyStack}`;
+      ctx.font = `800 ${Math.round(24 * scaleFactor)}px ${fontFamilyStack}`;
       ctx.textBaseline = 'middle';
       if (optionalTagline) {
         ctx.textAlign = 'right';
-        ctx.fillText(brandName, W - 52, H - 36);
+        ctx.fillText(brandName, W - Math.round(52 * scaleFactor), H - Math.round(36 * scaleFactor));
         ctx.textAlign = 'left';
-        ctx.font = `700 21px ${fontFamilyStack}`;
-        ctx.fillText(optionalTagline, 52, H - 36);
+        ctx.font = `700 ${Math.round(21 * scaleFactor)}px ${fontFamilyStack}`;
+        ctx.fillText(optionalTagline, Math.round(52 * scaleFactor), H - Math.round(36 * scaleFactor));
       } else {
         ctx.textAlign = 'center';
-        ctx.fillText(brandName, W / 2, H - 36);
+        ctx.fillText(brandName, W / 2, H - Math.round(36 * scaleFactor));
       }
     }
 
@@ -1379,7 +1681,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
 }
 
 // =============================================================================
-// 6. أدوات التصدير: تحميل الصورة إلى الهاتف + مشاركتها عبر تطبيقات الجهاز
+// 7. أدوات التصدير: تحميل الصورة إلى الهاتف + مشاركتها عبر تطبيقات الجهاز
 // =============================================================================
 
 export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0.94 } = {}) {
@@ -1399,9 +1701,6 @@ export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0
   });
 }
 
-/**
- * تحميل الصورة المصممة مباشرة إلى ذاكرة الهاتف أو الجهاز بجودة عالية.
- */
 export async function downloadCanvasImage(canvas, baseName = 'hujariyapress-design') {
   const blob = await canvasToExportBlob(canvas, { mimeType: 'image/png', quality: 0.95 });
   const safeName = String(baseName || 'hujariyapress-design')
@@ -1424,10 +1723,6 @@ export async function downloadCanvasImage(canvas, baseName = 'hujariyapress-desi
   return { ok: true, fileName, size: blob.size };
 }
 
-/**
- * مشاركة الصورة المصممة فوراً عبر تطبيقات الهاتف (واتساب، فيسبوك، تليجرام، إلخ)
- * مع التحوّل التلقائي إلى التحميل إذا كان المتصفح لا يدعم مشاركة الملفات.
- */
 export async function shareCanvasImage(
   canvas,
   { title = 'حجرية برس', text = '', baseName = 'hujariyapress-card' } = {}
