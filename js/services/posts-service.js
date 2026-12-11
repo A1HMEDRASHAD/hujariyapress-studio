@@ -1,140 +1,144 @@
 // =============================================================================
-// خدمة إدارة المنشورات وحوكمة النشر — استوديو حجرية برس (Hujariya Press)
-// حفظ المسودات، النشر السريع، الجدولة، المراجعة الإلزامية، وسرية اسم الكاتب
+// خدمة المنشورات وغرفة المراجعة التحريرية — استوديو حجرية برس
+// حفظ ونشر وجدولة + مزامنة لحظية + عزل صامت + قرارات المراجعة وحوكمة الصلاحيات
 // =============================================================================
 
 import {
   AUTHOR_VISIBILITY,
   COLLECTIONS,
+  DEFAULT_SECTIONS,
   ORG_INFO,
   POST_STATUSES,
   YEMEN_GOVERNORATES,
 } from '../config/constants.js';
+import * as fb from '../config/firebase-config.js';
 import {
-  Timestamp,
-  addDoc,
-  collection,
-  db,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from '../config/firebase-config.js';
-import {
-  canViewAllPosts,
   getState,
   hasPermission,
+  isActiveStaff,
   isAdmin,
+  isDeveloper,
   isForceReviewActive,
+  updateSection,
 } from '../core/state.js';
 import { escapeAttr, escapeHtml, normalizeToDate } from '../core/ui.js';
 
-const GOVERNORATE_MAP = new Map(YEMEN_GOVERNORATES.map((g) => [g.id, g.name]));
+const POSTS_COLLECTION = COLLECTIONS?.POSTS || 'posts';
+const ARCHIVED_STATUS = POST_STATUSES?.ARCHIVED || 'archived';
 
 // =============================================================================
-// 1. أدوات النصوص، الإحصائيات، الرابط اللطيف، والتنسيق الآمن (bodyHtml)
+// 1. أدوات النصوص، الوسوم، الروابط اللطيفة، وتحويل المتن إلى HTML آمن
 // =============================================================================
 
-/**
- * توليد رابط لطيف (Slug) مقروء وفريد يدعم العربية واللاتينية.
- */
-export function generatePostSlug(title) {
+export function normalizeTags(rawTags) {
+  let list = [];
+  if (Array.isArray(rawTags)) {
+    list = rawTags;
+  } else if (typeof rawTags === 'string') {
+    list = rawTags.split(/[,،\n]+/);
+  }
+
+  const seen = new Set();
+  const clean = [];
+
+  for (const item of list) {
+    const val = String(item || '')
+      .replace(/^#+/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 36);
+    if (!val) continue;
+    const key = val.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    clean.push(val);
+    if (clean.length >= 12) break;
+  }
+
+  return clean;
+}
+
+export function buildArabicSlug(title = '', fallbackId = '') {
   const base = String(title || '')
     .trim()
     .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670]/g, '') // إزالة التشكيل
-    .replace(/[^a-z0-9\u0600-\u06FF\s-]+/g, '')
+    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[^\u0600-\u06FFa-z0-9\s-]+/g, ' ')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
-    .slice(0, 68);
+    .slice(0, 72);
 
-  const suffix = Date.now().toString(36).slice(-5);
-  return base ? `${base}-${suffix}` : `post-${suffix}`;
+  if (base) return base;
+  return `news-${String(fallbackId || Date.now().toString(36)).slice(0, 12)}`;
 }
 
-/**
- * حساب عدد الكلمات والأحرف ووقت القراءة التقديري بالعربية.
- */
-export function calculateReadingStats(title = '', lead = '', body = '') {
-  const combined = `${title || ''} ${lead || ''} ${body || ''}`
+export function stripMarkdownToPlainText(markdown = '') {
+  return String(markdown || '')
     .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
-    .replace(/[#>*_`~-]/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^[-*+]\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function buildPostExcerpt(lead = '', body = '', maxChars = 220) {
+  const cleanLead = stripMarkdownToPlainText(lead);
+  if (cleanLead) return cleanLead.slice(0, maxChars);
+
+  const plainBody = stripMarkdownToPlainText(body);
+  if (!plainBody) return '';
+  if (plainBody.length <= maxChars) return plainBody;
+  return `${plainBody.slice(0, maxChars).replace(/\s+\S*$/, '')}...`;
+}
+
+export function calculateReadingStats(title = '', lead = '', body = '') {
+  const combined = [
+    stripMarkdownToPlainText(title),
+    stripMarkdownToPlainText(lead),
+    stripMarkdownToPlainText(body),
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const words = combined ? combined.split(/\s+/).filter(Boolean) : [];
   const wordCount = words.length;
-  const charCount = String(body || '').trim().length;
   const readingMinutes = Math.max(1, Math.ceil(wordCount / 180));
 
   return {
     wordCount,
-    charCount,
+    charCount: combined.length,
     readingMinutes,
   };
 }
 
-/**
- * استخلاص مقتطف نصي نظيف للمشاركة ومحركات البحث إذا لم يكتب الصحفي مقدمة مخصصة.
- */
-export function buildSafeExcerpt(lead = '', body = '', maxLength = 220) {
-  const source = String(lead || '').trim() || String(body || '').trim();
-  const clean = source
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/^>\s+/gm, '')
-    .replace(/^[-*]\s+/gm, '')
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
+function renderInlineSafe(rawLine = '') {
+  let out = escapeHtml(rawLine);
 
-  if (clean.length <= maxLength) return clean;
-  return `${clean.slice(0, maxLength - 1).trim()}…`;
-}
-
-/**
- * تنقية الروابط المضمنة داخل متن الخبر لمنع javascript: أو data: الخطرة.
- */
-function sanitizeInlineUrl(rawUrl) {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return '';
-}
-
-/**
- * تنسيق السطر النصي الآمن (يدعم الغامق **نص** والروابط الموثوقة [نص](رابط)).
- */
-function formatInlineMarkdown(rawLine) {
-  let safe = escapeHtml(rawLine);
-
-  // تنسيق النص الغامق **...**
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-
-  // تنسيق الروابط [النص](https://...)
-  safe = safe.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, href) => {
-    const cleanHref = sanitizeInlineUrl(href);
-    if (!cleanHref) return label;
-    return `<a href="${escapeAttr(cleanHref)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  // الروابط الآمنة [النص](https://...)
+  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_m, label, url) => {
+    const safeUrl = escapeAttr(url.replace(/&amp;/g, '&'));
+    return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
 
-  return safe;
+  // النص الغامق **نص**
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return out;
 }
 
 /**
- * تحويل متن الدفتر المركّز إلى HTML نقي وآمن للعرض في المعاينة والموقع العام.
+ * تحويل نص المنشور المخزّن إلى HTML آمن بالكامل ضد XSS وجاهز للمعاينة والموقع العام.
  */
-export function renderBodyToSafeHtml(rawBody = '') {
-  const text = String(rawBody || '').replace(/\r\n/g, '\n').trim();
-  if (!text) return '';
+export function renderBodyToSafeHtml(markdownText = '') {
+  const raw = String(markdownText || '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return '';
 
-  const lines = text.split('\n');
+  const lines = raw.split('\n');
   const htmlParts = [];
   let inList = false;
 
@@ -147,585 +151,668 @@ export function renderBodyToSafeHtml(rawBody = '') {
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-
     if (!line) {
       closeListIfOpen();
       continue;
     }
 
-    // صورة داخلية بصيغة ![التعليق](https://...)
-    const imgMatch = line.match(/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)$/);
+    // صورة مستقلة ![وصف](https://...)
+    const imgMatch = line.match(/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)$/i);
     if (imgMatch) {
       closeListIfOpen();
-      const caption = imgMatch[1].trim();
-      const url = sanitizeInlineUrl(imgMatch[2]);
-      if (url) {
-        htmlParts.push(
-          `<figure><img src="${escapeAttr(url)}" alt="${escapeAttr(
-            caption || 'صورة توضيحية'
-          )}" loading="lazy">${
-            caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ''
-          }</figure>`
-        );
-      }
+      const cap = imgMatch[1].trim();
+      const url = imgMatch[2].trim();
+      htmlParts.push(
+        `<figure class="nb-inline-figure"><img src="${escapeAttr(url)}" alt="${escapeAttr(
+          cap || 'صورة توضيحية'
+        )}" loading="lazy">${cap ? `<figcaption>${escapeHtml(cap)}</figcaption>` : ''}</figure>`
+      );
       continue;
     }
 
-    // عنوان فرعي رئيسي (##)
-    if (line.startsWith('## ')) {
-      closeListIfOpen();
-      htmlParts.push(`<h2>${formatInlineMarkdown(line.slice(3).trim())}</h2>`);
-      continue;
-    }
-
-    // عنوان فرعي ثانوي (###)
+    // عناوين فرعية
     if (line.startsWith('### ')) {
       closeListIfOpen();
-      htmlParts.push(`<h3>${formatInlineMarkdown(line.slice(4).trim())}</h3>`);
+      htmlParts.push(`<h3>${renderInlineSafe(line.slice(4))}</h3>`);
+      continue;
+    }
+    if (line.startsWith('## ')) {
+      closeListIfOpen();
+      htmlParts.push(`<h2>${renderInlineSafe(line.slice(3))}</h2>`);
       continue;
     }
 
-    // اقتباس صحفي (> )
+    // اقتباس صحفي
     if (line.startsWith('> ')) {
       closeListIfOpen();
-      htmlParts.push(`<blockquote>${formatInlineMarkdown(line.slice(2).trim())}</blockquote>`);
+      htmlParts.push(`<blockquote>${renderInlineSafe(line.slice(2))}</blockquote>`);
       continue;
     }
 
-    // قائمة نقطية (- أو *)
-    if (/^[-*]\s+/.test(line)) {
+    // قائمة نقطية
+    if (line.startsWith('- ') || line.startsWith('* ')) {
       if (!inList) {
         htmlParts.push('<ul>');
         inList = true;
       }
-      htmlParts.push(`<li>${formatInlineMarkdown(line.replace(/^[-*]\s+/, '').trim())}</li>`);
+      htmlParts.push(`<li>${renderInlineSafe(line.slice(2))}</li>`);
       continue;
     }
 
     closeListIfOpen();
-    htmlParts.push(`<p>${formatInlineMarkdown(line)}</p>`);
+    htmlParts.push(`<p>${renderInlineSafe(line)}</p>`);
   }
 
   closeListIfOpen();
   return htmlParts.join('\n');
 }
 
-/**
- * تنقية مصفوفة الوسوم وإزالة التكرارات.
- */
-export function normalizeTags(tagsInput) {
-  const arr = Array.isArray(tagsInput)
-    ? tagsInput
-    : typeof tagsInput === 'string'
-    ? tagsInput.split(/[,،\n]+/)
-    : [];
-
-  const unique = [];
-  const seen = new Set();
-
-  for (const item of arr) {
-    const clean = String(item || '')
-      .replace(/^#+/, '')
-      .trim()
-      .slice(0, 40);
-    if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(clean);
-    if (unique.length >= 12) break;
-  }
-
-  return unique;
-}
-
 // =============================================================================
-// 2. حوكمة النشر: تحديد الحالة المسموحة وهوية الكاتب وسجل التدقيق
+// 2. مصفوفة الصلاحيات والحوكمة التحريرية (النشر المباشر، المراجعة، العزل الصامت)
 // =============================================================================
 
-/**
- * التحقق من إمكانية النشر المباشر للعضو الحالي (تأخذ بالاعتبار forceReview والصلاحية).
- */
 export function canCurrentUserPublishDirectly(state = getState()) {
+  if (!isActiveStaff(state)) return false;
   if (isForceReviewActive(state)) return false;
-  return isAdmin(state) || hasPermission('canPublishDirect', state);
+  if (isAdmin(state) || isDeveloper(state)) return true;
+
+  return (
+    hasPermission('canPublishDirect', state) ||
+    hasPermission('canPublishDirectly', state) ||
+    hasPermission('canPublish', state)
+  );
+}
+
+export function canCurrentUserReviewPosts(state = getState()) {
+  if (!isActiveStaff(state)) return false;
+  return isAdmin(state) || isDeveloper(state) || hasPermission('canReview', state);
+}
+
+export function canCurrentUserToggleBreaking(state = getState()) {
+  if (!isActiveStaff(state)) return false;
+  return isAdmin(state) || isDeveloper(state) || hasPermission('canManageBreaking', state);
+}
+
+export function canCurrentUserEditPost(post, state = getState()) {
+  if (!post || !isActiveStaff(state)) return false;
+  if (canCurrentUserReviewPosts(state)) return true;
+
+  const uid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
+  if (!uid || post.authorUid !== uid) return false;
+
+  // الصحفي يعدّل مسوداته والمواد المعادة أو قيد المراجعة دائماً
+  if (post.status !== POST_STATUSES.PUBLISHED) return true;
+  return canCurrentUserPublishDirectly(state);
+}
+
+export function canCurrentUserDeletePost(post, state = getState()) {
+  if (!post || !isActiveStaff(state)) return false;
+  if (isAdmin(state) || isDeveloper(state) || hasPermission('canDeletePosts', state)) {
+    return true;
+  }
+
+  const uid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
+  return Boolean(uid && post.authorUid === uid && post.status === POST_STATUSES.DRAFT);
+}
+
+function resolveSectionName(sectionId, state = getState()) {
+  const sections =
+    Array.isArray(state.settings?.sections) && state.settings.sections.length > 0
+      ? state.settings.sections
+      : DEFAULT_SECTIONS;
+  const found = sections.find((s) => s.id === sectionId);
+  return found ? found.name : sectionId || 'أخبار محلية';
+}
+
+function resolveGovernorateName(governorateId) {
+  const found = YEMEN_GOVERNORATES.find((g) => g.id === governorateId);
+  return found ? found.name : governorateId || '';
 }
 
 /**
- * تحديد الحالة النهائية المسموحة للمادة قبل حفظها في Firestore.
+ * تطبيع وثيقة منشور قادمة من Firestore لضمان حقول متسقة في كل الشاشات.
  */
-export function resolveAllowedTargetStatus(requestedStatus, state = getState()) {
-  const validStatuses = new Set(Object.values(POST_STATUSES));
-  const desired = validStatuses.has(requestedStatus) ? requestedStatus : POST_STATUSES.DRAFT;
+export function normalizePostRecord(id, raw = {}) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const createdAt = normalizeToDate(data.createdAt);
+  const updatedAt = normalizeToDate(data.updatedAt) || createdAt;
+  const publishedAt = normalizeToDate(data.publishedAt);
+  const scheduledFor = normalizeToDate(data.scheduledFor);
+  const reviewedAt = normalizeToDate(data.reviewedAt);
 
-  if (desired === POST_STATUSES.DRAFT || desired === POST_STATUSES.REVIEW) {
-    return { finalStatus: desired, downgradedToReview: false };
-  }
+  const authorVisibility =
+    data.authorVisibility === AUTHOR_VISIBILITY.PERSONAL
+      ? AUTHOR_VISIBILITY.PERSONAL
+      : AUTHOR_VISIBILITY.INSTITUTION;
 
-  if (desired === POST_STATUSES.PUBLISHED || desired === POST_STATUSES.SCHEDULED) {
-    if (canCurrentUserPublishDirectly(state)) {
-      return { finalStatus: desired, downgradedToReview: false };
-    }
-    return {
-      finalStatus: POST_STATUSES.REVIEW,
-      downgradedToReview: true,
-    };
-  }
+  const publicAuthorName =
+    String(data.publicAuthorName || '').trim() ||
+    (authorVisibility === AUTHOR_VISIBILITY.PERSONAL
+      ? String(data.authorName || ORG_INFO.defaultAuthorName)
+      : ORG_INFO.defaultAuthorName);
 
-  if (desired === POST_STATUSES.ARCHIVED) {
-    if (isAdmin(state) || hasPermission('canEditOthersPosts', state) || hasPermission('canReview', state)) {
-      return { finalStatus: POST_STATUSES.ARCHIVED, downgradedToReview: false };
-    }
-    return { finalStatus: POST_STATUSES.DRAFT, downgradedToReview: false };
-  }
-
-  return { finalStatus: POST_STATUSES.DRAFT, downgradedToReview: false };
-}
-
-/**
- * تطبيق سياسة السرية الافتراضية لاسم الكاتب:
- * الأصل الدائم «حجرية برس»، ولا يُظهر الاسم الشخصي إلا باختيار صريح.
- */
-export function resolveAuthorPresentation(authorVisibility, staff, user) {
-  const isPersonal = authorVisibility === AUTHOR_VISIBILITY.PERSONAL;
-  const internalName =
-    String(staff?.displayName || user?.displayName || ORG_INFO.defaultAuthorName).trim();
-
-  if (isPersonal) {
-    return {
-      authorVisibility: AUTHOR_VISIBILITY.PERSONAL,
-      publicAuthorName: internalName,
-      publicAuthorTitle: String(staff?.jobTitle || '').trim(),
-      publicAuthorPhotoUrl: String(staff?.photoUrl || user?.photoURL || '').trim(),
-      publicAuthorUid: staff?.uid || user?.uid || null,
-    };
-  }
+  const status = String(data.status || POST_STATUSES.DRAFT);
+  const reviewDecision = String(data.reviewDecision || '');
+  const isReturnedForRevision =
+    status === POST_STATUSES.DRAFT && reviewDecision === 'returned';
 
   return {
-    authorVisibility: AUTHOR_VISIBILITY.INSTITUTION,
-    publicAuthorName: ORG_INFO.defaultAuthorName,
-    publicAuthorTitle: '',
-    publicAuthorPhotoUrl: '',
-    publicAuthorUid: null,
+    id: String(id || data.id || ''),
+    title: String(data.title || '').trim(),
+    slug: String(data.slug || ''),
+    lead: String(data.lead || '').trim(),
+    excerpt: String(data.excerpt || buildPostExcerpt(data.lead, data.body)).trim(),
+    body: String(data.body || ''),
+    bodyHtml: String(data.bodyHtml || ''),
+    sectionId: String(data.sectionId || 'local'),
+    sectionName: String(data.sectionName || resolveSectionName(data.sectionId)),
+    subcategory: String(data.subcategory || ''),
+    governorateId: String(data.governorateId || ''),
+    governorateName: String(data.governorateName || resolveGovernorateName(data.governorateId)),
+    sourceLabel: String(data.sourceLabel || '').trim(),
+    tags: normalizeTags(data.tags),
+    coverImageUrl: String(data.coverImageUrl || '').trim(),
+    coverImageKey: String(data.coverImageKey || '').trim(),
+    coverImageSha256: String(data.coverImageSha256 || '').trim(),
+    coverImageCaption: String(data.coverImageCaption || '').trim(),
+    authorUid: String(data.authorUid || ''),
+    authorName: String(data.authorName || ORG_INFO.defaultAuthorName),
+    authorRole: String(data.authorRole || ''),
+    authorVisibility,
+    publicAuthorName,
+    status,
+    isBreaking: Boolean(data.isBreaking),
+    isSponsored: Boolean(data.isSponsored),
+    sponsorName: String(data.sponsorName || '').trim(),
+    reviewNote: String(data.reviewNote || '').trim(),
+    reviewDecision,
+    isReturnedForRevision,
+    reviewedByUid: String(data.reviewedByUid || ''),
+    reviewedByName: String(data.reviewedByName || '').trim(),
+    reviewedAt,
+    scheduledFor,
+    publishedAt,
+    createdAt,
+    updatedAt,
+    updatedAtMs: updatedAt ? updatedAt.getTime() : 0,
+    dossierId: String(data.dossierId || ''),
+    liveCoverageId: String(data.liveCoverageId || ''),
+    wordCount: Number(data.wordCount) || 0,
+    readingMinutes: Number(data.readingMinutes) || 1,
   };
 }
 
-/**
- * تسجيل حركة تدقيق غير معطّلة في studio_audit.
- */
-export async function recordStudioAudit(action, details = {}) {
-  const state = getState();
-  const user = state.auth?.user;
-  const staff = state.auth?.staff;
-  if (!user?.uid) return;
-
-  try {
-    await addDoc(collection(db, COLLECTIONS.STUDIO_AUDIT), {
-      action: String(action || 'unknown'),
-      actorUid: user.uid,
-      actorEmail: staff?.email || user.email || '',
-      actorName: staff?.displayName || user.displayName || '',
-      actorRole: staff?.role || '',
-      details: details && typeof details === 'object' ? details : {},
-      createdAt: serverTimestamp(),
-    });
-  } catch {
-    // لا نُعطّل العمل التحريري إذا تأخر سجل التدقيق
-  }
-}
-
 // =============================================================================
-// 3. عمليات القراءة والإنشاء والتحديث والحذف (Firestore CRUD)
+// 3. القراءة الفردية والحفظ والنشر (مستخدمة في الدفتر الأبيض وغرفة المراجعة)
 // =============================================================================
 
-/**
- * جلب مادة محددة بواسطة معرّفها.
- */
 export async function getPostById(postId) {
-  const cleanId = String(postId || '').trim();
-  if (!cleanId) return null;
+  const id = String(postId || '').trim();
+  if (!id) return null;
 
-  const snap = await getDoc(doc(db, COLLECTIONS.POSTS, cleanId));
+  const snap = await fb.getDoc(fb.doc(fb.db, POSTS_COLLECTION, id));
   if (!snap.exists()) return null;
-
-  return {
-    id: snap.id,
-    ...(snap.data() || {}),
-  };
+  return normalizePostRecord(snap.id, snap.data());
 }
 
 /**
- * حفظ مادة جديدة أو تحديث مادة قائمة مع تطبيق كامل قواعد الحوكمة والصلاحيات.
+ * حفظ أو تحديث منشور مع تطبيق كامل قواعد الحوكمة وسرية الكاتب وفرض المراجعة.
  */
 export async function savePost(
-  payload,
-  {
-    postId = '',
-    requestedStatus = POST_STATUSES.DRAFT,
-  } = {}
+  input = {},
+  { postId = '', requestedStatus = POST_STATUSES.DRAFT } = {}
 ) {
   const state = getState();
-  const user = state.auth?.user;
-  const staff = state.auth?.staff;
-
-  if (!user?.uid) {
-    throw new Error('يجب تسجيل الدخول بحساب كادر نشط قبل حفظ المادة.');
+  if (!isActiveStaff(state)) {
+    throw new Error('لا تملك جلسة كادر نشطة لحفظ المنشور.');
   }
 
-  const title = String(payload?.title || '').trim();
-  const lead = String(payload?.lead || '').trim();
-  const body = String(payload?.body || '').trim();
+  const staff = state.auth?.staff || {};
+  const user = state.auth?.user || {};
+  const currentUid = user.uid || staff.uid || '';
+  const currentName = staff.displayName || user.displayName || ORG_INFO.defaultAuthorName;
 
-  const { finalStatus, downgradedToReview } = resolveAllowedTargetStatus(requestedStatus, state);
-  const requiresCompleteContent =
-    finalStatus === POST_STATUSES.PUBLISHED ||
-    finalStatus === POST_STATUSES.SCHEDULED ||
-    finalStatus === POST_STATUSES.REVIEW;
+  const title = String(input.title || '').trim();
+  const lead = String(input.lead || '').trim();
+  const body = String(input.body || '').trim();
+  const isDraft = requestedStatus === POST_STATUSES.DRAFT;
 
-  if (requiresCompleteContent) {
-    if (title.length < 6) {
-      throw new Error('يرجى كتابة عنوان صحفي واضح (6 أحرف على الأقل) قبل النشر أو الإرسال للمراجعة.');
+  if (isDraft) {
+    if (!title && !body) {
+      throw new Error('اكتب عنواناً أو سطراً واحداً على الأقل قبل حفظ المسودة.');
     }
-    if (body.length < 25) {
-      throw new Error('متن الخبر قصير جداً؛ يرجى استكمال نص المادة قبل المتابعة.');
+  } else {
+    if (title.length < 4) {
+      throw new Error('العنوان الصحفي قصير جداً؛ اكتب عنواناً واضحاً أولاً.');
     }
-  } else if (!title && !lead && !body) {
-    throw new Error('لا يمكن حفظ مسودة فارغة تماماً؛ اكتب العنوان أو جزءاً من النص أولاً.');
+    if (stripMarkdownToPlainText(body).length < 10) {
+      throw new Error('متن الخبر فارغ أو قصير جداً؛ أكمل تفاصيل الخبر قبل النشر أو الإرسال.');
+    }
   }
 
-  // التحقق من تاريخ الجدولة عند طلب الجدولة
-  let scheduledAtTimestamp = null;
+  const canPublishDirect = canCurrentUserPublishDirectly(state);
+  let finalStatus = requestedStatus;
+  let downgradedToReview = false;
+
+  if (
+    (finalStatus === POST_STATUSES.PUBLISHED || finalStatus === POST_STATUSES.SCHEDULED) &&
+    !canPublishDirect
+  ) {
+    finalStatus = POST_STATUSES.REVIEW;
+    downgradedToReview = true;
+  }
+
+  const scheduledDate = input.scheduledFor ? normalizeToDate(input.scheduledFor) : null;
   if (finalStatus === POST_STATUSES.SCHEDULED) {
-    const scheduledDate = normalizeToDate(payload?.scheduledFor);
-    if (!scheduledDate) {
-      throw new Error('يرجى تحديد تاريخ ووقت الجدولة بشكل صحيح.');
+    if (!scheduledDate || scheduledDate.getTime() <= Date.now()) {
+      throw new Error('اختر موعداً مستقبلياً صالحاً عبر التقويم الذكي لجدولة النشر.');
     }
-    if (scheduledDate.getTime() <= Date.now() + 60 * 1000) {
-      throw new Error('يجب أن يكون موعد الجدولة في المستقبل (بعد دقيقة واحدة على الأقل من الآن).');
-    }
-    scheduledAtTimestamp = Timestamp.fromDate(scheduledDate);
   }
 
-  // التحقق من الوثيقة القائمة وصلاحية التعديل إن كان هناك postId
+  const authorVisibility =
+    input.authorVisibility === AUTHOR_VISIBILITY.PERSONAL
+      ? AUTHOR_VISIBILITY.PERSONAL
+      : AUTHOR_VISIBILITY.INSTITUTION;
+
+  let existingPost = null;
   const cleanPostId = String(postId || '').trim();
-  let existingDoc = null;
   if (cleanPostId) {
-    existingDoc = await getPostById(cleanPostId);
-    if (!existingDoc) {
-      throw new Error('المادة المطلوب تعديلها غير موجودة أو تم حذفها.');
-    }
-    const isOwner = existingDoc.authorUid === user.uid;
-    const canEditOthers =
-      isAdmin(state) || hasPermission('canEditOthersPosts', state) || hasPermission('canReview', state);
-
-    if (!isOwner && !canEditOthers) {
-      throw new Error('لا تملك صلاحية تعديل مادة كتبها صحفي آخر.');
+    existingPost = await getPostById(cleanPostId);
+    if (existingPost && !canCurrentUserEditPost(existingPost, state)) {
+      throw new Error('لا تملك صلاحية تعديل هذه المادة.');
     }
   }
 
-  // استخلاص القسم والتصنيف والمحافظة
-  const sections = state.settings?.sections || [];
-  const sectionId = String(payload?.sectionId || sections[0]?.id || 'local').trim();
-  const matchedSection = sections.find((s) => s.id === sectionId);
-  const sectionName = matchedSection?.name || String(payload?.sectionName || 'محليات الحجرية وتعز');
-  const subcategory = String(payload?.subcategory || '').trim();
+  const authorUid = existingPost?.authorUid || currentUid;
+  const authorName = existingPost?.authorName || currentName;
+  const authorRole = existingPost?.authorRole || staff.role || '';
+  const publicAuthorName =
+    authorVisibility === AUTHOR_VISIBILITY.PERSONAL
+      ? authorName
+      : ORG_INFO.defaultAuthorName;
 
-  const governorateId = String(payload?.governorateId || 'taiz').trim();
-  const governorateName = GOVERNORATE_MAP.get(governorateId) || '';
+  const canBreaking = canCurrentUserToggleBreaking(state);
+  const isBreaking = canBreaking ? Boolean(input.isBreaking) : Boolean(existingPost?.isBreaking);
 
-  // قيود الصلاحيات للخيارات الحساسة (عاجل + إعلان ممول)
-  const allowBreaking = isAdmin(state) || hasPermission('canManageBreaking', state);
-  const allowAds = isAdmin(state) || hasPermission('canManageAds', state);
-
-  const isBreaking = allowBreaking ? Boolean(payload?.isBreaking) : false;
-  const isSponsored = allowAds ? Boolean(payload?.isSponsored) : false;
-  const sponsorName = isSponsored ? String(payload?.sponsorName || '').trim().slice(0, 120) : '';
-
-  // الصورة البارزة
-  const coverImageUrl = String(payload?.coverImageUrl || '').trim();
-  const coverImageKey = String(payload?.coverImageKey || '').trim();
-  const coverImageSha256 = String(payload?.coverImageSha256 || '').trim();
-  const coverImageCaption = String(payload?.coverImageCaption || '').trim().slice(0, 220);
-
-  // إحصائيات القراءة والـ HTML الآمن
+  const sectionId = String(input.sectionId || 'local').trim();
+  const governorateId = String(input.governorateId || '').trim();
   const stats = calculateReadingStats(title, lead, body);
-  const bodyHtml = renderBodyToSafeHtml(body);
-  const excerpt = buildSafeExcerpt(lead, body, 220);
-  const tags = normalizeTags(payload?.tags);
+  const slug = existingPost?.slug || buildArabicSlug(title, cleanPostId);
 
-  // هوية الكاتب للجمهور (الافتراضي: حجرية برس)
-  const authorPresentation = resolveAuthorPresentation(
-    payload?.authorVisibility || AUTHOR_VISIBILITY.INSTITUTION,
-    staff,
-    user
-  );
-
-  const safeTitle = title || 'مسودة بدون عنوان';
-  const slug = existingDoc?.slug || generatePostSlug(safeTitle);
-
-  const commonFields = {
-    title: safeTitle,
+  const payload = {
+    title,
     slug,
     lead,
-    excerpt,
+    excerpt: buildPostExcerpt(lead, body),
     body,
-    bodyHtml,
+    bodyHtml: renderBodyToSafeHtml(body),
+    sectionId,
+    sectionName: resolveSectionName(sectionId, state),
+    subcategory: String(input.subcategory || '').trim(),
+    governorateId,
+    governorateName: resolveGovernorateName(governorateId),
+    sourceLabel: String(input.sourceLabel || '').trim(),
+    tags: normalizeTags(input.tags),
+    coverImageUrl: String(input.coverImageUrl || '').trim(),
+    coverImageKey: String(input.coverImageKey || '').trim(),
+    coverImageSha256: String(input.coverImageSha256 || '').trim(),
+    coverImageCaption: String(input.coverImageCaption || '').trim(),
+    authorUid,
+    authorName,
+    authorRole,
+    authorVisibility,
+    publicAuthorName,
+    status: finalStatus,
+    isBreaking,
+    isSponsored: Boolean(existingPost?.isSponsored),
+    sponsorName: existingPost?.sponsorName || '',
+    reviewNote: String(input.reviewNote || '').trim(),
+    scheduledFor: finalStatus === POST_STATUSES.SCHEDULED ? scheduledDate : null,
+    dossierId: String(input.dossierId || '').trim(),
+    liveCoverageId: String(input.liveCoverageId || '').trim(),
     wordCount: stats.wordCount,
     readingMinutes: stats.readingMinutes,
-
-    sectionId,
-    sectionName,
-    subcategory,
-    governorateId,
-    governorateName,
-    sourceLabel: String(payload?.sourceLabel || '').trim().slice(0, 120),
-    tags,
-
-    coverImageUrl,
-    coverImageKey,
-    coverImageSha256,
-    coverImageCaption,
-
-    status: finalStatus,
-    isBreaking,
-    isPinned: Boolean(payload?.isPinned) && isAdmin(state),
-    isSponsored,
-    sponsorName,
-
-    dossierId: String(payload?.dossierId || '').trim(),
-    liveCoverageId: String(payload?.liveCoverageId || '').trim(),
-    reviewNote:
-      finalStatus === POST_STATUSES.REVIEW
-        ? String(payload?.reviewNote || existingDoc?.reviewNote || '').trim()
-        : existingDoc?.reviewNote || '',
-
-    // حقول إظهار الكاتب للجمهور (الافتراضي دائماً: مؤسسة حجرية برس)
-    ...authorPresentation,
-
-    // بيانات التحديث الأخيرة
-    lastEditedByUid: user.uid,
-    lastEditedByName: staff?.displayName || user.displayName || '',
-    updatedAt: serverTimestamp(),
+    updatedByUid: currentUid,
+    updatedByName: currentName,
+    updatedAt: fb.serverTimestamp(),
   };
 
-  if (finalStatus === POST_STATUSES.PUBLISHED && !existingDoc?.publishedAt) {
-    commonFields.publishedAt = serverTimestamp();
-    commonFields.publishedByUid = user.uid;
-    commonFields.publishedByName = staff?.displayName || user.displayName || '';
-  }
-
-  if (finalStatus === POST_STATUSES.SCHEDULED) {
-    commonFields.scheduledFor = scheduledAtTimestamp;
-  } else if (existingDoc?.scheduledFor) {
-    commonFields.scheduledFor = null;
-  }
-
+  // تصفير وسم "معاد للتعديل" عند إعادة إرسال المادة للمراجعة أو نشرها
   if (finalStatus === POST_STATUSES.REVIEW) {
-    commonFields.submittedForReviewAt = serverTimestamp();
+    payload.reviewDecision = 'pending';
+  } else if (finalStatus === POST_STATUSES.PUBLISHED) {
+    payload.reviewDecision = 'approved';
+    if (!existingPost?.publishedAt) {
+      payload.publishedAt = fb.serverTimestamp();
+    }
   }
 
-  let savedId = cleanPostId;
-
-  if (existingDoc) {
-    await updateDoc(doc(db, COLLECTIONS.POSTS, cleanPostId), commonFields);
-  } else {
-    const newRecord = {
-      ...commonFields,
-      authorUid: user.uid,
-      authorEmail: staff?.email || user.email || '',
-      authorName: staff?.displayName || user.displayName || '',
-      authorRole: staff?.role || '',
-      viewsCount: 0,
-      createdAt: serverTimestamp(),
+  if (cleanPostId && existingPost) {
+    await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, cleanPostId), payload);
+    return {
+      id: cleanPostId,
+      status: finalStatus,
+      publicAuthorName,
+      downgradedToReview,
+      slug,
     };
-    const createdRef = await addDoc(collection(db, COLLECTIONS.POSTS), newRecord);
-    savedId = createdRef.id;
   }
 
-  recordStudioAudit(existingDoc ? 'post_updated' : 'post_created', {
-    postId: savedId,
-    status: finalStatus,
-    requestedStatus,
-    downgradedToReview,
-    isBreaking,
-    authorVisibility: authorPresentation.authorVisibility,
-    sectionId,
-  });
-
+  payload.createdAt = fb.serverTimestamp();
+  const createdRef = await fb.addDoc(fb.collection(fb.db, POSTS_COLLECTION), payload);
   return {
-    id: savedId,
+    id: createdRef.id,
+    status: finalStatus,
+    publicAuthorName,
+    downgradedToReview,
     slug,
-    status: finalStatus,
-    downgradedToReview,
-    publicAuthorName: authorPresentation.publicAuthorName,
-    data: {
-      ...commonFields,
-      id: savedId,
-      authorUid: existingDoc?.authorUid || user.uid,
-    },
   };
 }
 
+// =============================================================================
+// 4. الاشتراك اللحظي في قائمة المنشورات مع العزل الصامت وتحديث عدّاد الشريط السفلي
+// =============================================================================
+
+function filterAndSortPostsForCurrentUser(docs, state = getState()) {
+  const canReview = canCurrentUserReviewPosts(state);
+  const currentUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
+
+  const list = [];
+  for (const d of docs) {
+    const post = normalizePostRecord(d.id, d.data());
+    // العزل الصامت: الصحفي غير المخوّل بالمراجعة يرى مواده فقط
+    if (!canReview && post.authorUid !== currentUid) {
+      continue;
+    }
+    list.push(post);
+  }
+
+  list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+  // تحديث عدّاد غرفة المراجعة في الحالة العامة لإظهار الشارة الحية في الشريط السفلي
+  if (canReview) {
+    const pendingCount = list.filter((p) => p.status === POST_STATUSES.REVIEW).length;
+    if (getState().ui?.pendingReviewCount !== pendingCount) {
+      updateSection('ui', { pendingReviewCount: pendingCount });
+    }
+  }
+
+  return list;
+}
+
 /**
- * استعراض المنشورات مع احترام العزل الصامت (canViewAllPosts)
- * ووجود بديل ترتيب محلي في حال عدم نشر فهرس Firestore المركّب بعد.
+ * اشتراك لحظي في المنشورات (يدعم العزل الصامت والتعامل السلس مع الفهارس على الهاتف).
  */
-export async function listPosts({
-  status = 'all',
-  sectionId = 'all',
-  mineOnly = false,
-  maxItems = 50,
-} = {}) {
+export function subscribeStudioPosts({ onData, onError, maxItems = 150 } = {}) {
   const state = getState();
-  const currentUid = state.auth?.user?.uid || '';
-  if (!currentUid) return [];
+  const canReview = canCurrentUserReviewPosts(state);
+  const currentUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
+  const colRef = fb.collection(fb.db, POSTS_COLLECTION);
 
-  const canSeeAll = canViewAllPosts(state);
-  const enforceMine = mineOnly || !canSeeAll;
-  const postsCol = collection(db, COLLECTIONS.POSTS);
+  let activeUnsub = null;
+  let closed = false;
 
-  const constraints = [];
-  if (enforceMine) {
-    constraints.push(where('authorUid', '==', currentUid));
+  const attachListener = (q, allowFallback) => {
+    if (closed) return;
+    activeUnsub = fb.onSnapshot(
+      q,
+      (snap) => {
+        if (closed) return;
+        const normalized = filterAndSortPostsForCurrentUser(snap.docs, getState());
+        if (typeof onData === 'function') onData(normalized);
+      },
+      (err) => {
+        if (closed) return;
+        // في حال نقص فهرس Firestore المركّب، نتحوّل فوراً لاستعلام بسيط دون تعطيل الشاشة
+        if (allowFallback) {
+          const fallbackQ =
+            !canReview && typeof fb.where === 'function' && currentUid
+              ? fb.query(colRef, fb.where('authorUid', '==', currentUid), fb.limit(maxItems))
+              : fb.query(colRef, fb.limit(maxItems));
+          attachListener(fallbackQ, false);
+          return;
+        }
+        if (typeof onError === 'function') onError(err);
+      }
+    );
+  };
+
+  let primaryQuery;
+  if (!canReview && typeof fb.where === 'function' && currentUid) {
+    primaryQuery = fb.query(
+      colRef,
+      fb.where('authorUid', '==', currentUid),
+      fb.orderBy('updatedAt', 'desc'),
+      fb.limit(maxItems)
+    );
+  } else {
+    primaryQuery = fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(maxItems));
   }
-  if (status && status !== 'all') {
-    constraints.push(where('status', '==', status));
-  }
-  if (sectionId && sectionId !== 'all') {
-    constraints.push(where('sectionId', '==', sectionId));
-  }
 
-  const safeLimit = Math.min(100, Math.max(1, Number(maxItems) || 50));
+  attachListener(primaryQuery, true);
 
+  return () => {
+    closed = true;
+    if (typeof activeUnsub === 'function') {
+      try {
+        activeUnsub();
+      } catch {
+        // تجاهل
+      }
+    }
+  };
+}
+
+export async function listStudioPosts({ maxItems = 150 } = {}) {
+  const state = getState();
+  const canReview = canCurrentUserReviewPosts(state);
+  const currentUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
+  const colRef = fb.collection(fb.db, POSTS_COLLECTION);
+
+  let snap;
   try {
-    const q = query(postsCol, ...constraints, orderBy('updatedAt', 'desc'), limit(safeLimit));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
-  } catch (err) {
-    // في حال غياب فهرس مركّب في Firebase Console، ننفّذ الاستعلام دون orderBy ثم نرتب محلياً
-    const isIndexIssue =
-      err?.code === 'failed-precondition' ||
-      String(err?.message || '').toLowerCase().includes('index');
-
-    if (!isIndexIssue) {
-      throw err;
-    }
-
-    const fallbackQ = query(postsCol, ...constraints, limit(safeLimit));
-    const snap = await getDocs(fallbackQ);
-    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
-
-    items.sort((a, b) => {
-      const timeA = normalizeToDate(a.updatedAt || a.createdAt)?.getTime() || 0;
-      const timeB = normalizeToDate(b.updatedAt || b.createdAt)?.getTime() || 0;
-      return timeB - timeA;
-    });
-
-    return items;
+    const q =
+      !canReview && typeof fb.where === 'function' && currentUid
+        ? fb.query(
+            colRef,
+            fb.where('authorUid', '==', currentUid),
+            fb.orderBy('updatedAt', 'desc'),
+            fb.limit(maxItems)
+          )
+        : fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(maxItems));
+    snap = await fb.getDocs(q);
+  } catch {
+    const fallbackQ =
+      !canReview && typeof fb.where === 'function' && currentUid
+        ? fb.query(colRef, fb.where('authorUid', '==', currentUid), fb.limit(maxItems))
+        : fb.query(colRef, fb.limit(maxItems));
+    snap = await fb.getDocs(fallbackQ);
   }
+
+  return filterAndSortPostsForCurrentUser(snap.docs, state);
+}
+
+// =============================================================================
+// 5. قرارات غرفة المراجعة والإجراءات السريعة على المنشورات
+// =============================================================================
+
+function getActorInfo() {
+  const state = getState();
+  const staff = state.auth?.staff || {};
+  const user = state.auth?.user || {};
+  return {
+    uid: user.uid || staff.uid || '',
+    name: staff.displayName || user.displayName || ORG_INFO.defaultAuthorName,
+  };
 }
 
 /**
- * تغيير حالة مادة (اعتماد من غرفة المراجعة، إعادة مع ملاحظة، أرشفة، أو نشر).
+ * اعتماد مادة ونشرها فوراً من غرفة المراجعة.
  */
-export async function updatePostStatus(
-  postId,
-  nextStatus,
-  { reviewNote = '', scheduledFor = null } = {}
-) {
-  const state = getState();
-  const user = state.auth?.user;
-  const staff = state.auth?.staff;
-  if (!user?.uid) {
-    throw new Error('يجب تسجيل الدخول لإتمام هذا الإجراء.');
+export async function approveAndPublishPost(postId, { note = '' } = {}) {
+  if (!canCurrentUserReviewPosts()) {
+    throw new Error('لا تملك صلاحية اعتماد ونشر المواد من غرفة المراجعة.');
   }
+  const id = String(postId || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
 
-  const existing = await getPostById(postId);
-  if (!existing) {
-    throw new Error('المادة المطلوبة غير موجودة.');
-  }
-
-  const { finalStatus, downgradedToReview } = resolveAllowedTargetStatus(nextStatus, state);
-  const canModerate = isAdmin(state) || hasPermission('canReview', state);
-  const isOwner = existing.authorUid === user.uid;
-
-  if (!isOwner && !canModerate) {
-    throw new Error('لا تملك صلاحية تغيير حالة هذه المادة.');
-  }
-
-  const patch = {
-    status: finalStatus,
-    lastEditedByUid: user.uid,
-    lastEditedByName: staff?.displayName || user.displayName || '',
-    updatedAt: serverTimestamp(),
-  };
-
-  if (typeof reviewNote === 'string' && reviewNote.trim()) {
-    patch.reviewNote = reviewNote.trim().slice(0, 600);
-    patch.reviewedByUid = user.uid;
-    patch.reviewedByName = staff?.displayName || user.displayName || '';
-    patch.reviewedAt = serverTimestamp();
-  }
-
-  if (finalStatus === POST_STATUSES.PUBLISHED && !existing.publishedAt) {
-    patch.publishedAt = serverTimestamp();
-    patch.publishedByUid = user.uid;
-    patch.publishedByName = staff?.displayName || user.displayName || '';
-  }
-
-  if (finalStatus === POST_STATUSES.SCHEDULED) {
-    const schedDate = normalizeToDate(scheduledFor);
-    if (!schedDate || schedDate.getTime() <= Date.now() + 60 * 1000) {
-      throw new Error('يرجى تحديد موعد مستقبلي صالح للجدولة.');
-    }
-    patch.scheduledFor = Timestamp.fromDate(schedDate);
-  }
-
-  await updateDoc(doc(db, COLLECTIONS.POSTS, postId), patch);
-
-  recordStudioAudit('post_status_changed', {
-    postId,
-    from: existing.status,
-    to: finalStatus,
-    downgradedToReview,
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    status: POST_STATUSES.PUBLISHED,
+    reviewDecision: 'approved',
+    reviewNote: String(note || '').trim(),
+    reviewedByUid: actor.uid,
+    reviewedByName: actor.name,
+    reviewedAt: fb.serverTimestamp(),
+    publishedAt: fb.serverTimestamp(),
+    scheduledFor: null,
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
   });
 
-  return { id: postId, status: finalStatus, downgradedToReview };
+  return { ok: true, id, status: POST_STATUSES.PUBLISHED };
 }
 
 /**
- * حذف مادة من Firestore وفق صلاحيات الحذف.
+ * اعتماد أو إعادة جدولة مادة عبر التقويم العربي الذكي.
  */
-export async function deletePost(postId) {
+export async function approveAndSchedulePost(postId, scheduledDate, { note = '' } = {}) {
   const state = getState();
-  const user = state.auth?.user;
-  if (!user?.uid) {
-    throw new Error('يجب تسجيل الدخول لإتمام الحذف.');
+  if (!canCurrentUserReviewPosts(state) && !canCurrentUserPublishDirectly(state)) {
+    throw new Error('لا تملك صلاحية جدولة النشر لهذه المادة.');
+  }
+  const id = String(postId || '').trim();
+  const dateObj = normalizeToDate(scheduledDate);
+  if (!id || !dateObj || dateObj.getTime() <= Date.now()) {
+    throw new Error('اختر موعداً مستقبلياً صالحاً للجدولة.');
   }
 
-  const existing = await getPostById(postId);
-  if (!existing) {
-    throw new Error('المادة غير موجودة أو تم حذفها مسبقاً.');
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    status: POST_STATUSES.SCHEDULED,
+    scheduledFor: dateObj,
+    reviewDecision: 'approved',
+    reviewNote: String(note || '').trim(),
+    reviewedByUid: actor.uid,
+    reviewedByName: actor.name,
+    reviewedAt: fb.serverTimestamp(),
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
+  });
+
+  return { ok: true, id, status: POST_STATUSES.SCHEDULED, scheduledFor: dateObj };
+}
+
+/**
+ * إعادة مادة من غرفة المراجعة إلى المحرر مع ملاحظة تحريرية إلزامية.
+ */
+export async function returnPostForRevision(postId, note = '') {
+  if (!canCurrentUserReviewPosts()) {
+    throw new Error('لا تملك صلاحية إعادة المواد للمراجعة.');
+  }
+  const id = String(postId || '').trim();
+  const cleanNote = String(note || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
+  if (cleanNote.length < 3) {
+    throw new Error('اكتب ملاحظة تحريرية واضحة توضّح المطلوب تعديله للمحرر.');
   }
 
-  const canDeleteAny = isAdmin(state) || hasPermission('canDeleteContent', state);
-  const isOwnDraft =
-    existing.authorUid === user.uid &&
-    (existing.status === POST_STATUSES.DRAFT || existing.status === POST_STATUSES.REVIEW);
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    status: POST_STATUSES.DRAFT,
+    reviewDecision: 'returned',
+    reviewNote: cleanNote,
+    reviewedByUid: actor.uid,
+    reviewedByName: actor.name,
+    reviewedAt: fb.serverTimestamp(),
+    scheduledFor: null,
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
+  });
 
-  if (!canDeleteAny && !isOwnDraft) {
+  return { ok: true, id, status: POST_STATUSES.DRAFT, reviewDecision: 'returned' };
+}
+
+/**
+ * تبديل حالة «خبر عاجل» بسرعة من بطاقة المنشور.
+ */
+export async function togglePostBreaking(postId, nextBreaking) {
+  if (!canCurrentUserToggleBreaking()) {
+    throw new Error('لا تملك صلاحية إدارة الأخبار العاجلة.');
+  }
+  const id = String(postId || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
+
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    isBreaking: Boolean(nextBreaking),
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
+  });
+
+  return { ok: true, id, isBreaking: Boolean(nextBreaking) };
+}
+
+/**
+ * أرشفة منشور وإخفاؤه من العرض العام مع الاحتفاظ به في الأرشيف.
+ */
+export async function archivePost(postId) {
+  if (!canCurrentUserReviewPosts()) {
+    throw new Error('لا تملك صلاحية أرشفة المنشورات.');
+  }
+  const id = String(postId || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
+
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    status: ARCHIVED_STATUS,
+    isBreaking: false,
+    scheduledFor: null,
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
+  });
+
+  return { ok: true, id, status: ARCHIVED_STATUS };
+}
+
+/**
+ * إعادة منشور مؤرشف أو مجدول إلى مسودة.
+ */
+export async function restorePostToDraft(postId) {
+  const id = String(postId || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
+
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    status: POST_STATUSES.DRAFT,
+    scheduledFor: null,
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
+  });
+
+  return { ok: true, id, status: POST_STATUSES.DRAFT };
+}
+
+/**
+ * حذف مادة نهائياً بعد التحقق الصارم من الصلاحيات.
+ */
+export async function deletePostById(postId, postRecord = null) {
+  const id = String(postId || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
+
+  const target = postRecord || (await getPostById(id));
+  if (target && !canCurrentUserDeletePost(target)) {
     throw new Error('لا تملك صلاحية حذف هذه المادة.');
   }
 
-  await deleteDoc(doc(db, COLLECTIONS.POSTS, postId));
-
-  recordStudioAudit('post_deleted', {
-    postId,
-    title: existing.title || '',
-    previousStatus: existing.status || '',
-  });
-
-  return { ok: true, id: postId };
+  await fb.deleteDoc(fb.doc(fb.db, POSTS_COLLECTION, id));
+  return { ok: true, id };
 }
 
 // === END OF js/services/posts-service.js ===
