@@ -36,11 +36,41 @@
     href="https://fonts.googleapis.com/css2?family=Alexandria:wght@500;600;700;800&family=Almarai:wght@400;700;800&display=swap"
   >
 
-  <!-- طبقات الهوية والمتغيرات والهيكل البصري (البانر والشريط السفلي المغناطيسي) -->
+  <!-- طبقات الهوية والمتغيرات والهيكل البصري -->
   <link rel="stylesheet" href="./css/tokens.css">
   <link rel="stylesheet" href="./css/layout.css">
+
+  <!-- كشف مبكر للجلسة الموثوقة لإخفاء شاشة الإقلاع قبل الرسم الأول -->
+  <script>
+    (function () {
+      try {
+        var raw = window.localStorage.getItem('hp_trusted_session_v1');
+        if (!raw) return;
+        var parsed = JSON.parse(raw);
+        var maxAge = 30 * 24 * 60 * 60 * 1000;
+        if (
+          parsed &&
+          parsed.user &&
+          parsed.user.uid &&
+          parsed.staff &&
+          parsed.staff.uid &&
+          parsed.savedAt &&
+          Date.now() - Number(parsed.savedAt) < maxAge
+        ) {
+          document.documentElement.dataset.instantBoot = '1';
+        }
+      } catch (e) {
+        // تجاهل قيود التخزين المحلي
+      }
+    })();
+  </script>
+  <style>
+    html[data-instant-boot="1"] #boot-splash {
+      display: none !important;
+    }
+  </style>
 </head>
-<body data-theme="daylight" data-emergency="off">
+<body data-theme="daylight" data-emergency="off" data-fullscreen="off">
   <!-- طبقة الهالات الضوئية النهارية (لا تعترض اللمس نهائياً) -->
   <div id="ambient-layer" class="ambient-layer" aria-hidden="true">
     <span class="ambient-orb ambient-orb-primary"></span>
@@ -50,7 +80,7 @@
   <!-- مضيف شريط وضع الطوارئ المؤسسي -->
   <div id="emergency-banner-host" class="emergency-banner-host" hidden></div>
 
-  <!-- شاشة الإقلاع الزجاجية النقية -->
+  <!-- شاشة الإقلاع الهادئة (تظهر فقط عند أول دخول قبل توثيق الجهاز) -->
   <div id="boot-splash" class="boot-splash" role="status" aria-live="polite">
     <div class="boot-card glass-surface">
       <div class="boot-emblem" aria-hidden="true">
@@ -67,22 +97,22 @@
         </svg>
       </div>
       <h1 class="boot-title">استوديو حجرية برس</h1>
-      <p id="boot-status-text" class="boot-subtitle">جارٍ تهيئة النواة المعزولة والتحقق من الجلسة...</p>
+      <p id="boot-status-text" class="boot-subtitle">جارٍ فتح الاستوديو...</p>
       <div class="boot-progress" aria-hidden="true">
         <span class="boot-progress-bar"></span>
       </div>
 
-      <!-- خيارات الإنقاذ التلقائي على الجوال إذا تأخر الإقلاع -->
+      <!-- خيارات الإنقاذ الصامتة (لا تظهر إلا عند تعثر فعلي في الإقلاع) -->
       <div id="boot-fallback" class="boot-fallback" hidden>
         <p id="boot-fallback-msg" class="boot-fallback-msg">
-          استغرق الإقلاع وقتاً أطول من المعتاد. يمكنك فتح الفاحص الجراحي أو تحديث الجلسة.
+          تأخر فتح الاستوديو عن المعتاد. يمكنك تحديث الصفحة أو فتح الفاحص.
         </p>
         <div class="boot-fallback-actions">
-          <button type="button" id="boot-open-diag" class="hp-btn hp-btn-primary">
-            فتح الفاحص الجراحي
-          </button>
-          <button type="button" id="boot-hard-reload" class="hp-btn hp-btn-ghost">
+          <button type="button" id="boot-hard-reload" class="hp-btn hp-btn-primary">
             إعادة التحميل
+          </button>
+          <button type="button" id="boot-open-diag" class="hp-btn hp-btn-ghost">
+            الفاحص الجراحي
           </button>
         </div>
       </div>
@@ -102,14 +132,22 @@
   <div id="lock-overlay-root" class="lock-overlay-root" hidden></div>
   <div id="diag-root" class="diag-root" hidden></div>
 
-  <!-- مصيدة تشخيص مبكرة تعمل قبل تحميل وحدات ES لحماية تجربة الجوال -->
+  <!-- مصيدة تشخيص مبكرة وإدارة الإقلاع الفوري -->
   <script>
     (function () {
       var bootLog = [];
       var booted = false;
+      var instantBoot = document.documentElement.dataset.instantBoot === '1';
 
       window.__HP_BOOT_STARTED_AT__ = Date.now();
       window.__HP_BOOT_LOG__ = bootLog;
+
+      if (instantBoot) {
+        var instantSplash = document.getElementById('boot-splash');
+        var instantShell = document.getElementById('studio-shell');
+        if (instantSplash) instantSplash.hidden = true;
+        if (instantShell) instantShell.hidden = false;
+      }
 
       function pushBootEvent(level, message, detail) {
         bootLog.push({
@@ -144,16 +182,17 @@
         var splash = document.getElementById('boot-splash');
         if (splash) {
           splash.classList.add('is-hidden');
-          window.setTimeout(function () {
-            splash.hidden = true;
-          }, 260);
+          splash.hidden = true;
         }
       };
 
       window.setTimeout(function () {
         if (booted) return;
+        delete document.documentElement.dataset.instantBoot;
+        var splash = document.getElementById('boot-splash');
         var fallback = document.getElementById('boot-fallback');
         var msg = document.getElementById('boot-fallback-msg');
+        if (splash) splash.hidden = false;
         if (fallback) fallback.hidden = false;
         if (msg && bootLog.length > 0) {
           msg.textContent = 'رُصد تعثر أثناء الإقلاع: ' + bootLog[bootLog.length - 1].message;
