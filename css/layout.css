@@ -1,22 +1,49 @@
 /* =============================================================================
-   تنسيقات الهيكل البصري والبانر والشريط السفلي المغناطيسي — استوديو حجرية برس
-   المرحلة 1 — متوافق تماماً مع css/tokens.css ومضبوط لسلاسة اللمس على الجوال
+   تنسيقات الهيكل البصري والبانر والشريط السفلي المتكيّف — استوديو حجرية برس
+   يدعم وضع ملء الشاشة للدفتر الأبيض + الشريط المتكيّف على مستوى النظام
+   متوافق تماماً مع css/tokens.css ومضبوط لسلاسة اللمس على الجوال
    ============================================================================= */
 
 :root {
   --hp-dock-crimson-glass: linear-gradient(
     135deg,
-    rgba(255, 241, 242, 0.88) 0%,
-    rgba(255, 228, 230, 0.84) 55%,
-    rgba(254, 205, 211, 0.78) 100%
+    rgba(255, 241, 242, 0.9) 0%,
+    rgba(255, 228, 230, 0.86) 55%,
+    rgba(254, 205, 211, 0.82) 100%
   );
+  --hp-dock-white-glass: rgba(255, 255, 255, 0.94);
   --hp-dock-border: rgba(225, 29, 72, 0.22);
   --hp-dock-shadow:
-    0 18px 42px rgba(225, 29, 72, 0.18),
+    0 18px 42px rgba(225, 29, 72, 0.16),
     0 4px 14px rgba(30, 22, 29, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
   --hp-magnet-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
   --hp-z-sheet: 72;
+}
+
+/* =============================================================================
+   0. وضع ملء الشاشة (للدفتر الأبيض ومونتاج الصور)
+   ============================================================================= */
+
+body[data-fullscreen="on"] {
+  background: #ffffff;
+}
+
+body[data-fullscreen="on"] .ambient-layer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body[data-fullscreen="on"] .studio-header-host {
+  display: none !important;
+}
+
+body[data-fullscreen="on"] .studio-main {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0 0 calc(86px + var(--hp-safe-bottom, 0px));
+  min-height: 100dvh;
 }
 
 /* =============================================================================
@@ -25,7 +52,7 @@
 
 .hp-header-wrap {
   width: 100%;
-  padding: calc(8px + var(--hp-safe-top)) 12px 6px;
+  padding: calc(8px + var(--hp-safe-top, 0px)) 12px 6px;
   pointer-events: none;
 }
 
@@ -37,7 +64,7 @@
   margin: 0 auto;
   padding: 8px 12px;
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(225, 29, 72, 0.16);
   box-shadow:
     0 10px 30px rgba(225, 29, 72, 0.09),
@@ -241,7 +268,6 @@
   object-fit: cover;
 }
 
-/* شريط تنبيه وضع معاينة الصحفي (يظهر للمطور فقط عند تفعيل المعاينة) */
 .hp-preview-ribbon {
   pointer-events: auto;
   max-width: var(--hp-max-width);
@@ -268,16 +294,21 @@
 }
 
 /* =============================================================================
-   2. الشريط السفلي الزجاجي القرمزي الفاتح بالحركة المغناطيسية (js/shell/dock.js)
-   5 عناصر أيقونية متوازنة — المراسلات السرية مستبعدة منه نهائياً
+   2. الشريط السفلي الزجاجي المتكيّف (الوضع الرئيسي + الوضع السياقي)
    ============================================================================= */
 
 .hp-dock-wrap {
   width: 100%;
-  padding: 0 12px calc(10px + var(--hp-safe-bottom));
+  padding: 0 12px calc(10px + var(--hp-safe-bottom, 0px));
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   pointer-events: none;
+}
+
+.hp-dock-wrap.is-edge-to-edge {
+  padding: 0 8px calc(8px + var(--hp-safe-bottom, 0px));
 }
 
 .hp-dock {
@@ -298,9 +329,9 @@
   align-items: center;
   gap: 4px;
   isolation: isolate;
+  transition: transform 240ms var(--hp-magnet-spring), opacity 180ms ease;
 }
 
-/* الكبسولة المغناطيسية المنزلقة خلف العنصر النشط (معزولة على GPU) */
 .hp-dock-magnet {
   position: absolute;
   top: 6px;
@@ -371,7 +402,6 @@
   stroke-width: 2.35;
 }
 
-/* نقطة مؤشر سفلية دقيقة للعنصر النشط بدلاً من ازدحام النص */
 .hp-dock-dot {
   width: 5px;
   height: 5px;
@@ -379,9 +409,7 @@
   background: var(--hp-crimson);
   opacity: 0;
   transform: scale(0.3);
-  transition:
-    opacity 200ms ease,
-    transform 260ms var(--hp-magnet-spring);
+  transition: opacity 200ms ease, transform 260ms var(--hp-magnet-spring);
 }
 
 .hp-dock-item.is-active .hp-dock-dot {
@@ -389,7 +417,6 @@
   transform: scale(1);
 }
 
-/* شارة عدّاد صغيرة على أيقونات الشريط (مثل مواد المراجعة المعلّقة) */
 .hp-dock-badge {
   position: absolute;
   top: 4px;
@@ -408,7 +435,6 @@
   pointer-events: none;
 }
 
-/* زر الإنشاء المركزي البارز (+ الدفتر المركّز) بحركة مغناطيسية خاصة */
 .hp-dock-item-center {
   width: 54px;
   height: 54px;
@@ -416,7 +442,7 @@
   border-radius: 20px;
   background: linear-gradient(145deg, var(--hp-crimson-bright) 0%, var(--hp-crimson) 100%);
   color: var(--hp-white);
-  border: 3px solid rgba(255, 255, 255, 0.92);
+  border: 3px solid rgba(255, 255, 255, 0.94);
   box-shadow:
     0 12px 26px rgba(225, 29, 72, 0.36),
     0 3px 8px rgba(159, 18, 57, 0.22);
@@ -439,11 +465,6 @@
     0 14px 30px rgba(225, 29, 72, 0.42);
 }
 
-.hp-dock-item-center.is-active .hp-icon {
-  transform: rotate(45deg) scale(1.06);
-}
-
-/* تلميح نصي يظهر على الشاشات الأكبر عند التمرير دون ازدحام على الجوال */
 .hp-dock-tooltip {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -469,6 +490,213 @@
 }
 
 /* =============================================================================
+   2B. الوضع السياقي المتكيّف للشريط السفلي (أدوات الكتابة، التفاصيل، والمونتاج)
+   ============================================================================= */
+
+.hp-dock.is-adaptive {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: auto;
+  min-height: 58px;
+  max-width: 560px;
+  padding: 7px 8px;
+  border-radius: 24px;
+  background: var(--hp-dock-white-glass);
+  border: 1px solid rgba(225, 29, 72, 0.18);
+  box-shadow:
+    0 14px 36px rgba(30, 22, 29, 0.11),
+    0 3px 10px rgba(225, 29, 72, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  animation: hpDockSwap 220ms var(--hp-magnet-spring);
+}
+
+.hp-dock.is-adaptive.is-crimson-tint {
+  background: var(--hp-dock-crimson-glass);
+}
+
+@keyframes hpDockSwap {
+  from {
+    opacity: 0.4;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.hp-dock-ctx-scroll {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 1px 2px;
+}
+
+.hp-dock-ctx-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.hp-dock-ctx-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.hp-dock-ctx-pin {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.hp-dock-ctx-sep {
+  width: 1px;
+  height: 24px;
+  background: rgba(225, 29, 72, 0.16);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.hp-dock-ctx-btn {
+  flex-shrink: 0;
+  min-width: 40px;
+  height: 42px;
+  padding: 0 11px;
+  border-radius: 15px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--hp-ink);
+  font-family: var(--hp-font-body);
+  font-size: 0.82rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 130ms ease,
+    box-shadow 150ms ease;
+}
+
+.hp-dock-ctx-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.hp-dock-ctx-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.hp-dock-ctx-btn.is-icon-only {
+  width: 42px;
+  padding: 0;
+}
+
+.hp-dock-ctx-btn.is-grow {
+  flex: 1;
+}
+
+.hp-dock-ctx-btn.is-ghost {
+  background: rgba(30, 22, 29, 0.04);
+  color: var(--hp-ink-secondary);
+}
+
+.hp-dock-ctx-btn.is-ghost:hover:not(:disabled) {
+  background: var(--hp-rose-50);
+  color: var(--hp-crimson);
+}
+
+.hp-dock-ctx-btn.is-soft {
+  background: var(--hp-rose-50);
+  border-color: rgba(225, 29, 72, 0.18);
+  color: var(--hp-crimson);
+}
+
+.hp-dock-ctx-btn.is-primary {
+  background: linear-gradient(135deg, var(--hp-crimson-bright), var(--hp-crimson));
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.28);
+  padding: 0 16px;
+}
+
+.hp-dock-ctx-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+
+.hp-dock-ctx-btn.is-active {
+  background: var(--hp-rose-100);
+  border-color: rgba(225, 29, 72, 0.32);
+  color: var(--hp-crimson);
+}
+
+.hp-dock-ctx-text-badge {
+  font-family: var(--hp-font-heading);
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* كبسولة صغيرة لاستعادة الشريط عند إخفائه أثناء الكتابة الحرة */
+.hp-dock-reveal-pill {
+  pointer-events: auto;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(225, 29, 72, 0.24);
+  color: var(--hp-crimson);
+  font-size: 0.8rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(225, 29, 72, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: hpDockSwap 200ms var(--hp-magnet-spring);
+}
+
+.hp-dock-reveal-pill:active {
+  transform: scale(0.95);
+}
+
+/* درج الأدوات الفرعية المنبثق فوق الشريط المتكيّف (مثل قائمة Aa والألوان والأحجام) */
+.hp-dock-popover {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 560px;
+  border-radius: 22px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid rgba(225, 29, 72, 0.2);
+  box-shadow:
+    0 18px 42px rgba(30, 22, 29, 0.16),
+    0 4px 14px rgba(225, 29, 72, 0.1);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: hpDockSwap 190ms var(--hp-magnet-spring);
+}
+
+/* =============================================================================
    3. قائمة «المزيد» الزجاجية المنزلقة (More Bottom Sheet)
    ============================================================================= */
 
@@ -480,7 +708,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 12px 12px calc(12px + var(--hp-safe-bottom));
+  padding: 12px 12px calc(12px + var(--hp-safe-bottom, 0px));
   pointer-events: auto;
   animation: hpFadeIn 180ms var(--hp-ease);
 }
@@ -658,7 +886,7 @@
 
 @media (max-width: 420px) {
   .hp-header-wrap {
-    padding: calc(6px + var(--hp-safe-top)) 10px 4px;
+    padding: calc(6px + var(--hp-safe-top, 0px)) 10px 4px;
   }
 
   .hp-header {
@@ -685,12 +913,18 @@
   }
 
   .hp-dock-wrap {
-    padding: 0 10px calc(8px + var(--hp-safe-bottom));
+    padding: 0 10px calc(8px + var(--hp-safe-bottom, 0px));
   }
 
   .hp-dock {
     height: 62px;
     border-radius: 24px;
+    padding: 6px;
+  }
+
+  .hp-dock.is-adaptive {
+    min-height: 56px;
+    border-radius: 22px;
     padding: 6px;
   }
 
