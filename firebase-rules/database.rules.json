@@ -1,0 +1,75 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "system_flags": {
+      ".read": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || root.child('staff_directory').child(auth.uid).child('status').val() == 'active')",
+      ".write": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('role').val() == 'managing_editor')))"
+    },
+
+    "emergency_ping": {
+      ".read": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || root.child('staff_directory').child(auth.uid).child('status').val() == 'active')",
+      ".write": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('role').val() == 'managing_editor' || root.child('staff_directory').child(auth.uid).child('canManageBreaking').val() == true)))"
+    },
+
+    "staff_directory": {
+      ".read": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || root.child('staff_directory').child(auth.uid).child('status').val() == 'active')",
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || (data.child('email').val() != 'rawialshamal@gmail.com' && newData.child('email').val() != 'rawialshamal@gmail.com' && root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('role').val() == 'managing_editor' || root.child('staff_directory').child(auth.uid).child('canDelegatePermissions').val() == true)))"
+      }
+    },
+
+    "chat_id_lookup": {
+      ".read": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || root.child('staff_directory').child(auth.uid).child('status').val() == 'active')",
+      "$chatId": {
+        ".write": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('role').val() == 'managing_editor' || root.child('staff_directory').child(auth.uid).child('canDelegatePermissions').val() == true)))"
+      }
+    },
+
+    "presence": {
+      ".read": "auth != null && (auth.token.email == 'rawialshamal@gmail.com' || root.child('staff_directory').child(auth.uid).child('status').val() == 'active')",
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        "$sessionId": {
+          ".write": "auth != null && (auth.uid == $uid || auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child($uid).child('email').val() != 'rawialshamal@gmail.com' && root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('role').val() == 'managing_editor')))"
+        }
+      }
+    },
+
+    "threads": {
+      "$threadId": {
+        ".read": "auth != null && root.child('system_flags').child('secretChatEnabled').val() == true && data.child('meta/participants').child(auth.uid).val() == true && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('canUseSecretChat').val() == true)))",
+        "meta": {
+          ".write": "auth != null && root.child('system_flags').child('secretChatEnabled').val() == true && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('canUseSecretChat').val() == true))) && ((!data.exists() && newData.child('participants').child(auth.uid).val() == true) || data.child('participants').child(auth.uid).val() == true)"
+        },
+        "messages": {
+          ".indexOn": ["createdAt"],
+          "$msgId": {
+            ".write": "auth != null && root.child('system_flags').child('secretChatEnabled').val() == true && root.child('threads').child($threadId).child('meta/participants').child(auth.uid).val() == true && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('canUseSecretChat').val() == true))) && ((!data.exists() && newData.child('senderUid').val() == auth.uid) || (data.exists() && data.child('senderUid').val() == auth.uid))"
+          }
+        }
+      }
+    },
+
+    "user_threads": {
+      "$uid": {
+        ".indexOn": ["lastMessageAt"],
+        ".read": "auth != null && auth.uid == $uid && root.child('system_flags').child('secretChatEnabled').val() == true && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('canUseSecretChat').val() == true)))",
+        "$threadId": {
+          ".write": "auth != null && root.child('system_flags').child('secretChatEnabled').val() == true && (auth.token.email == 'rawialshamal@gmail.com' || (root.child('staff_directory').child(auth.uid).child('status').val() == 'active' && (root.child('staff_directory').child(auth.uid).child('role').val() == 'developer' || root.child('staff_directory').child(auth.uid).child('canUseSecretChat').val() == true))) && (auth.uid == $uid || (root.child('threads').child($threadId).child('meta/participants').child(auth.uid).val() == true && root.child('threads').child($threadId).child('meta/participants').child($uid).val() == true))"
+        }
+      }
+    },
+
+    "typing": {
+      "$threadId": {
+        ".read": "auth != null && root.child('system_flags').child('secretChatEnabled').val() == true && root.child('threads').child($threadId).child('meta/participants').child(auth.uid).val() == true",
+        "$uid": {
+          ".write": "auth != null && auth.uid == $uid && root.child('system_flags').child('secretChatEnabled').val() == true && root.child('threads').child($threadId).child('meta/participants').child(auth.uid).val() == true"
+        }
+      }
+    }
+  }
+}
