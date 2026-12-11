@@ -1,6 +1,6 @@
 // =============================================================================
-// وحدة المصادقة وحوكمة الجلسة — استوديو حجرية برس (Hujariya Press)
-// الدخول عبر Google (Popup + Redirect للهواتف)، التهيئة الجذرية، ومراقبة التجميد
+// وحدة المصادقة والفتح الفوري وحوكمة الجلسات — استوديو حجرية برس (Hujariya Press)
+// حفظ ثقة الجهاز للإقلاع المباشر + تحقق صامت بالخلفية + مراقبة التجميد والطرد
 // =============================================================================
 
 import {
@@ -54,14 +54,131 @@ let initialized = false;
 let sessionRegisteredForUid = '';
 
 const CHAT_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const TRUSTED_SESSION_KEY = 'hp_trusted_session_v1';
+const REDIRECT_PENDING_KEY = 'hp_auth_redirect_pending';
+const TRUSTED_SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 يوماً
 
 // =============================================================================
-// 1. أدوات مساعدة للمصادقة والمعرّفات والأجهزة
+// 1. إدارة بطاقة الجلسة الموثوقة على الجهاز (Instant-Open)
 // =============================================================================
+
+function serializeStaffForTrustedCache(staffData, uid, email) {
+  if (!staffData || typeof staffData !== 'object') return null;
+  return {
+    uid: uid || staffData.uid || '',
+    staffCode: staffData.staffCode || buildStaffCode(uid),
+    email: String(staffData.email || email || '').trim().toLowerCase(),
+    displayName: String(staffData.displayName || '').trim(),
+    jobTitle: String(staffData.jobTitle || '').trim(),
+    bio: String(staffData.bio || '').trim(),
+    photoUrl: String(staffData.photoUrl || '').trim(),
+    whatsapp: String(staffData.whatsapp || '').trim(),
+    role: staffData.role || ROLES.CORRESPONDENT,
+    status: staffData.status || STAFF_STATUSES.ACTIVE,
+    forceReview: staffData.forceReview === true,
+    isVerified: staffData.isVerified === true,
+    showInPublicWriters: staffData.showInPublicWriters === true,
+    chatId: String(staffData.chatId || '').trim(),
+    permissions:
+      staffData.permissions && typeof staffData.permissions === 'object'
+        ? { ...staffData.permissions }
+        : buildDefaultPermissionsForRole(staffData.role || ROLES.CORRESPONDENT),
+    passkeyEnabled: staffData.passkeyEnabled === true,
+    pushPrefs:
+      staffData.pushPrefs && typeof staffData.pushPrefs === 'object'
+        ? { ...staffData.pushPrefs }
+        : { enabled: false, hideSecretPreview: true },
+  };
+}
 
 /**
- * التحقق مما إذا كان البريد الإلكتروني يعود للمؤسس الجذري.
+ * قراءة بطاقة الجلسة الموثوقة المحفوظة محلياً للفتح الفوري دون انتظار.
  */
+export function readTrustedSessionCache() {
+  try {
+    const raw = window.localStorage.getItem(TRUSTED_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const savedAt = Number(parsed.savedAt) || 0;
+    if (!savedAt || Date.now() - savedAt > TRUSTED_SESSION_MAX_AGE_MS) {
+      window.localStorage.removeItem(TRUSTED_SESSION_KEY);
+      return null;
+    }
+
+    if (!parsed.user?.uid || !parsed.staff?.uid) return null;
+    if (parsed.staff.status !== STAFF_STATUSES.ACTIVE && !isRootEmail(parsed.user.email)) {
+      return null;
+    }
+
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function hasTrustedSessionCache() {
+  return Boolean(readTrustedSessionCache());
+}
+
+function writeTrustedSessionCache(userObj, staffObj) {
+  if (!userObj?.uid || !staffObj) return;
+  const cleanStaff = serializeStaffForTrustedCache(staffObj, userObj.uid, userObj.email);
+  if (!cleanStaff) return;
+
+  try {
+    window.localStorage.setItem(
+      TRUSTED_SESSION_KEY,
+      JSON.stringify({
+        user: {
+          uid: userObj.uid,
+          email: String(userObj.email || '').trim().toLowerCase(),
+          displayName: userObj.displayName || cleanStaff.displayName || '',
+          photoURL: userObj.photoURL || cleanStaff.photoUrl || '',
+          emailVerified: userObj.emailVerified === true,
+        },
+        staff: cleanStaff,
+        savedAt: Date.now(),
+      })
+    );
+  } catch {
+    // تجاهل قيود التخزين في أوضاع التصفح المقيدة
+  }
+}
+
+export function clearTrustedSessionCache() {
+  try {
+    window.localStorage.removeItem(TRUSTED_SESSION_KEY);
+  } catch {
+    // تجاهل
+  }
+}
+
+function markRedirectPending(pending) {
+  try {
+    if (pending) {
+      window.sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    // تجاهل
+  }
+}
+
+function isRedirectPending() {
+  try {
+    return window.sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+// =============================================================================
+// 2. أدوات مساعدة للمصادقة والمعرّفات والأجهزة
+// =============================================================================
+
 function isRootEmail(email) {
   return (
     typeof email === 'string' &&
@@ -91,9 +208,6 @@ export function generateSecretChatId() {
   return `HP-${partA}-${partB}`;
 }
 
-/**
- * توليد معرّف كادر مؤسسي مختصر للعرض في بطاقة المعرّفات.
- */
 function buildStaffCode(uid) {
   const clean = String(uid || '')
     .replace(/[^a-zA-Z0-9]/g, '')
@@ -102,9 +216,6 @@ function buildStaffCode(uid) {
   return `STF-${clean || 'ROOT'}`;
 }
 
-/**
- * استخلاص وصف واضح لجهاز الجلسة الحالية (لإدارة الجلسات النشطة في المرحلة 7).
- */
 function detectDeviceDescriptor() {
   const ua = navigator.userAgent || '';
   let os = 'جهاز غير محدد';
@@ -134,9 +245,6 @@ function detectDeviceDescriptor() {
   };
 }
 
-/**
- * تبسيط كائن Firebase User لتخزينه بأمان في الحالة المركزية.
- */
 function serializeFirebaseUser(fbUser) {
   if (!fbUser) return null;
   return {
@@ -148,15 +256,12 @@ function serializeFirebaseUser(fbUser) {
   };
 }
 
-/**
- * ترجمة أخطاء مصادقة Firebase إلى رسائل عربية واضحة مع إرشاد عملي عند الحاجة.
- */
 export function mapAuthErrorToArabic(err) {
   const code = err?.code || '';
 
   switch (code) {
     case 'auth/unauthorized-domain':
-      return `النطاق الحالي (${window.location.hostname}) غير مضاف في قائمة Authorized Domains داخل Firebase Auth. أضفه من لوحة Firebase > Authentication > Settings > Authorized domains ثم أعد المحاولة.`;
+      return `النطاق الحالي (${window.location.hostname}) غير مضاف في قائمة Authorized Domains داخل Firebase Auth.`;
     case 'auth/popup-closed-by-user':
       return 'أُغلقت نافذة تسجيل الدخول قبل إتمام العملية.';
     case 'auth/cancelled-popup-request':
@@ -177,13 +282,9 @@ export function mapAuthErrorToArabic(err) {
 }
 
 // =============================================================================
-// 2. مزامنة دليل الكادر في RTDB وتهيئة المؤسس الجذري عند أول دخول
+// 3. مزامنة دليل الكادر في RTDB وتهيئة المؤسس الجذري عند أول دخول
 // =============================================================================
 
-/**
- * مزامنة الحقول الأمنية المختصرة لعضو الكادر في RTDB لتعمل قواعد المراسلات والجلسات بدقة.
- * (تُستدعى فقط لحساب المؤسس أو الإدارة المخوّلة بكتابة staff_directory في database.rules.json).
- */
 export async function syncStaffDirectoryToRtdb(uid, staffData) {
   if (!uid || !staffData) return;
 
@@ -215,9 +316,6 @@ export async function syncStaffDirectoryToRtdb(uid, staffData) {
   }
 }
 
-/**
- * تهيئة وثيقة المؤسس الجذري وإعدادات النظام الأولية تلقائياً عند أول تشغيل نظيف من الصفر.
- */
 async function ensureRootFounderBootstrapped(fbUser) {
   const staffRef = doc(db, COLLECTIONS.STAFF, fbUser.uid);
   const snap = await getDoc(staffRef);
@@ -286,7 +384,7 @@ async function ensureRootFounderBootstrapped(fbUser) {
     needsFix = true;
   }
 
-  await updateDoc(staffRef, updates).catch(() => {});
+  updateDoc(staffRef, updates).catch(() => {});
 
   const merged = {
     ...existing,
@@ -297,9 +395,6 @@ async function ensureRootFounderBootstrapped(fbUser) {
   };
 
   if (needsFix || !existing.chatId) {
-    await syncStaffDirectoryToRtdb(fbUser.uid, merged);
-  } else {
-    // مزامنة صامتة لضمان تطابق RTDB بعد الهدم وإعادة التأسيس
     syncStaffDirectoryToRtdb(fbUser.uid, merged).catch(() => {});
   }
 
@@ -307,9 +402,6 @@ async function ensureRootFounderBootstrapped(fbUser) {
   return merged;
 }
 
-/**
- * إنشاء وثائق الإعدادات الأساسية النظيفة في Firestore وRTDB مرة واحدة إذا لم تكن موجودة.
- */
 async function seedDefaultSystemSettingsIfMissing() {
   const domainsRef = doc(db, COLLECTIONS.SYSTEM_SETTINGS, SYSTEM_SETTING_DOCS.DOMAINS);
   const domainsSnap = await getDoc(domainsRef).catch(() => null);
@@ -354,14 +446,13 @@ async function seedDefaultSystemSettingsIfMissing() {
     }).catch(() => {});
   }
 
-  // التأكد من ضبط علم المراسلات السرية على مغلق افتراضياً في RTDB
   await rtdbUpdate(rtdbRef(rtdb, RTDB_PATHS.SYSTEM_FLAGS), {
     initializedAt: Date.now(),
   }).catch(() => {});
 }
 
 // =============================================================================
-// 3. تسجيل جلسة الجهاز ومراقبة الطرد الفوري عن بُعد والتجميد
+// 4. تسجيل جلسة الجهاز ومراقبة الطرد الفوري عن بُعد والتجميد
 // =============================================================================
 
 async function registerCurrentDeviceSession(uid) {
@@ -418,7 +509,6 @@ function startSessionWatcher(uid) {
         return;
       }
 
-      // إذا حُذفت وثيقة الجلسة بعد تسجيلها فهذا يعني طرداً فورياً من الإدارة
       if (seenOnce && sessionRegisteredForUid === uid) {
         logoutStudio({
           reason: 'تم تسجيل خروج هذا الجهاز من إدارة الجلسات النشطة.',
@@ -432,7 +522,7 @@ function startSessionWatcher(uid) {
 }
 
 // =============================================================================
-// 4. مراقبة الإعدادات المؤسسية ووضع الطوارئ وأعلام النظام لحظياً
+// 5. مراقبة الإعدادات المؤسسية ووضع الطوارئ وأعلام النظام لحظياً
 // =============================================================================
 
 function stopSettingsWatchers() {
@@ -447,7 +537,7 @@ function stopSettingsWatchers() {
 }
 
 function startSettingsWatchers() {
-  stopSettingsWatchers();
+  if (settingsUnsubscribers.length > 0) return;
 
   const watchedDocs = [
     {
@@ -503,7 +593,6 @@ function startSettingsWatchers() {
     settingsUnsubscribers.push(unsub);
   }
 
-  // مراقبة أعلام النظام اللحظية في RTDB (مثل تفعيل/تعطيل المراسلات السرية)
   const flagsRef = rtdbRef(rtdb, RTDB_PATHS.SYSTEM_FLAGS);
   const unsubFlags = rtdbOnValue(
     flagsRef,
@@ -526,7 +615,7 @@ function startSettingsWatchers() {
 }
 
 // =============================================================================
-// 5. مراقبة وثيقة عضو الكادر وتطبيق الحوكمة اللحظية
+// 6. مراقبة وثيقة عضو الكادر بصمت في الخلفية وتطبيق الحوكمة اللحظية
 // =============================================================================
 
 function stopStaffWatcher() {
@@ -560,23 +649,28 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
   staffUnsubscribe = onSnapshot(
     staffRef,
     async (snap) => {
+      const serializedUser = serializeFirebaseUser(fbUser);
+
       if (!snap.exists()) {
         if (rootAccount) {
           try {
             const created = await ensureRootFounderBootstrapped(fbUser);
+            const staffObj = { ...created, uid: fbUser.uid };
             updateSection('auth', {
               status: 'authenticated',
-              user: serializeFirebaseUser(fbUser),
-              staff: { ...created, uid: fbUser.uid },
+              user: serializedUser,
+              staff: staffObj,
               errorMessage: '',
             });
-            await registerCurrentDeviceSession(fbUser.uid).catch(() => {});
+            writeTrustedSessionCache(serializedUser, staffObj);
+            registerCurrentDeviceSession(fbUser.uid).catch(() => {});
             startSessionWatcher(fbUser.uid);
             startSettingsWatchers();
           } catch (err) {
+            clearTrustedSessionCache();
             updateSection('auth', {
               status: 'error',
-              user: serializeFirebaseUser(fbUser),
+              user: serializedUser,
               staff: null,
               errorMessage: mapAuthErrorToArabic(err),
             });
@@ -585,12 +679,12 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
           return;
         }
 
-        // حساب Google غير مسجل في كادر حجرية برس
+        clearTrustedSessionCache();
         stopSessionWatcher();
         stopSettingsWatchers();
         updateSection('auth', {
           status: 'unauthorized',
-          user: serializeFirebaseUser(fbUser),
+          user: serializedUser,
           staff: null,
           errorMessage:
             'هذا البريد الإلكتروني غير مسجل ضمن كادر استوديو حجرية برس. تواصل مع إدارة التحرير لإضافتك.',
@@ -606,25 +700,25 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
         email: (data.email || fbUser.email || '').trim().toLowerCase(),
         role: rootAccount ? ROLES.DEVELOPER : data.role || ROLES.CORRESPONDENT,
         status: rootAccount ? STAFF_STATUSES.ACTIVE : data.status || STAFF_STATUSES.FROZEN,
-        permissions:
-          rootAccount
-            ? buildDefaultPermissionsForRole(ROLES.DEVELOPER)
-            : {
-                ...buildDefaultPermissionsForRole(data.role || ROLES.CORRESPONDENT),
-                ...(data.permissions && typeof data.permissions === 'object'
-                  ? data.permissions
-                  : {}),
-              },
+        permissions: rootAccount
+          ? buildDefaultPermissionsForRole(ROLES.DEVELOPER)
+          : {
+              ...buildDefaultPermissionsForRole(data.role || ROLES.CORRESPONDENT),
+              ...(data.permissions && typeof data.permissions === 'object'
+                ? data.permissions
+                : {}),
+            },
       };
 
-      // فحص التجميد اللحظي (طرد فوري من الاستوديو دون انتظار تحديث الصفحة)
+      // فحص التجميد اللحظي (طرد فوري ومسح بطاقة الثقة)
       if (!rootAccount && staffProfile.status !== STAFF_STATUSES.ACTIVE) {
+        clearTrustedSessionCache();
         stopSessionWatcher();
         stopSettingsWatchers();
         const wasAuthenticated = getState().auth.status === 'authenticated';
         updateSection('auth', {
           status: 'frozen',
-          user: serializeFirebaseUser(fbUser),
+          user: serializedUser,
           staff: staffProfile,
           errorMessage:
             'تم تجميد حسابك مؤقتاً من إدارة استوديو حجرية برس. راجع مدير التحرير أو مطور المنصة.',
@@ -638,20 +732,20 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
 
       updateSection('auth', {
         status: 'authenticated',
-        user: serializeFirebaseUser(fbUser),
+        user: serializedUser,
         staff: staffProfile,
         errorMessage: '',
       });
+      writeTrustedSessionCache(serializedUser, staffProfile);
 
       if (!lastLoginRecorded) {
         lastLoginRecorded = true;
-        // تحديث حقول الدخول الآمنة فقط (متوافقة 100% مع قواعد firestore.rules)
         updateDoc(staffRef, {
           lastLoginAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }).catch(() => {});
 
-        await registerCurrentDeviceSession(fbUser.uid).catch(() => {});
+        registerCurrentDeviceSession(fbUser.uid).catch(() => {});
         startSessionWatcher(fbUser.uid);
         startSettingsWatchers();
       }
@@ -659,11 +753,17 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
       finishInitial();
     },
     (err) => {
+      // في حال انقطاع الشبكة المؤقت مع وجود جلسة موثوقة مفعّلة، لا نطرد الصحفي من شاشته
+      if (getState().auth.status === 'authenticated' && hasTrustedSessionCache()) {
+        finishInitial();
+        return;
+      }
+
       updateSection('auth', {
         status: 'error',
         user: serializeFirebaseUser(fbUser),
         staff: null,
-        errorMessage: `تعذّر التحقق من ملف الكادر في قاعدة البيانات: ${err?.message || 'خطأ صلاحيات'}`,
+        errorMessage: `تعذّر التحقق من ملف الكادر: ${err?.message || 'خطأ صلاحيات'}`,
       });
       finishInitial();
     }
@@ -671,11 +771,13 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
 }
 
 // =============================================================================
-// 6. الواجهة البرمجية العامة لوحدة المصادقة
+// 7. الواجهة البرمجية العامة لوحدة المصادقة (فتح فوري + تحقق صامت)
 // =============================================================================
 
 /**
- * تهيئة منظومة المصادقة والانتظار حتى اكتمال أول فحص للحالة.
+ * تهيئة منظومة المصادقة:
+ * - إن وُجدت جلسة موثوقة محفوظة على الجهاز: تفتح الواجهة فوراً وتتحقق بصمت في الخلفية.
+ * - إن لم توجد جلسة موثوقة: تنتظر فحص Firebase لإظهار شاشة الدخول.
  */
 export async function initAuthSystem() {
   if (initialized) {
@@ -683,15 +785,36 @@ export async function initAuthSystem() {
   }
   initialized = true;
 
-  await ensureAuthPersistence();
+  // 1) الإقلاع الفوري من الجلسة الموثوقة المحفوظة على الهاتف (بدون انتظار شبكي)
+  const trusted = readTrustedSessionCache();
+  const openedInstantly = Boolean(trusted && !isRedirectPending());
 
-  // معالجة نتيجة العودة من تسجيل الدخول بوضع Redirect على الهواتف
-  try {
-    await getRedirectResult(auth);
-  } catch (err) {
-    const msg = mapAuthErrorToArabic(err);
-    updateSection('auth', { errorMessage: msg });
-    showToast(msg, { type: 'error', duration: 6500 });
+  if (openedInstantly) {
+    updateSection('auth', {
+      status: 'authenticated',
+      user: trusted.user,
+      staff: trusted.staff,
+      errorMessage: '',
+    });
+    startSettingsWatchers();
+  }
+
+  // ضبط ثبات الجلسة في الخلفية دون تعطيل الإقلاع الفوري
+  const persistencePromise = ensureAuthPersistence().catch(() => {});
+
+  // لا ننتظر getRedirectResult إلا إذا كان المستخدم عائداً فعلياً من تسجيل دخول مباشر
+  if (isRedirectPending()) {
+    markRedirectPending(false);
+    await persistencePromise;
+    try {
+      await getRedirectResult(auth);
+    } catch (err) {
+      const msg = mapAuthErrorToArabic(err);
+      updateSection('auth', { errorMessage: msg });
+      showToast(msg, { type: 'error', duration: 6500 });
+    }
+  } else if (!openedInstantly) {
+    await persistencePromise;
   }
 
   return new Promise((resolve) => {
@@ -702,26 +825,35 @@ export async function initAuthSystem() {
       resolve(getState().auth);
     };
 
+    // إذا فتحنا فورياً من الذاكرة الموثوقة، نُعيد التحكم للموجّه فوراً ليظهر التطبيق بلا تأخير
+    if (openedInstantly) {
+      settleOnce();
+    }
+
     authUnsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
+        clearTrustedSessionCache();
         stopAllUserWatchers();
         resetAuthState('unauthenticated', '');
         settleOnce();
         return;
       }
 
-      updateSection('auth', {
-        status: 'loading',
-        user: serializeFirebaseUser(fbUser),
-        errorMessage: '',
-      });
+      const currentAuth = getState().auth;
+      const alreadyMatchingTrusted =
+        currentAuth.status === 'authenticated' && currentAuth.user?.uid === fbUser.uid;
+
+      // لا نعرض حالة loading إطلاقاً إذا كانت الواجهة مفتوحة بالفعل لنفس الحساب الموثوق
+      if (!alreadyMatchingTrusted) {
+        updateSection('auth', {
+          status: 'loading',
+          user: serializeFirebaseUser(fbUser),
+          errorMessage: '',
+        });
+      }
 
       if (isRootEmail(fbUser.email)) {
-        try {
-          await ensureRootFounderBootstrapped(fbUser);
-        } catch {
-          // سيتعامل watchStaffProfile مع أي حالة متبقية
-        }
+        ensureRootFounderBootstrapped(fbUser).catch(() => {});
       }
 
       watchStaffProfile(fbUser, settleOnce);
@@ -737,6 +869,7 @@ export async function loginWithGoogle({ preferRedirect = false } = {}) {
   updateSection('auth', { errorMessage: '' });
 
   if (preferRedirect) {
+    markRedirectPending(true);
     await signInWithRedirect(auth, googleProvider);
     return { redirected: true };
   }
@@ -756,6 +889,7 @@ export async function loginWithGoogle({ preferRedirect = false } = {}) {
         type: 'info',
         duration: 3500,
       });
+      markRedirectPending(true);
       await signInWithRedirect(auth, googleProvider);
       return { redirected: true };
     }
@@ -767,12 +901,14 @@ export async function loginWithGoogle({ preferRedirect = false } = {}) {
 }
 
 /**
- * تسجيل الخروج النظيف وتنظيف جلسة الجهاز الحالية والمستمعين.
+ * تسجيل الخروج النظيف وتنظيف بطاقة الجلسة الموثوقة والمستمعين.
  */
 export async function logoutStudio({ reason = '', silent = false } = {}) {
   const currentUid = auth.currentUser?.uid || getState().auth.user?.uid || '';
   const sessionId = getOrCreateDeviceSessionId();
 
+  clearTrustedSessionCache();
+  markRedirectPending(false);
   stopAllUserWatchers();
 
   if (currentUid && sessionId) {
@@ -783,7 +919,7 @@ export async function logoutStudio({ reason = '', silent = false } = {}) {
   try {
     await signOut(auth);
   } catch {
-    // حتى لو تعذر الاتصال، ننظف الحالة محلياً
+    // تنظيف الحالة محلياً حتى لو تعذّر الاتصال
   }
 
   resetAuthState('unauthenticated', reason || '');
@@ -797,9 +933,6 @@ export async function logoutStudio({ reason = '', silent = false } = {}) {
   }
 }
 
-/**
- * إيقاف مستمع المصادقة الرئيسي (لأغراض التشخيص وإعادة التهيئة).
- */
 export function disposeAuthSystem() {
   stopAllUserWatchers();
   if (typeof authUnsubscribe === 'function') {
