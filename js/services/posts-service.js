@@ -1,6 +1,6 @@
 // =============================================================================
 // خدمة المنشورات وغرفة المراجعة التحريرية — استوديو حجرية برس
-// حفظ ونشر وجدولة + مزامنة لحظية + عزل صامت + قرارات المراجعة وحوكمة الصلاحيات
+// حفظ ونشر وجدولة + مزامنة لحظية + عزل صامت + تثبيت وتمييز ومفضلة + إحصاءات
 // =============================================================================
 
 import {
@@ -25,6 +25,7 @@ import { escapeAttr, escapeHtml, normalizeToDate } from '../core/ui.js';
 
 const POSTS_COLLECTION = COLLECTIONS?.POSTS || 'posts';
 const ARCHIVED_STATUS = POST_STATUSES?.ARCHIVED || 'archived';
+const FAVORITE_POSTS_KEY_PREFIX = 'hp_favorite_posts_v1_';
 
 // =============================================================================
 // 1. أدوات النصوص، الوسوم، الروابط اللطيفة، وتحويل المتن إلى HTML آمن
@@ -208,7 +209,7 @@ export function renderBodyToSafeHtml(markdownText = '') {
 }
 
 // =============================================================================
-// 2. مصفوفة الصلاحيات والحوكمة التحريرية (النشر المباشر، المراجعة، العزل الصامت)
+// 2. مصفوفة الصلاحيات والحوكمة التحريرية (النشر، المراجعة، التثبيت، العزل الصامت)
 // =============================================================================
 
 export function canCurrentUserPublishDirectly(state = getState()) {
@@ -233,6 +234,11 @@ export function canCurrentUserToggleBreaking(state = getState()) {
   return isAdmin(state) || isDeveloper(state) || hasPermission('canManageBreaking', state);
 }
 
+export function canCurrentUserPinOrFeature(state = getState()) {
+  if (!isActiveStaff(state)) return false;
+  return isAdmin(state) || isDeveloper(state) || hasPermission('canReview', state);
+}
+
 export function canCurrentUserEditPost(post, state = getState()) {
   if (!post || !isActiveStaff(state)) return false;
   if (canCurrentUserReviewPosts(state)) return true;
@@ -255,6 +261,55 @@ export function canCurrentUserDeletePost(post, state = getState()) {
   return Boolean(uid && post.authorUid === uid && post.status === POST_STATUSES.DRAFT);
 }
 
+// =============================================================================
+// 2B. المفضلة الشخصية للمنشورات (محلية لكل عضو كادر لسرعة الوصول)
+// =============================================================================
+
+function getFavoriteStorageKey(state = getState()) {
+  const uid = String(state.auth?.user?.uid || state.auth?.staff?.uid || 'anon').replace(
+    /[^a-zA-Z0-9_-]/g,
+    ''
+  );
+  return `${FAVORITE_POSTS_KEY_PREFIX}${uid}`;
+}
+
+export function getFavoritePostIds(state = getState()) {
+  try {
+    const raw = window.localStorage.getItem(getFavoriteStorageKey(state));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((id) => String(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function toggleFavoritePost(postId, state = getState()) {
+  const id = String(postId || '').trim();
+  if (!id) return false;
+
+  const set = new Set(getFavoritePostIds(state));
+  let isNowFav = false;
+  if (set.has(id)) {
+    set.delete(id);
+    isNowFav = false;
+  } else {
+    set.add(id);
+    isNowFav = true;
+  }
+
+  try {
+    window.localStorage.setItem(
+      getFavoriteStorageKey(state),
+      JSON.stringify(Array.from(set))
+    );
+  } catch {
+    // تجاهل قيود التخزين المحلي
+  }
+
+  return isNowFav;
+}
+
 function resolveSectionName(sectionId, state = getState()) {
   const sections =
     Array.isArray(state.settings?.sections) && state.settings.sections.length > 0
@@ -270,7 +325,7 @@ function resolveGovernorateName(governorateId) {
 }
 
 /**
- * تطبيع وثيقة منشور قادمة من Firestore لضمان حقول متسقة في كل الشاشات.
+ * تطبيع وثيقة منشور قادمة من Firestore لضمان حقول متسقة (بما فيها الإحصاءات والتثبيت والتمييز).
  */
 export function normalizePostRecord(id, raw = {}) {
   const data = raw && typeof raw === 'object' ? raw : {};
@@ -295,6 +350,14 @@ export function normalizePostRecord(id, raw = {}) {
   const reviewDecision = String(data.reviewDecision || '');
   const isReturnedForRevision =
     status === POST_STATUSES.DRAFT && reviewDecision === 'returned';
+
+  const statsFallback =
+    Number(data.wordCount) > 0
+      ? {
+          wordCount: Number(data.wordCount),
+          readingMinutes: Math.max(1, Number(data.readingMinutes) || 1),
+        }
+      : calculateReadingStats(data.title, data.lead, data.body);
 
   return {
     id: String(id || data.id || ''),
@@ -322,6 +385,8 @@ export function normalizePostRecord(id, raw = {}) {
     publicAuthorName,
     status,
     isBreaking: Boolean(data.isBreaking),
+    isPinned: Boolean(data.isPinned),
+    isFeatured: Boolean(data.isFeatured),
     isSponsored: Boolean(data.isSponsored),
     sponsorName: String(data.sponsorName || '').trim(),
     reviewNote: String(data.reviewNote || '').trim(),
@@ -337,8 +402,10 @@ export function normalizePostRecord(id, raw = {}) {
     updatedAtMs: updatedAt ? updatedAt.getTime() : 0,
     dossierId: String(data.dossierId || ''),
     liveCoverageId: String(data.liveCoverageId || ''),
-    wordCount: Number(data.wordCount) || 0,
-    readingMinutes: Number(data.readingMinutes) || 1,
+    wordCount: statsFallback.wordCount,
+    readingMinutes: statsFallback.readingMinutes,
+    viewsCount: Math.max(0, Number(data.viewsCount ?? data.views) || 0),
+    sharesCount: Math.max(0, Number(data.sharesCount ?? data.shares) || 0),
   };
 }
 
@@ -356,7 +423,7 @@ export async function getPostById(postId) {
 }
 
 /**
- * حفظ أو تحديث منشور مع تطبيق كامل قواعد الحوكمة وسرية الكاتب وفرض المراجعة.
+ * حفظ أو تحديث منشور مع تطبيق كامل قواعد الحوكمة وحماية حقول التثبيت والتمييز والإحصاءات.
  */
 export async function savePost(
   input = {},
@@ -464,6 +531,8 @@ export async function savePost(
     publicAuthorName,
     status: finalStatus,
     isBreaking,
+    isPinned: Boolean(existingPost?.isPinned),
+    isFeatured: Boolean(existingPost?.isFeatured),
     isSponsored: Boolean(existingPost?.isSponsored),
     sponsorName: existingPost?.sponsorName || '',
     reviewNote: String(input.reviewNote || '').trim(),
@@ -477,7 +546,6 @@ export async function savePost(
     updatedAt: fb.serverTimestamp(),
   };
 
-  // تصفير وسم "معاد للتعديل" عند إعادة إرسال المادة للمراجعة أو نشرها
   if (finalStatus === POST_STATUSES.REVIEW) {
     payload.reviewDecision = 'pending';
   } else if (finalStatus === POST_STATUSES.PUBLISHED) {
@@ -498,6 +566,8 @@ export async function savePost(
     };
   }
 
+  payload.viewsCount = 0;
+  payload.sharesCount = 0;
   payload.createdAt = fb.serverTimestamp();
   const createdRef = await fb.addDoc(fb.collection(fb.db, POSTS_COLLECTION), payload);
   return {
@@ -510,7 +580,7 @@ export async function savePost(
 }
 
 // =============================================================================
-// 4. الاشتراك اللحظي في قائمة المنشورات مع العزل الصامت وتحديث عدّاد الشريط السفلي
+// 4. الاشتراك اللحظي في قائمة المنشورات مع العزل الصامت وترتيب المثبّت أولاً
 // =============================================================================
 
 function filterAndSortPostsForCurrentUser(docs, state = getState()) {
@@ -520,16 +590,18 @@ function filterAndSortPostsForCurrentUser(docs, state = getState()) {
   const list = [];
   for (const d of docs) {
     const post = normalizePostRecord(d.id, d.data());
-    // العزل الصامت: الصحفي غير المخوّل بالمراجعة يرى مواده فقط
     if (!canReview && post.authorUid !== currentUid) {
       continue;
     }
     list.push(post);
   }
 
-  list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  // المنشورات المثبّتة تظهر في الصدارة دائماً، يليها الأحدث تحديثاً
+  list.sort((a, b) => {
+    if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+    return b.updatedAtMs - a.updatedAtMs;
+  });
 
-  // تحديث عدّاد غرفة المراجعة في الحالة العامة لإظهار الشارة الحية في الشريط السفلي
   if (canReview) {
     const pendingCount = list.filter((p) => p.status === POST_STATUSES.REVIEW).length;
     if (getState().ui?.pendingReviewCount !== pendingCount) {
@@ -540,9 +612,6 @@ function filterAndSortPostsForCurrentUser(docs, state = getState()) {
   return list;
 }
 
-/**
- * اشتراك لحظي في المنشورات (يدعم العزل الصامت والتعامل السلس مع الفهارس على الهاتف).
- */
 export function subscribeStudioPosts({ onData, onError, maxItems = 150 } = {}) {
   const state = getState();
   const canReview = canCurrentUserReviewPosts(state);
@@ -563,7 +632,6 @@ export function subscribeStudioPosts({ onData, onError, maxItems = 150 } = {}) {
       },
       (err) => {
         if (closed) return;
-        // في حال نقص فهرس Firestore المركّب، نتحوّل فوراً لاستعلام بسيط دون تعطيل الشاشة
         if (allowFallback) {
           const fallbackQ =
             !canReview && typeof fb.where === 'function' && currentUid
@@ -633,7 +701,7 @@ export async function listStudioPosts({ maxItems = 150 } = {}) {
 }
 
 // =============================================================================
-// 5. قرارات غرفة المراجعة والإجراءات السريعة على المنشورات
+// 5. قرارات غرفة المراجعة والتثبيت والتمييز والإجراءات السريعة
 // =============================================================================
 
 function getActorInfo() {
@@ -646,9 +714,6 @@ function getActorInfo() {
   };
 }
 
-/**
- * اعتماد مادة ونشرها فوراً من غرفة المراجعة.
- */
 export async function approveAndPublishPost(postId, { note = '' } = {}) {
   if (!canCurrentUserReviewPosts()) {
     throw new Error('لا تملك صلاحية اعتماد ونشر المواد من غرفة المراجعة.');
@@ -674,9 +739,6 @@ export async function approveAndPublishPost(postId, { note = '' } = {}) {
   return { ok: true, id, status: POST_STATUSES.PUBLISHED };
 }
 
-/**
- * اعتماد أو إعادة جدولة مادة عبر التقويم العربي الذكي.
- */
 export async function approveAndSchedulePost(postId, scheduledDate, { note = '' } = {}) {
   const state = getState();
   if (!canCurrentUserReviewPosts(state) && !canCurrentUserPublishDirectly(state)) {
@@ -705,9 +767,6 @@ export async function approveAndSchedulePost(postId, scheduledDate, { note = '' 
   return { ok: true, id, status: POST_STATUSES.SCHEDULED, scheduledFor: dateObj };
 }
 
-/**
- * إعادة مادة من غرفة المراجعة إلى المحرر مع ملاحظة تحريرية إلزامية.
- */
 export async function returnPostForRevision(postId, note = '') {
   if (!canCurrentUserReviewPosts()) {
     throw new Error('لا تملك صلاحية إعادة المواد للمراجعة.');
@@ -736,9 +795,6 @@ export async function returnPostForRevision(postId, note = '') {
   return { ok: true, id, status: POST_STATUSES.DRAFT, reviewDecision: 'returned' };
 }
 
-/**
- * تبديل حالة «خبر عاجل» بسرعة من بطاقة المنشور.
- */
 export async function togglePostBreaking(postId, nextBreaking) {
   if (!canCurrentUserToggleBreaking()) {
     throw new Error('لا تملك صلاحية إدارة الأخبار العاجلة.');
@@ -758,8 +814,47 @@ export async function togglePostBreaking(postId, nextBreaking) {
 }
 
 /**
- * أرشفة منشور وإخفاؤه من العرض العام مع الاحتفاظ به في الأرشيف.
+ * تثبيت أو إلغاء تثبيت منشور في صدارة القائمة والموقع العام.
  */
+export async function togglePostPinned(postId, nextPinned) {
+  if (!canCurrentUserPinOrFeature()) {
+    throw new Error('لا تملك صلاحية تثبيت المنشورات.');
+  }
+  const id = String(postId || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
+
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    isPinned: Boolean(nextPinned),
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
+  });
+
+  return { ok: true, id, isPinned: Boolean(nextPinned) };
+}
+
+/**
+ * تمييز أو إلغاء تمييز منشور (مختارات التحرير والواجهة البارزة).
+ */
+export async function togglePostFeatured(postId, nextFeatured) {
+  if (!canCurrentUserPinOrFeature()) {
+    throw new Error('لا تملك صلاحية تمييز المنشورات.');
+  }
+  const id = String(postId || '').trim();
+  if (!id) throw new Error('معرّف المادة غير صالح.');
+
+  const actor = getActorInfo();
+  await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
+    isFeatured: Boolean(nextFeatured),
+    updatedByUid: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: fb.serverTimestamp(),
+  });
+
+  return { ok: true, id, isFeatured: Boolean(nextFeatured) };
+}
+
 export async function archivePost(postId) {
   if (!canCurrentUserReviewPosts()) {
     throw new Error('لا تملك صلاحية أرشفة المنشورات.');
@@ -771,6 +866,7 @@ export async function archivePost(postId) {
   await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, id), {
     status: ARCHIVED_STATUS,
     isBreaking: false,
+    isPinned: false,
     scheduledFor: null,
     updatedByUid: actor.uid,
     updatedByName: actor.name,
@@ -780,9 +876,6 @@ export async function archivePost(postId) {
   return { ok: true, id, status: ARCHIVED_STATUS };
 }
 
-/**
- * إعادة منشور مؤرشف أو مجدول إلى مسودة.
- */
 export async function restorePostToDraft(postId) {
   const id = String(postId || '').trim();
   if (!id) throw new Error('معرّف المادة غير صالح.');
@@ -799,9 +892,6 @@ export async function restorePostToDraft(postId) {
   return { ok: true, id, status: POST_STATUSES.DRAFT };
 }
 
-/**
- * حذف مادة نهائياً بعد التحقق الصارم من الصلاحيات.
- */
 export async function deletePostById(postId, postRecord = null) {
   const id = String(postId || '').trim();
   if (!id) throw new Error('معرّف المادة غير صالح.');
