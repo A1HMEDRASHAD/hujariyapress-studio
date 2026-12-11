@@ -1,8 +1,8 @@
 // =============================================================================
 // خدمة محرك القوالب ومونتاج الصور عالي الدقة — استوديو حجرية برس
-// حزمة القوالب المثبّتة + دمج قوالب Firestore + عقد JSON لاستيراد أكواد Gemini
-// يدعم: طبقة شعار الموقع المستقل + عناوين متعددة بمواضع حرة X/Y + مقاسات متعددة
-// شارة عاجل فخمة وبارزة + هوية «حجرية برس» النقية — رسم حي على Canvas وتحميل ومشاركة
+// حزمة القوالب المثبّتة + دمج قوالب Firestore + عقد JSON لاستيراد وتصدير قوالب Gemini
+// يدعم: فلاتر الصور الاحترافية + التعتيم الجانبي + القلب والتدوير + تدرّج الخلفية الحر
+// طبقة شعار الموقع المستقل + عناوين متعددة بمواضع حرة X/Y + مقاسات متعددة + هوية نقية
 // =============================================================================
 
 import { COLLECTIONS, ORG_INFO } from '../config/constants.js';
@@ -26,13 +26,13 @@ const USER_PINNED_TPL_KEY = 'hp_user_pinned_templates_v1';
 
 // ذاكرة مؤقتة خفيفة للصور والشعارات المفكوكة لتسريع السحب المباشر على شاشة الهاتف
 const decodedImageCache = new Map();
-const MAX_IMAGE_CACHE_SIZE = 20;
+const MAX_IMAGE_CACHE_SIZE = 24;
 
 // =============================================================================
-// 1. مقاسات التصميم القياسية ومواصفة الكود الخارجي (عقد JSON لقوالب Gemini)
+// 1. المقاسات القياسية، فلاتر الصور الجاهزة، وعقد JSON لقوالب Gemini
 // =============================================================================
 
-export const TEMPLATE_SCHEMA_VERSION = '1.2';
+export const TEMPLATE_SCHEMA_VERSION = '1.3';
 
 export const CANVAS_SIZE_PRESETS = Object.freeze([
   { id: 'square', label: 'مربع 1:1', width: 1080, height: 1080 },
@@ -42,11 +42,121 @@ export const CANVAS_SIZE_PRESETS = Object.freeze([
 ]);
 
 /**
+ * فلاتر صور صحفية جاهزة بلمسة واحدة (قابلة للتعديل اليدوي بعدها بحرية كاملة).
+ */
+export const PHOTO_FILTER_PRESETS = Object.freeze([
+  {
+    id: 'original',
+    label: 'أصلي',
+    values: {
+      photoBrightness: 100,
+      photoContrast: 100,
+      photoSaturation: 100,
+      photoGrayscale: 0,
+      photoSepia: 0,
+      photoBlur: 0,
+      photoVignette: 0,
+    },
+  },
+  {
+    id: 'press-crisp',
+    label: 'صحفي حاد',
+    values: {
+      photoBrightness: 104,
+      photoContrast: 118,
+      photoSaturation: 112,
+      photoGrayscale: 0,
+      photoSepia: 0,
+      photoBlur: 0,
+      photoVignette: 18,
+    },
+  },
+  {
+    id: 'cinematic-warm',
+    label: 'سينمائي دافئ',
+    values: {
+      photoBrightness: 98,
+      photoContrast: 116,
+      photoSaturation: 115,
+      photoGrayscale: 0,
+      photoSepia: 18,
+      photoBlur: 0,
+      photoVignette: 34,
+    },
+  },
+  {
+    id: 'dramatic-dark',
+    label: 'درامي داكن',
+    values: {
+      photoBrightness: 86,
+      photoContrast: 132,
+      photoSaturation: 82,
+      photoGrayscale: 15,
+      photoSepia: 0,
+      photoBlur: 0,
+      photoVignette: 52,
+    },
+  },
+  {
+    id: 'press-bw',
+    label: 'أبيض وأسود',
+    values: {
+      photoBrightness: 102,
+      photoContrast: 128,
+      photoSaturation: 0,
+      photoGrayscale: 100,
+      photoSepia: 0,
+      photoBlur: 0,
+      photoVignette: 28,
+    },
+  },
+  {
+    id: 'archive-sepia',
+    label: 'أرشيفي',
+    values: {
+      photoBrightness: 96,
+      photoContrast: 112,
+      photoSaturation: 76,
+      photoGrayscale: 10,
+      photoSepia: 58,
+      photoBlur: 0,
+      photoVignette: 40,
+    },
+  },
+  {
+    id: 'bright-day',
+    label: 'مشرق نهاري',
+    values: {
+      photoBrightness: 114,
+      photoContrast: 108,
+      photoSaturation: 118,
+      photoGrayscale: 0,
+      photoSepia: 0,
+      photoBlur: 0,
+      photoVignette: 0,
+    },
+  },
+  {
+    id: 'soft-focus',
+    label: 'خلفية ناعمة',
+    values: {
+      photoBrightness: 92,
+      photoContrast: 106,
+      photoSaturation: 94,
+      photoGrayscale: 0,
+      photoSepia: 0,
+      photoBlur: 4,
+      photoVignette: 36,
+    },
+  },
+]);
+
+/**
  * نص الأمر الجاهز للنسخ وإرساله إلى Gemini عند الرغبة في توليد كود قالب جديد للاستوديو.
  */
 export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب إخباري لاستوديو «حجرية برس» بصيغة JSON صالحة فقط (بدون أي شرح خارج كود JSON) وفق هذا العقد القياسي تماماً:
 {
-  "schemaVersion": "1.2",
+  "schemaVersion": "1.3",
   "name": "اسم القالب المختصر بالعربية",
   "category": "عاجل | بطاقة | تقرير | ميداني | بيان | إنفوجرافيك",
   "tags": ["عاجل", "الحجرية", "تصميم"],
@@ -152,7 +262,7 @@ export function getAvailableTemplateFonts() {
 export const BUILTIN_TEMPLATES = Object.freeze([
   {
     id: 'tpl-breaking-crimson',
-    schemaVersion: '1.2',
+    schemaVersion: '1.3',
     source: 'builtin',
     name: 'عاجل — قرمزي',
     category: 'عاجل',
@@ -224,7 +334,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-quote-portrait',
-    schemaVersion: '1.2',
+    schemaVersion: '1.3',
     source: 'builtin',
     name: 'بطاقة تصريح',
     category: 'بطاقة',
@@ -296,7 +406,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-report-feature',
-    schemaVersion: '1.2',
+    schemaVersion: '1.3',
     source: 'builtin',
     name: 'غلاف تقرير خاص',
     category: 'تقرير',
@@ -368,7 +478,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-field-pulse',
-    schemaVersion: '1.2',
+    schemaVersion: '1.3',
     source: 'builtin',
     name: 'نبض الميدان',
     category: 'ميداني',
@@ -440,7 +550,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-official-statement',
-    schemaVersion: '1.2',
+    schemaVersion: '1.3',
     source: 'builtin',
     name: 'بيان وتنويه',
     category: 'بيان',
@@ -512,7 +622,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-stat-highlight',
-    schemaVersion: '1.2',
+    schemaVersion: '1.3',
     source: 'builtin',
     name: 'إنفوجرافيك رقمي',
     category: 'إنفوجرافيك',
@@ -585,7 +695,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
 ]);
 
 // =============================================================================
-// 4. إدارة التثبيت الإضافي الخاص بالمحرر + جلب القوالب المدمجة والسحابية
+// 4. إدارة التثبيت الإضافي الخاص بالمحرر + جلب وحفظ القوالب السحابية
 // =============================================================================
 
 export function getUserPinnedTemplateIds() {
@@ -753,6 +863,83 @@ export function validateAndNormalizeTemplateJson(input) {
 }
 
 /**
+ * تحويل حالة التصميم الحالية داخل الاستوديو إلى كود قالب JSON قياسي قابل للحفظ أو النسخ.
+ */
+export function exportTemplateJsonFromState(template, editorState = {}, meta = {}) {
+  const base = template || BUILTIN_TEMPLATES[0];
+  const name = String(meta.name || `${base.name} — مخصّص`).trim().slice(0, 60);
+  const category = String(meta.category || base.category || 'عام').trim().slice(0, 32);
+
+  return validateAndNormalizeTemplateJson({
+    schemaVersion: TEMPLATE_SCHEMA_VERSION,
+    name,
+    category,
+    tags: Array.isArray(meta.tags) && meta.tags.length > 0 ? meta.tags : base.tags || [category],
+    description: String(meta.description || base.description || 'قالب مخصّص من استوديو المونتاج').trim(),
+    isPinned: Boolean(meta.isPinned),
+    width: Number(editorState.canvasWidth || base.width) || 1080,
+    height: Number(editorState.canvasHeight || base.height) || 1080,
+    thumbGradient: [
+      editorState.accentColor || base.theme?.accent || '#d91b3e',
+      editorState.bgColorEnd || base.theme?.backgroundEnd || '#470618',
+    ],
+    theme: {
+      background: editorState.bgColorStart || base.theme?.background || '#16080f',
+      backgroundEnd: editorState.bgColorEnd || base.theme?.backgroundEnd || '#470618',
+      accent: editorState.accentColor || base.theme?.accent || '#d91b3e',
+      accentSecondary: base.theme?.accentSecondary || '#f43f5e',
+      textColor: editorState.textColor || base.theme?.textColor || '#ffffff',
+      subtitleColor: editorState.subtitleColor || base.theme?.subtitleColor || '#ffe4e6',
+      badgeBg: editorState.accentColor || base.theme?.badgeBg || '#d91b3e',
+      badgeText: base.theme?.badgeText || '#ffffff',
+    },
+    photo: {
+      ...(base.photo || {}),
+      mode: editorState.photoFrame || base.photo?.mode || 'full',
+      overlayOpacity: Math.max(0, Math.min(1, Number(editorState.overlayOpacity ?? 72) / 100)),
+      overlayStyle: editorState.overlayStyle || base.photo?.overlayStyle || 'bottom-gradient',
+    },
+    badge: {
+      defaultText: editorState.badgeText || base.badge?.defaultText || 'عاجل',
+      style:
+        editorState.badgeStyle === 'breaking' || editorState.badgeStyle === 'editorial'
+          ? editorState.badgeStyle
+          : base.badge?.style || 'editorial',
+      x: Math.max(0.05, Math.min(0.95, Number(editorState.badgeXPercent ?? 92) / 100)),
+      y: Math.max(0.03, Math.min(0.88, Number(editorState.badgeYPercent ?? 6.5) / 100)),
+      align: editorState.textAlign || base.badge?.align || 'right',
+    },
+    headline: {
+      ...(base.headline || {}),
+      x: Math.max(0.06, Math.min(0.94, Number(editorState.textXPercent ?? 92) / 100)),
+      y: Math.max(0.08, Math.min(0.86, Number(editorState.textYPercent ?? 62) / 100)),
+      align: editorState.textAlign || base.headline?.align || 'right',
+      fontFamily: editorState.fontFamily || base.headline?.fontFamily || 'Alexandria',
+      fontSize: Number(editorState.fontSize) || 56,
+      lineHeight: Number(editorState.headlineLineHeight) || base.headline?.lineHeight || 1.38,
+    },
+    subtitle: {
+      defaultText: editorState.subtitleText || base.subtitle?.defaultText || ORG_INFO.defaultAuthorName,
+      yOffset: base.subtitle?.yOffset || 28,
+      fontSize: base.subtitle?.fontSize || 26,
+    },
+    logo: {
+      visible: Boolean(editorState.showLogo),
+      x: Math.max(0.05, Math.min(0.95, Number(editorState.logoXPercent ?? 11) / 100)),
+      y: Math.max(0.05, Math.min(0.95, Number(editorState.logoYPercent ?? 10) / 100)),
+      size: Number(editorState.logoSize) || 108,
+      opacity: Number(editorState.logoOpacity) || 100,
+      shape: editorState.logoShape || 'rounded',
+    },
+    brandBar: {
+      visible: editorState.showBrandBar !== false,
+      position: base.brandBar?.position || 'bottom',
+      style: editorState.brandBarStyle || base.brandBar?.style || 'strip',
+    },
+  });
+}
+
+/**
  * جلب كل القوالب المتاحة (المثبّتة المدمجة + القوالب السحابية المضافة من الإدارة + تثبيت المحرر).
  */
 export async function listStudioTemplates() {
@@ -801,7 +988,7 @@ export async function listStudioTemplates() {
 }
 
 /**
- * حفظ قالب مخصّص (مثل قالب JSON مستورد من Gemini) في Firestore ليظهر لكل المحررين.
+ * حفظ قالب مخصّص (مثل قالب JSON مستورد من Gemini أو مصمّم داخل الاستوديو) في Firestore.
  */
 export async function saveCustomTemplate(templateInput, { templateId = '' } = {}) {
   const normalized = validateAndNormalizeTemplateJson(templateInput);
@@ -838,21 +1025,24 @@ export async function deleteCustomTemplate(templateId) {
 }
 
 // =============================================================================
-// 5. إنشاء طبقة عنوان إضافي وحالة المحرر الافتراضية (متوافق مع الدفتر والمونتاج)
+// 5. إنشاء طبقة عنوان إضافي وحالة المحرر الافتراضية الكاملة
 // =============================================================================
 
 export function createExtraTitleLayer(overrides = {}) {
   return {
-    id: String(overrides.id || `ttl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`),
+    id: String(
+      overrides.id || `ttl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    ),
     text: String(overrides.text || 'عنوان إضافي جديد'),
     xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
     yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 44,
-    fontSize: Math.max(20, Math.min(92, Number(overrides.fontSize) || 38)),
+    fontSize: Math.max(18, Math.min(96, Number(overrides.fontSize) || 38)),
     fontFamily: String(overrides.fontFamily || 'Alexandria'),
     color: String(overrides.color || '#ffffff'),
     align: ['right', 'center', 'left'].includes(overrides.align) ? overrides.align : 'center',
-    bgColor: String(overrides.bgColor || 'rgba(20,12,18,0.68)'),
-    maxWidthPercent: Math.max(30, Math.min(92, Number(overrides.maxWidthPercent) || 80)),
+    bgColor: String(overrides.bgColor || 'rgba(20,12,18,0.72)'),
+    maxWidthPercent: Math.max(28, Math.min(92, Number(overrides.maxWidthPercent) || 80)),
+    rotation: Math.max(-30, Math.min(30, Number(overrides.rotation) || 0)),
   };
 }
 
@@ -867,44 +1057,80 @@ function resolveDefaultPublicLogoUrl() {
 }
 
 /**
- * استخراج الإعدادات الافتراضية القابلة للتعديل لقالب معيّن (تشمل الشعار والعناوين المتعددة).
+ * استخراج الإعدادات الافتراضية الكاملة لقالب معيّن (فلاتر صور + خلفية + شعار + عناوين متعددة).
  */
 export function buildDefaultEditorStateForTemplate(template, { title = '', source = '' } = {}) {
   const tpl = template || BUILTIN_TEMPLATES[0];
   const branding = getState().settings?.branding || {};
   const hasExplicitPublicLogo = Boolean(branding.publicLogoUrl || branding.siteLogoUrl);
   const headlineAlign = tpl.headline?.align || 'right';
-  const defaultTextX =
-    Number.isFinite(Number(tpl.headline?.x))
-      ? Math.round(Number(tpl.headline.x) * 100)
-      : headlineAlign === 'center'
-      ? 50
-      : headlineAlign === 'left'
-      ? 8
-      : 92;
+  const defaultTextX = Number.isFinite(Number(tpl.headline?.x))
+    ? Math.round(Number(tpl.headline.x) * 100)
+    : headlineAlign === 'center'
+    ? 50
+    : headlineAlign === 'left'
+    ? 8
+    : 92;
 
   return {
+    // أبعاد التصميم
     canvasWidth: Number(tpl.width) || 1080,
     canvasHeight: Number(tpl.height) || 1080,
+
+    // الخلفية وتدرجها
+    bgColorStart: tpl.theme?.background || '#16080f',
+    bgColorEnd: tpl.theme?.backgroundEnd || tpl.theme?.background || '#470618',
+    bgAngle: 135,
+
+    // العنوان الرئيسي والشارة والسطر الثانوي
     headlineText: String(title || '').trim(),
     badgeText: tpl.badge?.defaultText || tpl.category || 'عاجل',
+    badgeStyle: tpl.badge?.style === 'breaking' ? 'breaking' : 'auto',
+    badgeScale: 100,
     badgeXPercent: Math.round((Number(tpl.badge?.x) || 0.92) * 100),
     badgeYPercent: Math.round((Number(tpl.badge?.y) || 0.065) * 100),
     subtitleText: String(source || tpl.subtitle?.defaultText || ORG_INFO.defaultAuthorName).trim(),
+    subtitleColor: tpl.theme?.subtitleColor || tpl.theme?.textColor || '#ffe4e6',
+
+    // طباعة العنوان الرئيسي
     fontFamily: tpl.headline?.fontFamily || 'Alexandria',
     fontSize: Number(tpl.headline?.fontSize) || 56,
+    headlineLineHeight: Number(tpl.headline?.lineHeight) || 1.38,
+    headlineStroke: 0,
+    headlineBgColor: 'none',
     textXPercent: defaultTextX,
     textYPercent: Math.round((Number(tpl.headline?.y) || 0.62) * 100),
     textAlign: headlineAlign,
     textColor: tpl.theme?.textColor || '#ffffff',
     accentColor: tpl.theme?.accent || '#d91b3e',
+    showAccentBar: tpl.headline?.accentBar !== false,
+
+    // الصورة والإطار وفلاتر الفوتوشوب
     photoFrame: tpl.photo?.mode || 'full',
     photoScale: 100,
     photoOffsetX: 0,
     photoOffsetY: 0,
+    photoRotation: 0,
+    photoFlipX: false,
+    photoFlipY: false,
+    photoFilterPreset: 'original',
+    photoBrightness: 100,
+    photoContrast: 100,
+    photoSaturation: 100,
+    photoGrayscale: 0,
+    photoSepia: 0,
+    photoBlur: 0,
+    photoVignette: 0,
     overlayOpacity: Math.round((Number(tpl.photo?.overlayOpacity) || 0.72) * 100),
+    overlayStyle: tpl.photo?.overlayStyle || 'bottom-gradient',
+    overlayColor: '#0f080e',
+
+    // الشارة وشريط الهوية
     showBadge: true,
     showBrandBar: tpl.brandBar?.visible !== false,
+    brandBarStyle: tpl.brandBar?.style || 'strip',
+    brandBarText: '',
+
     // طبقة شعار الموقع المستقل
     showLogo: Boolean(tpl.logo?.visible || hasExplicitPublicLogo),
     logoSrc: resolveDefaultPublicLogoUrl(),
@@ -913,6 +1139,7 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     logoSize: Number(tpl.logo?.size) || 108,
     logoOpacity: Number(tpl.logo?.opacity) || 100,
     logoShape: tpl.logo?.shape || 'rounded',
+
     // طبقة العناوين الإضافية الحرة
     extraTitles: [],
   };
@@ -952,13 +1179,47 @@ function loadImageCached(src) {
   });
 }
 
-function shiftHexColor(hex, factor = 0.72) {
+function parseHexToRgb(hex, fallback = [15, 8, 14]) {
   const clean = String(hex || '').trim().replace(/^#/, '');
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#880d25';
-  const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
-  const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
-  const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return fallback;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function hexToRgba(hex, alpha = 1) {
+  const [r, g, b] = parseHexToRgb(hex);
+  const a = Math.max(0, Math.min(1, Number(alpha) || 0));
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(2)})`;
+}
+
+function shiftHexColor(hex, factor = 0.72) {
+  const [r0, g0, b0] = parseHexToRgb(hex, [136, 13, 37]);
+  const r = Math.max(0, Math.min(255, Math.round(r0 * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(g0 * factor)));
+  const b = Math.max(0, Math.min(255, Math.round(b0 * factor)));
   return `rgb(${r}, ${g}, ${b})`;
+}
+
+function buildCanvasFilterString(editorState = {}) {
+  const parts = [];
+  const brightness = Number(editorState.photoBrightness ?? 100);
+  const contrast = Number(editorState.photoContrast ?? 100);
+  const saturate = Number(editorState.photoSaturation ?? 100);
+  const grayscale = Number(editorState.photoGrayscale ?? 0);
+  const sepia = Number(editorState.photoSepia ?? 0);
+  const blur = Number(editorState.photoBlur ?? 0);
+
+  if (brightness !== 100) parts.push(`brightness(${Math.max(30, Math.min(200, brightness))}%)`);
+  if (contrast !== 100) parts.push(`contrast(${Math.max(40, Math.min(200, contrast))}%)`);
+  if (saturate !== 100) parts.push(`saturate(${Math.max(0, Math.min(220, saturate))}%)`);
+  if (grayscale > 0) parts.push(`grayscale(${Math.max(0, Math.min(100, grayscale))}%)`);
+  if (sepia > 0) parts.push(`sepia(${Math.max(0, Math.min(100, sepia))}%)`);
+  if (blur > 0) parts.push(`blur(${Math.max(0, Math.min(16, blur))}px)`);
+
+  return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
 function drawRoundedRectPath(ctx, x, y, w, h, r) {
@@ -976,16 +1237,34 @@ function drawRoundedRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawPhotoCover(ctx, img, boxX, boxY, boxW, boxH, scale = 1, offsetX = 0, offsetY = 0) {
+function drawPhotoCover(
+  ctx,
+  img,
+  boxX,
+  boxY,
+  boxW,
+  boxH,
+  { scale = 1, offsetX = 0, offsetY = 0, rotation = 0, flipX = false, flipY = false } = {}
+) {
   const iw = img.naturalWidth || img.width || 1;
   const ih = img.naturalHeight || img.height || 1;
   const baseRatio = Math.max(boxW / iw, boxH / ih);
   const drawW = iw * baseRatio * Math.max(0.5, scale);
   const drawH = ih * baseRatio * Math.max(0.5, scale);
 
-  const cx = boxX + (boxW - drawW) / 2 + (offsetX / 100) * boxW * 0.5;
-  const cy = boxY + (boxH - drawH) / 2 + (offsetY / 100) * boxH * 0.5;
-  ctx.drawImage(img, cx, cy, drawW, drawH);
+  const centerX = boxX + boxW / 2 + (offsetX / 100) * boxW * 0.5;
+  const centerY = boxY + boxH / 2 + (offsetY / 100) * boxH * 0.5;
+
+  ctx.save();
+  ctx.translate(centerX, centerY);
+  if (rotation) {
+    ctx.rotate((Number(rotation) * Math.PI) / 180);
+  }
+  if (flipX || flipY) {
+    ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+  }
+  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
 }
 
 function drawPhotoContain(ctx, img, boxX, boxY, boxW, boxH) {
@@ -1037,7 +1316,9 @@ function resolveFontStack(fontId) {
   return found.family;
 }
 
-function resolveCleanPublicBrandName() {
+function resolveCleanPublicBrandName(overrideText = '') {
+  const customOverride = String(overrideText || '').trim();
+  if (customOverride) return customOverride;
   const branding = getState().settings?.branding || {};
   const customPublic = String(branding.publicBrandName || branding.templateBrandName || '').trim();
   return customPublic || ORG_INFO.defaultAuthorName;
@@ -1055,6 +1336,8 @@ function drawLuxuryBadge(
     H,
     tpl,
     badgeText,
+    badgeStyleMode,
+    badgeScale,
     badgeXPercent,
     badgeYPercent,
     accent,
@@ -1064,11 +1347,16 @@ function drawLuxuryBadge(
   }
 ) {
   const isBreakingStyle =
-    tpl.badge?.style === 'breaking' ||
-    tpl.category === 'عاجل' ||
-    /(عاجل|طارئ|هام|مباشر|الآن|فوري)/.test(badgeText);
+    badgeStyleMode === 'breaking'
+      ? true
+      : badgeStyleMode === 'editorial'
+      ? false
+      : tpl.badge?.style === 'breaking' ||
+        tpl.category === 'عاجل' ||
+        /(عاجل|طارئ|هام|مباشر|الآن|فوري)/.test(badgeText);
 
-  const scaleFactor = Math.min(W, H) / 1080;
+  const userScale = Math.max(0.65, Math.min(1.5, (Number(badgeScale) || 100) / 100));
+  const scaleFactor = (Math.min(W, H) / 1080) * userScale;
 
   ctx.save();
   ctx.direction = 'rtl';
@@ -1081,7 +1369,7 @@ function drawLuxuryBadge(
   const padStart = Math.round((isBreakingStyle ? 34 : 28) * scaleFactor);
   const padEnd = Math.round((isBreakingStyle ? 36 : 30) * scaleFactor);
   const minW = Math.round((isBreakingStyle ? 228 : 176) * scaleFactor);
-  const pillW = Math.min(W * 0.82, Math.max(minW, textWidth + dotSpace + padStart + padEnd));
+  const pillW = Math.min(W * 0.86, Math.max(minW, textWidth + dotSpace + padStart + padEnd));
   const pillH = Math.round((isBreakingStyle ? 82 : 66) * scaleFactor);
   const radius = Math.round((isBreakingStyle ? 22 : 18) * scaleFactor);
 
@@ -1104,7 +1392,7 @@ function drawLuxuryBadge(
     pillX = Math.round(W * (Number(tpl.badge?.x) || 0.92) - pillW);
   }
 
-  pillX = Math.max(24, Math.min(W - pillW - 24, pillX));
+  pillX = Math.max(20, Math.min(W - pillW - 20, pillX));
 
   const badgeGrad = ctx.createLinearGradient(pillX, badgeY, pillX + pillW, badgeY + pillH);
   badgeGrad.addColorStop(0, shiftHexColor(accent, 1.14));
@@ -1171,7 +1459,7 @@ function drawLuxuryBadge(
   const textAreaRight = dotX - Math.round((isBreakingStyle ? 22 : 16) * scaleFactor);
   const textAreaLeft = pillX + padEnd * 0.65;
   const textCenterX = (textAreaLeft + textAreaRight) / 2;
-  const maxInnerTextW = Math.max(80, textAreaRight - textAreaLeft);
+  const maxInnerTextW = Math.max(70, textAreaRight - textAreaLeft);
 
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
@@ -1199,11 +1487,11 @@ async function drawSiteLogoLayer(ctx, { W, H, editorState }) {
 
   const scaleFactor = Math.min(W, H) / 1080;
   const size = Math.round(
-    Math.max(44, Math.min(280, Number(editorState.logoSize) || 108)) * scaleFactor
+    Math.max(44, Math.min(300, Number(editorState.logoSize) || 108)) * scaleFactor
   );
   const xRatio = Math.max(4, Math.min(96, Number(editorState.logoXPercent ?? 11))) / 100;
   const yRatio = Math.max(4, Math.min(96, Number(editorState.logoYPercent ?? 10))) / 100;
-  const opacity = Math.max(0.15, Math.min(1, (Number(editorState.logoOpacity ?? 100)) / 100));
+  const opacity = Math.max(0.15, Math.min(1, Number(editorState.logoOpacity ?? 100) / 100));
   const shape = editorState.logoShape || 'rounded';
 
   const cx = Math.round(W * xRatio);
@@ -1249,7 +1537,7 @@ async function drawSiteLogoLayer(ctx, { W, H, editorState }) {
 }
 
 /**
- * رسم طبقة العناوين الإضافية الحرة (يمكن إضافة عدة عناوين وتحديد موقع كل عنوان بدقة).
+ * رسم طبقة العناوين الإضافية الحرة (مع دعم التدوير والخلفية الكبسولية والموضع X/Y).
  */
 function drawExtraTitleLayers(ctx, { W, H, extraTitles = [] }) {
   if (!Array.isArray(extraTitles) || extraTitles.length === 0) return;
@@ -1274,6 +1562,7 @@ function drawExtraTitleLayers(ctx, { W, H, extraTitles = [] }) {
     const anchorY = Math.round(H * yRatio);
     const color = String(rawItem.color || '#ffffff');
     const bgColor = String(rawItem.bgColor || 'none');
+    const rotation = Math.max(-30, Math.min(30, Number(rawItem.rotation) || 0));
 
     ctx.save();
     ctx.direction = 'rtl';
@@ -1287,16 +1576,23 @@ function drawExtraTitleLayers(ctx, { W, H, extraTitles = [] }) {
       continue;
     }
 
-    // رسم خلفية كبسولية أنيقة للعنوان الإضافي إذا تم اختيار لون خلفية
+    let maxMeasured = 0;
+    for (const ln of lines) {
+      maxMeasured = Math.max(maxMeasured, ctx.measureText(ln).width);
+    }
+
+    const totalH = lines.length * lineH;
+    if (rotation !== 0) {
+      ctx.translate(anchorX, anchorY + totalH / 2);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.translate(-anchorX, -(anchorY + totalH / 2));
+    }
+
     if (bgColor && bgColor !== 'none' && bgColor !== 'transparent') {
-      let maxMeasured = 0;
-      for (const ln of lines) {
-        maxMeasured = Math.max(maxMeasured, ctx.measureText(ln).width);
-      }
       const padX = Math.round(22 * scaleFactor);
       const padY = Math.round(12 * scaleFactor);
       const boxW = Math.min(W - 36, maxMeasured + padX * 2);
-      const boxH = lines.length * lineH + padY * 2 - Math.round(fontSize * 0.16);
+      const boxH = totalH + padY * 2 - Math.round(fontSize * 0.16);
 
       let boxX;
       if (align === 'center') boxX = Math.round(anchorX - boxW / 2);
@@ -1328,7 +1624,7 @@ function drawExtraTitleLayers(ctx, { W, H, extraTitles = [] }) {
 }
 
 /**
- * رسم القالب الكامل بدقة عالية على Canvas مع تطبيق جميع الطبقات وتعديلات المصمم لحظياً.
+ * رسم القالب الكامل بدقة عالية على Canvas مع تطبيق جميع الفلاتر والطبقات لحظياً.
  */
 export async function renderTemplateToCanvas(canvas, template, editorState = {}, photoSrc = '') {
   if (!(canvas instanceof HTMLCanvasElement)) return;
@@ -1347,33 +1643,42 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   const theme = tpl.theme || {};
   const accent = editorState.accentColor || theme.accent || '#d91b3e';
   const textColor = editorState.textColor || theme.textColor || '#ffffff';
-  const subtitleColor = theme.subtitleColor || textColor;
+  const subtitleColor = editorState.subtitleColor || theme.subtitleColor || textColor;
   const frameMode = editorState.photoFrame || tpl.photo?.mode || 'full';
   const overlayAlpha = Math.max(
     0,
     Math.min(1, Number(editorState.overlayOpacity ?? (tpl.photo?.overlayOpacity ?? 0.72) * 100) / 100)
   );
+  const overlayStyle = editorState.overlayStyle || tpl.photo?.overlayStyle || 'bottom-gradient';
+  const overlayColor = editorState.overlayColor || '#0f080e';
 
-  // 1) الخلفية المتدرجة الأساسية
-  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, theme.background || '#16080f');
-  bgGrad.addColorStop(1, theme.backgroundEnd || theme.background || '#470618');
+  // 1) الخلفية المتدرجة الأساسية (مع دعم تخصيص اللونين وزاوية التدرّج)
+  const bgAngleRad = ((Number(editorState.bgAngle ?? 135)) * Math.PI) / 180;
+  const gx = Math.cos(bgAngleRad) * (W / 2);
+  const gy = Math.sin(bgAngleRad) * (H / 2);
+  const bgGrad = ctx.createLinearGradient(W / 2 - gx, H / 2 - gy, W / 2 + gx, H / 2 + gy);
+  bgGrad.addColorStop(0, editorState.bgColorStart || theme.background || '#16080f');
+  bgGrad.addColorStop(1, editorState.bgColorEnd || theme.backgroundEnd || theme.background || '#470618');
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
   ctx.save();
   const orbGrad = ctx.createRadialGradient(W * 0.16, H * 0.14, 10, W * 0.16, H * 0.14, W * 0.52);
-  orbGrad.addColorStop(0, `${accent}2b`);
+  orbGrad.addColorStop(0, hexToRgba(accent, 0.18));
   orbGrad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = orbGrad;
   ctx.fillRect(0, 0, W, H);
   ctx.restore();
 
-  // 2) رسم الصورة داخل الإطار المختار (كامل / بطاقة علوية / دائري / بإطار منحني)
+  // 2) رسم الصورة داخل الإطار المختار + تطبيق فلاتر الصور الاحترافية والتعتيم الجانبي
   const photoImg = photoSrc && frameMode !== 'none' ? await loadImageCached(photoSrc) : null;
   const scale = (Number(editorState.photoScale) || 100) / 100;
   const offX = Number(editorState.photoOffsetX) || 0;
   const offY = Number(editorState.photoOffsetY) || 0;
+  const photoRotation = Number(editorState.photoRotation) || 0;
+  const photoFlipX = Boolean(editorState.photoFlipX);
+  const photoFlipY = Boolean(editorState.photoFlipY);
+  const vignetteStrength = Math.max(0, Math.min(90, Number(editorState.photoVignette) || 0)) / 100;
 
   let photoBox = { x: 0, y: 0, w: W, h: H, radius: 0, isCircle: false, borderWidth: 0 };
 
@@ -1434,7 +1739,20 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     ctx.clip();
 
     if (photoImg) {
-      drawPhotoCover(ctx, photoImg, photoBox.x, photoBox.y, photoBox.w, photoBox.h, scale, offX, offY);
+      ctx.save();
+      const filterStr = buildCanvasFilterString(editorState);
+      if ('filter' in ctx && filterStr !== 'none') {
+        ctx.filter = filterStr;
+      }
+      drawPhotoCover(ctx, photoImg, photoBox.x, photoBox.y, photoBox.w, photoBox.h, {
+        scale,
+        offsetX: offX,
+        offsetY: offY,
+        rotation: photoRotation,
+        flipX: photoFlipX,
+        flipY: photoFlipY,
+      });
+      ctx.restore();
     } else if (frameMode === 'circle' || frameMode === 'top-card') {
       const phGrad = ctx.createLinearGradient(
         photoBox.x,
@@ -1442,27 +1760,48 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
         photoBox.x + photoBox.w,
         photoBox.y + photoBox.h
       );
-      phGrad.addColorStop(0, `${accent}33`);
-      phGrad.addColorStop(1, `${accent}14`);
+      phGrad.addColorStop(0, hexToRgba(accent, 0.22));
+      phGrad.addColorStop(1, hexToRgba(accent, 0.08));
       ctx.fillStyle = phGrad;
       ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
     }
 
-    const overlayStyle = tpl.photo?.overlayStyle || 'bottom-gradient';
-    if (overlayAlpha > 0 && frameMode !== 'circle') {
+    // التعتيم الدائري الاحترافي للحواف (Vignette)
+    if (vignetteStrength > 0 && photoImg) {
+      const vx = photoBox.x + photoBox.w / 2;
+      const vy = photoBox.y + photoBox.h / 2;
+      const vr0 = Math.min(photoBox.w, photoBox.h) * 0.22;
+      const vr1 = Math.max(photoBox.w, photoBox.h) * 0.72;
+      const vigGrad = ctx.createRadialGradient(vx, vy, vr0, vx, vy, vr1);
+      vigGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vigGrad.addColorStop(1, `rgba(10, 5, 10, ${vignetteStrength.toFixed(2)})`);
+      ctx.fillStyle = vigGrad;
+      ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
+    }
+
+    // طبقة التعتيم لوضوح النصوص (تدرّج سفلي / كامل / علوي وسفلي)
+    if (overlayAlpha > 0 && frameMode !== 'circle' && overlayStyle !== 'none') {
       if (overlayStyle === 'full-tint') {
-        ctx.fillStyle = `rgba(18, 10, 16, ${overlayAlpha.toFixed(2)})`;
+        ctx.fillStyle = hexToRgba(overlayColor, overlayAlpha);
         ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
-      } else if (overlayStyle !== 'none') {
+      } else if (overlayStyle === 'top-bottom') {
+        const tbGrad = ctx.createLinearGradient(0, photoBox.y, 0, photoBox.y + photoBox.h);
+        tbGrad.addColorStop(0, hexToRgba(overlayColor, Math.min(0.92, overlayAlpha * 0.82)));
+        tbGrad.addColorStop(0.32, hexToRgba(overlayColor, 0.06));
+        tbGrad.addColorStop(0.62, hexToRgba(overlayColor, 0.16));
+        tbGrad.addColorStop(1, hexToRgba(overlayColor, Math.min(0.96, overlayAlpha + 0.14)));
+        ctx.fillStyle = tbGrad;
+        ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
+      } else {
         const ovGrad = ctx.createLinearGradient(
           0,
           photoBox.y + photoBox.h * 0.22,
           0,
           photoBox.y + photoBox.h
         );
-        ovGrad.addColorStop(0, 'rgba(15, 8, 14, 0.04)');
-        ovGrad.addColorStop(0.55, `rgba(15, 8, 14, ${(overlayAlpha * 0.58).toFixed(2)})`);
-        ovGrad.addColorStop(1, `rgba(15, 8, 14, ${Math.min(0.95, overlayAlpha + 0.14).toFixed(2)})`);
+        ovGrad.addColorStop(0, hexToRgba(overlayColor, 0.04));
+        ovGrad.addColorStop(0.55, hexToRgba(overlayColor, overlayAlpha * 0.58));
+        ovGrad.addColorStop(1, hexToRgba(overlayColor, Math.min(0.95, overlayAlpha + 0.14)));
         ctx.fillStyle = ovGrad;
         ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
       }
@@ -1503,6 +1842,8 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       H,
       tpl,
       badgeText,
+      badgeStyleMode: editorState.badgeStyle || 'auto',
+      badgeScale: editorState.badgeScale || 100,
       badgeXPercent: editorState.badgeXPercent,
       badgeYPercent: editorState.badgeYPercent,
       accent,
@@ -1512,13 +1853,17 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     });
   }
 
-  // 4) رسم العنوان الرئيسي بتحكم كامل (الموضع الأفقي والعمودي X/Y، الحجم، المحاذاة، الخط، اللون)
+  // 4) رسم العنوان الرئيسي بتحكم كامل (الموضع X/Y، الحجم، تباعد الأسطر، الحدود، الخلفية)
   const headlineText =
     String(editorState.headlineText || '').trim() || 'اكتب عنوان الخبر ليظهر هنا مباشرة';
   const fontSize = Math.round(
     Math.max(24, Math.min(104, Number(editorState.fontSize) || 56)) * scaleFactor
   );
-  const lineHeightPx = Math.round(fontSize * (Number(tpl.headline?.lineHeight) || 1.38));
+  const lineHeightRatio = Math.max(
+    1.1,
+    Math.min(1.9, Number(editorState.headlineLineHeight) || Number(tpl.headline?.lineHeight) || 1.38)
+  );
+  const lineHeightPx = Math.round(fontSize * lineHeightRatio);
   const maxTextW = Math.round(W * (Number(tpl.headline?.maxWidth) || 0.84));
   const startY = Math.round(
     (Math.max(8, Math.min(86, Number(editorState.textYPercent ?? 62))) / 100) * H
@@ -1545,7 +1890,35 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
 
   const lines = wrapArabicLines(ctx, headlineText, maxTextW, tpl.headline?.maxLines || 4);
 
-  if (tpl.headline?.accentBar && textAlign === 'right' && lines.length > 0) {
+  // خلفية كبسولية اختيارية خلف العنوان الرئيسي عند اختيارها من أدوات المونتاج
+  const headlineBgColor = String(editorState.headlineBgColor || 'none');
+  if (headlineBgColor && headlineBgColor !== 'none' && headlineBgColor !== 'transparent' && lines.length > 0) {
+    let maxMeasured = 0;
+    for (const ln of lines) {
+      maxMeasured = Math.max(maxMeasured, ctx.measureText(ln).width);
+    }
+    const padX = Math.round(24 * scaleFactor);
+    const padY = Math.round(14 * scaleFactor);
+    const boxW = Math.min(W - 36, maxMeasured + padX * 2);
+    const boxH = lines.length * lineHeightPx + padY * 2 - Math.round(fontSize * 0.16);
+    let boxX;
+    if (textAlign === 'center') boxX = Math.round(anchorX - boxW / 2);
+    else if (textAlign === 'left') boxX = Math.round(anchorX - padX);
+    else boxX = Math.round(anchorX - boxW + padX);
+
+    ctx.save();
+    drawRoundedRectPath(ctx, boxX, startY - padY, boxW, boxH, Math.round(18 * scaleFactor));
+    ctx.fillStyle = headlineBgColor;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const showAccentBar =
+    editorState.showAccentBar !== undefined
+      ? Boolean(editorState.showAccentBar)
+      : Boolean(tpl.headline?.accentBar);
+
+  if (showAccentBar && textAlign === 'right' && lines.length > 0) {
     const barH = Math.max(lineHeightPx, lines.length * lineHeightPx - 8);
     drawRoundedRectPath(
       ctx,
@@ -1566,9 +1939,20 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     ctx.shadowOffsetY = 4;
   }
 
+  const strokeWidth = Math.max(0, Math.min(8, Number(editorState.headlineStroke) || 0));
+  if (strokeWidth > 0) {
+    ctx.lineWidth = strokeWidth * scaleFactor * 1.4;
+    ctx.strokeStyle = isLightText ? 'rgba(15, 8, 14, 0.85)' : 'rgba(255, 255, 255, 0.9)';
+    ctx.lineJoin = 'round';
+  }
+
   ctx.fillStyle = textColor;
   for (let i = 0; i < lines.length; i += 1) {
-    ctx.fillText(lines[i], anchorX, startY + i * lineHeightPx);
+    const ly = startY + i * lineHeightPx;
+    if (strokeWidth > 0) {
+      ctx.strokeText(lines[i], anchorX, ly);
+    }
+    ctx.fillText(lines[i], anchorX, ly);
   }
   ctx.restore();
 
@@ -1604,9 +1988,9 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
 
   // 8) شريط الهوية الرسمي النقي في الأسفل («حجرية برس» فقط دون أي اسم أو رابط خارجي)
   if (editorState.showBrandBar !== false) {
-    const brandName = resolveCleanPublicBrandName();
+    const brandName = resolveCleanPublicBrandName(editorState.brandBarText);
     const optionalTagline = resolveOptionalBrandTagline();
-    const brandStyle = tpl.brandBar?.style || 'strip';
+    const brandStyle = editorState.brandBarStyle || tpl.brandBar?.style || 'strip';
 
     ctx.save();
     ctx.direction = 'rtl';
