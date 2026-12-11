@@ -1,8 +1,9 @@
 // =============================================================================
-// خدمة محرك القوالب ومونتاج الصور عالي الدقة — استوديو حجرية برس
-// حزمة القوالب المثبّتة + دمج قوالب Firestore + عقد JSON لاستيراد وتصدير قوالب Gemini
-// يدعم: فلاتر الصور الاحترافية + التعتيم الجانبي + القلب والتدوير + تدرّج الخلفية الحر
-// طبقة شعار الموقع المستقل + عناوين متعددة بمواضع حرة X/Y + مقاسات متعددة + هوية نقية
+// محرك القوالب والمونتاج الاحترافي (نمط PixelLab) — استوديو حجرية برس
+// دعم كامل للشفافية الحقيقية للشعارات والصور المفرغة (PNG) + خلفية شفافة
+// طبقات حرة: نصوص متعددة + ملصقات/صور مفرغة إضافية + أشكال هندسية + فلاتر احترافية
+// إطار تحديد تفاعلي (Selection Box) + حساب دقيق لمناطق اللمس (HitBoxes)
+// متوافق بالكامل مع الخطوة 3 في «الدفتر الأبيض» وعقد JSON لقوالب Gemini
 // =============================================================================
 
 import { COLLECTIONS, ORG_INFO } from '../config/constants.js';
@@ -24,26 +25,24 @@ import { getState } from '../core/state.js';
 const TEMPLATES_COLLECTION = COLLECTIONS?.TEMPLATES || 'templates';
 const USER_PINNED_TPL_KEY = 'hp_user_pinned_templates_v1';
 
-// ذاكرة مؤقتة خفيفة للصور والشعارات المفكوكة لتسريع السحب المباشر على شاشة الهاتف
+// ذاكرة مؤقتة للصور والشعارات المفكوكة لضمان سلاسة 60 إطار/ثانية عند السحب والتدوير باللمس
 const decodedImageCache = new Map();
-const MAX_IMAGE_CACHE_SIZE = 24;
+const MAX_IMAGE_CACHE_SIZE = 32;
 
 // =============================================================================
-// 1. المقاسات القياسية، فلاتر الصور الجاهزة، وعقد JSON لقوالب Gemini
+// 1. المقاسات القياسية، فلاتر الصور، وعقد JSON الخارجي لقوالب Gemini
 // =============================================================================
 
-export const TEMPLATE_SCHEMA_VERSION = '1.3';
+export const TEMPLATE_SCHEMA_VERSION = '2.0';
 
 export const CANVAS_SIZE_PRESETS = Object.freeze([
   { id: 'square', label: 'مربع 1:1', width: 1080, height: 1080 },
   { id: 'portrait', label: 'بورتريه 4:5', width: 1080, height: 1350 },
   { id: 'story', label: 'ستوري 9:16', width: 1080, height: 1920 },
   { id: 'wide', label: 'عريض 16:9', width: 1600, height: 900 },
+  { id: 'yt-thumb', label: 'غلاف 1280×720', width: 1280, height: 720 },
 ]);
 
-/**
- * فلاتر صور صحفية جاهزة بلمسة واحدة (قابلة للتعديل اليدوي بعدها بحرية كاملة).
- */
 export const PHOTO_FILTER_PRESETS = Object.freeze([
   {
     id: 'original',
@@ -73,7 +72,7 @@ export const PHOTO_FILTER_PRESETS = Object.freeze([
   },
   {
     id: 'cinematic-warm',
-    label: 'سينمائي دافئ',
+    label: 'سينمائي',
     values: {
       photoBrightness: 98,
       photoContrast: 116,
@@ -86,7 +85,7 @@ export const PHOTO_FILTER_PRESETS = Object.freeze([
   },
   {
     id: 'dramatic-dark',
-    label: 'درامي داكن',
+    label: 'درامي',
     values: {
       photoBrightness: 86,
       photoContrast: 132,
@@ -125,7 +124,7 @@ export const PHOTO_FILTER_PRESETS = Object.freeze([
   },
   {
     id: 'bright-day',
-    label: 'مشرق نهاري',
+    label: 'مشرق',
     values: {
       photoBrightness: 114,
       photoContrast: 108,
@@ -138,7 +137,7 @@ export const PHOTO_FILTER_PRESETS = Object.freeze([
   },
   {
     id: 'soft-focus',
-    label: 'خلفية ناعمة',
+    label: 'ضبابي ناعم',
     values: {
       photoBrightness: 92,
       photoContrast: 106,
@@ -151,12 +150,9 @@ export const PHOTO_FILTER_PRESETS = Object.freeze([
   },
 ]);
 
-/**
- * نص الأمر الجاهز للنسخ وإرساله إلى Gemini عند الرغبة في توليد كود قالب جديد للاستوديو.
- */
 export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب إخباري لاستوديو «حجرية برس» بصيغة JSON صالحة فقط (بدون أي شرح خارج كود JSON) وفق هذا العقد القياسي تماماً:
 {
-  "schemaVersion": "1.3",
+  "schemaVersion": "2.0",
   "name": "اسم القالب المختصر بالعربية",
   "category": "عاجل | بطاقة | تقرير | ميداني | بيان | إنفوجرافيك",
   "tags": ["عاجل", "الحجرية", "تصميم"],
@@ -214,9 +210,9 @@ export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب 
     "visible": false,
     "x": 0.12,
     "y": 0.1,
-    "size": 112,
+    "size": 120,
     "opacity": 100,
-    "shape": "rounded | circle | none"
+    "shape": "none"
   },
   "brandBar": {
     "visible": true,
@@ -227,7 +223,7 @@ export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب 
 صمّم لي الآن قالباً بالمواصفات التالية: `;
 
 // =============================================================================
-// 2. الخطوط العربية المتاحة للمونتاج (مع دمج أي خطوط مرفوعة في إعدادات الاستوديو)
+// 2. الخطوط العربية المتاحة للمونتاج (تدمج الخطوط الخارجية المرفوعة تلقائياً)
 // =============================================================================
 
 const BUILTIN_TEMPLATE_FONTS = Object.freeze([
@@ -256,13 +252,13 @@ export function getAvailableTemplateFonts() {
 }
 
 // =============================================================================
-// 3. حزمة القوالب الأساسية المثبّتة من الإدارة (تعمل فوراً حتى بدون إنترنت)
+// 3. حزمة القوالب الأساسية المثبّتة (الشعار مفرغ بدون خلفية بيضاء افتراضياً)
 // =============================================================================
 
 export const BUILTIN_TEMPLATES = Object.freeze([
   {
     id: 'tpl-breaking-crimson',
-    schemaVersion: '1.3',
+    schemaVersion: '2.0',
     source: 'builtin',
     name: 'عاجل — قرمزي',
     category: 'عاجل',
@@ -320,11 +316,11 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     logo: {
       visible: false,
-      x: 0.11,
+      x: 0.12,
       y: 0.1,
-      size: 108,
+      size: 120,
       opacity: 100,
-      shape: 'rounded',
+      shape: 'none',
     },
     brandBar: {
       visible: true,
@@ -334,7 +330,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-quote-portrait',
-    schemaVersion: '1.3',
+    schemaVersion: '2.0',
     source: 'builtin',
     name: 'بطاقة تصريح',
     category: 'بطاقة',
@@ -392,11 +388,11 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     logo: {
       visible: false,
-      x: 0.11,
+      x: 0.12,
       y: 0.09,
-      size: 98,
+      size: 112,
       opacity: 100,
-      shape: 'circle',
+      shape: 'none',
     },
     brandBar: {
       visible: true,
@@ -406,7 +402,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-report-feature',
-    schemaVersion: '1.3',
+    schemaVersion: '2.0',
     source: 'builtin',
     name: 'غلاف تقرير خاص',
     category: 'تقرير',
@@ -466,9 +462,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       visible: false,
       x: 0.12,
       y: 0.11,
-      size: 100,
+      size: 112,
       opacity: 100,
-      shape: 'rounded',
+      shape: 'none',
     },
     brandBar: {
       visible: true,
@@ -478,7 +474,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-field-pulse',
-    schemaVersion: '1.3',
+    schemaVersion: '2.0',
     source: 'builtin',
     name: 'نبض الميدان',
     category: 'ميداني',
@@ -538,9 +534,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       visible: false,
       x: 0.14,
       y: 0.13,
-      size: 102,
+      size: 112,
       opacity: 100,
-      shape: 'rounded',
+      shape: 'none',
     },
     brandBar: {
       visible: true,
@@ -550,7 +546,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-official-statement',
-    schemaVersion: '1.3',
+    schemaVersion: '2.0',
     source: 'builtin',
     name: 'بيان وتنويه',
     category: 'بيان',
@@ -608,9 +604,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     logo: {
       visible: false,
-      x: 0.11,
+      x: 0.12,
       y: 0.09,
-      size: 104,
+      size: 112,
       opacity: 100,
       shape: 'none',
     },
@@ -621,25 +617,25 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
   },
   {
-    id: 'tpl-stat-highlight',
-    schemaVersion: '1.3',
+    id: 'tpl-blank-canvas',
+    schemaVersion: '2.0',
     source: 'builtin',
-    name: 'إنفوجرافيك رقمي',
-    category: 'إنفوجرافيك',
-    tags: ['إنفوجرافيك', 'أرقام', 'اقتصاد', 'أسعار', 'صرف', 'إحصائية', 'ملخص'],
-    description: 'قالب داكن متباين يبرز العناوين الرقمية والاقتصادية والملخصات السريعة.',
-    isPinned: false,
-    adminPinned: false,
+    name: 'لوحة حرة (PixelLab)',
+    category: 'تصميم حر',
+    tags: ['حر', 'فارغ', 'بيكس لاب', 'كانفا', 'مفرغ', 'تصميم', 'مخصص'],
+    description: 'مساحة تصميم حرة نظيفة للبدء من الصفر بالصور المفرغة والأشكال والنصوص.',
+    isPinned: true,
+    adminPinned: true,
     width: 1080,
     height: 1080,
-    thumbGradient: ['#be123c', '#1e161d'],
+    thumbGradient: ['#1e161d', '#4c0519'],
     theme: {
-      background: '#1e161d',
-      backgroundEnd: '#3b0a20',
+      background: '#ffffff',
+      backgroundEnd: '#f8fafc',
       accent: '#d91b3e',
-      accentSecondary: '#fbbf24',
-      textColor: '#ffffff',
-      subtitleColor: '#fecdd3',
+      accentSecondary: '#f43f5e',
+      textColor: '#1e161d',
+      subtitleColor: '#64748b',
       badgeBg: '#d91b3e',
       badgeText: '#ffffff',
     },
@@ -652,50 +648,50 @@ export const BUILTIN_TEMPLATES = Object.freeze([
       radius: 0,
       borderWidth: 0,
       borderColor: '#ffffff',
-      overlayOpacity: 0.84,
-      overlayStyle: 'full-tint',
+      overlayOpacity: 0,
+      overlayStyle: 'none',
     },
     badge: {
-      defaultText: 'في أرقام',
+      defaultText: '',
       style: 'editorial',
-      x: 0.5,
-      y: 0.17,
-      align: 'center',
+      x: 0.92,
+      y: 0.065,
+      align: 'right',
     },
     headline: {
       x: 0.5,
-      y: 0.35,
-      maxWidth: 0.82,
+      y: 0.44,
+      maxWidth: 0.84,
       align: 'center',
       fontFamily: 'Alexandria',
-      fontSize: 60,
-      lineHeight: 1.42,
+      fontSize: 58,
+      lineHeight: 1.38,
       maxLines: 4,
       accentBar: false,
     },
     subtitle: {
-      defaultText: 'رصد اقتصادي وميداني',
-      yOffset: 34,
-      fontSize: 28,
+      defaultText: '',
+      yOffset: 24,
+      fontSize: 26,
     },
     logo: {
       visible: false,
-      x: 0.11,
-      y: 0.09,
-      size: 104,
+      x: 0.12,
+      y: 0.1,
+      size: 120,
       opacity: 100,
-      shape: 'rounded',
+      shape: 'none',
     },
     brandBar: {
-      visible: true,
+      visible: false,
       position: 'bottom',
-      style: 'pill',
+      style: 'minimal',
     },
   },
 ]);
 
 // =============================================================================
-// 4. إدارة التثبيت الإضافي الخاص بالمحرر + جلب وحفظ القوالب السحابية
+// 4. إدارة التثبيت والقوالب السحابية وتطبيع عقد JSON
 // =============================================================================
 
 export function getUserPinnedTemplateIds() {
@@ -732,9 +728,6 @@ export function toggleUserPinnedTemplate(templateId) {
   return nowPinned;
 }
 
-/**
- * فحص وتطبيع أي كود قالب JSON (سواء من Firestore أو ملصوق من Gemini) لضمان عمله بأمان.
- */
 export function validateAndNormalizeTemplateJson(input) {
   let obj = input;
 
@@ -824,7 +817,10 @@ export function validateAndNormalizeTemplateJson(input) {
       overlayStyle: String(photo.overlayStyle || 'bottom-gradient'),
     },
     badge: {
-      defaultText: String(badge.defaultText || obj.category || 'حجرية برس').slice(0, 42),
+      defaultText:
+        badge.defaultText !== undefined
+          ? String(badge.defaultText).slice(0, 42)
+          : String(obj.category || 'حجرية برس').slice(0, 42),
       style: badge.style === 'breaking' ? 'breaking' : 'editorial',
       x: Number.isFinite(Number(badge.x)) ? Number(badge.x) : 0.92,
       y: Number.isFinite(Number(badge.y)) ? Number(badge.y) : 0.065,
@@ -842,17 +838,21 @@ export function validateAndNormalizeTemplateJson(input) {
       accentBar: headline.accentBar !== false,
     },
     subtitle: {
-      defaultText: String(subtitle.defaultText || ORG_INFO.defaultAuthorName).slice(0, 90),
+      defaultText:
+        subtitle.defaultText !== undefined
+          ? String(subtitle.defaultText).slice(0, 90)
+          : ORG_INFO.defaultAuthorName,
       yOffset: Number.isFinite(Number(subtitle.yOffset)) ? Number(subtitle.yOffset) : 28,
       fontSize: Math.max(18, Math.min(48, Number(subtitle.fontSize) || 26)),
     },
     logo: {
       visible: Boolean(logo.visible),
-      x: Number.isFinite(Number(logo.x)) ? Number(logo.x) : 0.11,
+      x: Number.isFinite(Number(logo.x)) ? Number(logo.x) : 0.12,
       y: Number.isFinite(Number(logo.y)) ? Number(logo.y) : 0.1,
-      size: Math.max(48, Math.min(260, Number(logo.size) || 108)),
+      size: Math.max(48, Math.min(340, Number(logo.size) || 120)),
       opacity: Math.max(15, Math.min(100, Number(logo.opacity) || 100)),
-      shape: allowedLogoShapes.has(logo.shape) ? logo.shape : 'rounded',
+      // افتراضياً none حتى يظهر الشعار المفرغ PNG بشفافية كاملة دون مربع أبيض
+      shape: allowedLogoShapes.has(logo.shape) ? logo.shape : 'none',
     },
     brandBar: {
       visible: brandBar.visible !== false,
@@ -862,9 +862,6 @@ export function validateAndNormalizeTemplateJson(input) {
   };
 }
 
-/**
- * تحويل حالة التصميم الحالية داخل الاستوديو إلى كود قالب JSON قياسي قابل للحفظ أو النسخ.
- */
 export function exportTemplateJsonFromState(template, editorState = {}, meta = {}) {
   const base = template || BUILTIN_TEMPLATES[0];
   const name = String(meta.name || `${base.name} — مخصّص`).trim().slice(0, 60);
@@ -875,7 +872,7 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
     name,
     category,
     tags: Array.isArray(meta.tags) && meta.tags.length > 0 ? meta.tags : base.tags || [category],
-    description: String(meta.description || base.description || 'قالب مخصّص من استوديو المونتاج').trim(),
+    description: String(meta.description || base.description || 'قالب مخصّص من استوديو التصميم').trim(),
     isPinned: Boolean(meta.isPinned),
     width: Number(editorState.canvasWidth || base.width) || 1080,
     height: Number(editorState.canvasHeight || base.height) || 1080,
@@ -900,7 +897,7 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
       overlayStyle: editorState.overlayStyle || base.photo?.overlayStyle || 'bottom-gradient',
     },
     badge: {
-      defaultText: editorState.badgeText || base.badge?.defaultText || 'عاجل',
+      defaultText: editorState.badgeText ?? base.badge?.defaultText ?? 'عاجل',
       style:
         editorState.badgeStyle === 'breaking' || editorState.badgeStyle === 'editorial'
           ? editorState.badgeStyle
@@ -919,17 +916,17 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
       lineHeight: Number(editorState.headlineLineHeight) || base.headline?.lineHeight || 1.38,
     },
     subtitle: {
-      defaultText: editorState.subtitleText || base.subtitle?.defaultText || ORG_INFO.defaultAuthorName,
+      defaultText: editorState.subtitleText ?? base.subtitle?.defaultText ?? '',
       yOffset: base.subtitle?.yOffset || 28,
       fontSize: base.subtitle?.fontSize || 26,
     },
     logo: {
       visible: Boolean(editorState.showLogo),
-      x: Math.max(0.05, Math.min(0.95, Number(editorState.logoXPercent ?? 11) / 100)),
+      x: Math.max(0.05, Math.min(0.95, Number(editorState.logoXPercent ?? 12) / 100)),
       y: Math.max(0.05, Math.min(0.95, Number(editorState.logoYPercent ?? 10) / 100)),
-      size: Number(editorState.logoSize) || 108,
+      size: Number(editorState.logoSize) || 120,
       opacity: Number(editorState.logoOpacity) || 100,
-      shape: editorState.logoShape || 'rounded',
+      shape: editorState.logoShape || 'none',
     },
     brandBar: {
       visible: editorState.showBrandBar !== false,
@@ -939,9 +936,6 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
   });
 }
 
-/**
- * جلب كل القوالب المتاحة (المثبّتة المدمجة + القوالب السحابية المضافة من الإدارة + تثبيت المحرر).
- */
 export async function listStudioTemplates() {
   const userPinnedSet = new Set(getUserPinnedTemplateIds());
   const customList = [];
@@ -962,11 +956,11 @@ export async function listStudioTemplates() {
         normalized.id = d.id;
         customList.push(normalized);
       } catch {
-        // تجاهل أي سجل تالف دون تعطيل بقية القوالب
+        // تجاهل السجلات التالفة
       }
     }
   } catch {
-    // عند عدم توفر الشبكة أو قبل إضافة قوالب سحابية تُعرض القوالب المدمجة بسلاسة
+    // تعمل القوالب المدمجة بسلاسة دون إنترنت
   }
 
   const combined = [...customList, ...BUILTIN_TEMPLATES.map((t) => ({ ...t }))].map((tpl) => {
@@ -987,9 +981,6 @@ export async function listStudioTemplates() {
   return combined;
 }
 
-/**
- * حفظ قالب مخصّص (مثل قالب JSON مستورد من Gemini أو مصمّم داخل الاستوديو) في Firestore.
- */
 export async function saveCustomTemplate(templateInput, { templateId = '' } = {}) {
   const normalized = validateAndNormalizeTemplateJson(templateInput);
   const state = getState();
@@ -1014,9 +1005,6 @@ export async function saveCustomTemplate(templateInput, { templateId = '' } = {}
   return { ...normalized, id: ref.id };
 }
 
-/**
- * حذف قالب مخصّص من Firestore.
- */
 export async function deleteCustomTemplate(templateId) {
   const id = String(templateId || '').trim();
   if (!id) throw new Error('معرّف القالب غير محدد.');
@@ -1025,7 +1013,7 @@ export async function deleteCustomTemplate(templateId) {
 }
 
 // =============================================================================
-// 5. إنشاء طبقة عنوان إضافي وحالة المحرر الافتراضية الكاملة
+// 5. مُنشئات الطبقات الحرة (نصوص متعددة + صور/ملصقات مفرغة + أشكال PixelLab)
 // =============================================================================
 
 export function createExtraTitleLayer(overrides = {}) {
@@ -1033,16 +1021,73 @@ export function createExtraTitleLayer(overrides = {}) {
     id: String(
       overrides.id || `ttl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
     ),
-    text: String(overrides.text || 'عنوان إضافي جديد'),
+    text: String(overrides.text || 'نص جديد'),
     xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
     yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 44,
-    fontSize: Math.max(18, Math.min(96, Number(overrides.fontSize) || 38)),
+    fontSize: Math.max(16, Math.min(120, Number(overrides.fontSize) || 44)),
     fontFamily: String(overrides.fontFamily || 'Alexandria'),
+    fontWeight: String(overrides.fontWeight || '800'),
+    italic: Boolean(overrides.italic),
     color: String(overrides.color || '#ffffff'),
     align: ['right', 'center', 'left'].includes(overrides.align) ? overrides.align : 'center',
-    bgColor: String(overrides.bgColor || 'rgba(20,12,18,0.72)'),
-    maxWidthPercent: Math.max(28, Math.min(92, Number(overrides.maxWidthPercent) || 80)),
-    rotation: Math.max(-30, Math.min(30, Number(overrides.rotation) || 0)),
+    bgColor: String(overrides.bgColor || 'none'),
+    bgRadius: Math.max(0, Math.min(48, Number(overrides.bgRadius ?? 16))),
+    bgPadding: Math.max(4, Math.min(42, Number(overrides.bgPadding ?? 16))),
+    strokeWidth: Math.max(0, Math.min(10, Number(overrides.strokeWidth ?? 0))),
+    strokeColor: String(overrides.strokeColor || '#0f080e'),
+    shadowBlur: Math.max(0, Math.min(36, Number(overrides.shadowBlur ?? 12))),
+    shadowColor: String(overrides.shadowColor || 'rgba(0,0,0,0.48)'),
+    opacity: Math.max(10, Math.min(100, Number(overrides.opacity ?? 100))),
+    lineHeight: Math.max(1.0, Math.min(2.0, Number(overrides.lineHeight ?? 1.35))),
+    maxWidthPercent: Math.max(24, Math.min(94, Number(overrides.maxWidthPercent ?? 82))),
+    rotation: Math.max(-180, Math.min(180, Number(overrides.rotation ?? 0))),
+    visible: overrides.visible !== false,
+    locked: Boolean(overrides.locked),
+  };
+}
+
+export function createExtraImageLayer(overrides = {}) {
+  return {
+    id: String(
+      overrides.id || `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    ),
+    label: String(overrides.label || 'صورة مفرغة'),
+    src: String(overrides.src || ''),
+    xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
+    yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 35,
+    size: Math.max(40, Math.min(820, Number(overrides.size) || 260)),
+    rotation: Math.max(-180, Math.min(180, Number(overrides.rotation ?? 0))),
+    opacity: Math.max(10, Math.min(100, Number(overrides.opacity ?? 100))),
+    flipX: Boolean(overrides.flipX),
+    flipY: Boolean(overrides.flipY),
+    shape: ['none', 'rounded', 'circle'].includes(overrides.shape) ? overrides.shape : 'none',
+    shadowBlur: Math.max(0, Math.min(36, Number(overrides.shadowBlur ?? 0))),
+    borderWidth: Math.max(0, Math.min(16, Number(overrides.borderWidth ?? 0))),
+    borderColor: String(overrides.borderColor || '#ffffff'),
+    visible: overrides.visible !== false,
+    locked: Boolean(overrides.locked),
+  };
+}
+
+export function createExtraShapeLayer(overrides = {}) {
+  return {
+    id: String(
+      overrides.id || `shp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    ),
+    label: String(overrides.label || 'شكل هندسي'),
+    kind: ['rect', 'circle', 'pill', 'line'].includes(overrides.kind) ? overrides.kind : 'rect',
+    xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
+    yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 50,
+    widthPercent: Math.max(4, Math.min(100, Number(overrides.widthPercent ?? 42))),
+    heightPercent: Math.max(1, Math.min(100, Number(overrides.heightPercent ?? 14))),
+    fillColor: String(overrides.fillColor || '#d91b3e'),
+    strokeColor: String(overrides.strokeColor || '#ffffff'),
+    strokeWidth: Math.max(0, Math.min(18, Number(overrides.strokeWidth ?? 0))),
+    radius: Math.max(0, Math.min(120, Number(overrides.radius ?? 22))),
+    opacity: Math.max(5, Math.min(100, Number(overrides.opacity ?? 92))),
+    rotation: Math.max(-180, Math.min(180, Number(overrides.rotation ?? 0))),
+    visible: overrides.visible !== false,
+    locked: Boolean(overrides.locked),
   };
 }
 
@@ -1056,9 +1101,6 @@ function resolveDefaultPublicLogoUrl() {
   ).trim();
 }
 
-/**
- * استخراج الإعدادات الافتراضية الكاملة لقالب معيّن (فلاتر صور + خلفية + شعار + عناوين متعددة).
- */
 export function buildDefaultEditorStateForTemplate(template, { title = '', source = '' } = {}) {
   const tpl = template || BUILTIN_TEMPLATES[0];
   const branding = getState().settings?.branding || {};
@@ -1073,31 +1115,44 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     : 92;
 
   return {
-    // أبعاد التصميم
+    // أبعاد التصميم والخلفية
     canvasWidth: Number(tpl.width) || 1080,
     canvasHeight: Number(tpl.height) || 1080,
-
-    // الخلفية وتدرجها
+    bgTransparent: false,
     bgColorStart: tpl.theme?.background || '#16080f',
     bgColorEnd: tpl.theme?.backgroundEnd || tpl.theme?.background || '#470618',
     bgAngle: 135,
 
     // العنوان الرئيسي والشارة والسطر الثانوي
+    showHeadline: true,
+    headlineLocked: false,
     headlineText: String(title || '').trim(),
-    badgeText: tpl.badge?.defaultText || tpl.category || 'عاجل',
+    headlineRotation: 0,
+    headlineOpacity: 100,
+    headlineShadowBlur: 14,
+    headlineShadowColor: 'rgba(0,0,0,0.48)',
+    headlineStroke: 0,
+    headlineStrokeColor: '#0f080e',
+    headlineBgColor: 'none',
+    headlineLineHeight: Number(tpl.headline?.lineHeight) || 1.38,
+    headlineLetterSpacing: 0,
+
+    badgeText: tpl.badge?.defaultText ?? tpl.category ?? 'عاجل',
     badgeStyle: tpl.badge?.style === 'breaking' ? 'breaking' : 'auto',
     badgeScale: 100,
+    badgeRotation: 0,
+    badgeOpacity: 100,
+    badgeLocked: false,
     badgeXPercent: Math.round((Number(tpl.badge?.x) || 0.92) * 100),
     badgeYPercent: Math.round((Number(tpl.badge?.y) || 0.065) * 100),
-    subtitleText: String(source || tpl.subtitle?.defaultText || ORG_INFO.defaultAuthorName).trim(),
+
+    subtitleText: String(
+      source || (tpl.subtitle?.defaultText !== undefined ? tpl.subtitle.defaultText : ORG_INFO.defaultAuthorName)
+    ).trim(),
     subtitleColor: tpl.theme?.subtitleColor || tpl.theme?.textColor || '#ffe4e6',
 
-    // طباعة العنوان الرئيسي
     fontFamily: tpl.headline?.fontFamily || 'Alexandria',
     fontSize: Number(tpl.headline?.fontSize) || 56,
-    headlineLineHeight: Number(tpl.headline?.lineHeight) || 1.38,
-    headlineStroke: 0,
-    headlineBgColor: 'none',
     textXPercent: defaultTextX,
     textYPercent: Math.round((Number(tpl.headline?.y) || 0.62) * 100),
     textAlign: headlineAlign,
@@ -1113,6 +1168,7 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     photoRotation: 0,
     photoFlipX: false,
     photoFlipY: false,
+    photoLocked: false,
     photoFilterPreset: 'original',
     photoBrightness: 100,
     photoContrast: 100,
@@ -1121,32 +1177,37 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     photoSepia: 0,
     photoBlur: 0,
     photoVignette: 0,
-    overlayOpacity: Math.round((Number(tpl.photo?.overlayOpacity) || 0.72) * 100),
+    overlayOpacity: Math.round((Number(tpl.photo?.overlayOpacity) || 0) * 100),
     overlayStyle: tpl.photo?.overlayStyle || 'bottom-gradient',
     overlayColor: '#0f080e',
 
     // الشارة وشريط الهوية
-    showBadge: true,
+    showBadge: Boolean(String(tpl.badge?.defaultText ?? 'عاجل').trim()),
     showBrandBar: tpl.brandBar?.visible !== false,
     brandBarStyle: tpl.brandBar?.style || 'strip',
     brandBarText: '',
 
-    // طبقة شعار الموقع المستقل
+    // طبقة شعار الموقع المستقل — افتراضياً مفرغ بدون مربع أبيض (shape: 'none')
     showLogo: Boolean(tpl.logo?.visible || hasExplicitPublicLogo),
+    logoLocked: false,
     logoSrc: resolveDefaultPublicLogoUrl(),
-    logoXPercent: Math.round((Number(tpl.logo?.x) || 0.11) * 100),
+    logoXPercent: Math.round((Number(tpl.logo?.x) || 0.12) * 100),
     logoYPercent: Math.round((Number(tpl.logo?.y) || 0.1) * 100),
-    logoSize: Number(tpl.logo?.size) || 108,
+    logoSize: Number(tpl.logo?.size) || 120,
     logoOpacity: Number(tpl.logo?.opacity) || 100,
-    logoShape: tpl.logo?.shape || 'rounded',
+    logoRotation: 0,
+    logoShadowBlur: 0,
+    logoShape: tpl.logo?.shape || 'none',
 
-    // طبقة العناوين الإضافية الحرة
+    // الطبقات الحرة المتعددة (PixelLab)
+    extraShapes: [],
+    extraImages: [],
     extraTitles: [],
   };
 }
 
 // =============================================================================
-// 6. محرك الرسم الحي عالي الدقة على HTML5 Canvas
+// 6. أدوات الرسم المساعدة على HTML5 Canvas
 // =============================================================================
 
 function loadImageCached(src) {
@@ -1171,10 +1232,7 @@ function loadImageCached(src) {
       resolve(img);
     };
 
-    img.onerror = () => {
-      resolve(null);
-    };
-
+    img.onerror = () => resolve(null);
     img.src = src;
   });
 }
@@ -1223,7 +1281,7 @@ function buildCanvasFilterString(editorState = {}) {
 }
 
 function drawRoundedRectPath(ctx, x, y, w, h, r) {
-  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  const radius = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.lineTo(x + w - radius, y);
@@ -1257,28 +1315,23 @@ function drawPhotoCover(
 
   ctx.save();
   ctx.translate(centerX, centerY);
-  if (rotation) {
-    ctx.rotate((Number(rotation) * Math.PI) / 180);
-  }
-  if (flipX || flipY) {
-    ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
-  }
+  if (rotation) ctx.rotate((Number(rotation) * Math.PI) / 180);
+  if (flipX || flipY) ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
   ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
   ctx.restore();
 }
 
-function drawPhotoContain(ctx, img, boxX, boxY, boxW, boxH) {
+function getContainedDimensions(img, maxW, maxH) {
   const iw = img.naturalWidth || img.width || 1;
   const ih = img.naturalHeight || img.height || 1;
-  const ratio = Math.min(boxW / iw, boxH / ih);
-  const drawW = iw * ratio;
-  const drawH = ih * ratio;
-  const dx = boxX + (boxW - drawW) / 2;
-  const dy = boxY + (boxH - drawH) / 2;
-  ctx.drawImage(img, dx, dy, drawW, drawH);
+  const ratio = Math.min(maxW / iw, maxH / ih);
+  return {
+    w: Math.max(1, iw * ratio),
+    h: Math.max(1, ih * ratio),
+  };
 }
 
-function wrapArabicLines(ctx, text, maxWidth, maxLines = 4) {
+function wrapArabicLines(ctx, text, maxWidth, maxLines = 6) {
   const clean = String(text || '').trim();
   if (!clean) return [];
 
@@ -1301,9 +1354,7 @@ function wrapArabicLines(ctx, text, maxWidth, maxLines = 4) {
       }
     }
 
-    if (lines.length < maxLines && current) {
-      lines.push(current);
-    }
+    if (lines.length < maxLines && current) lines.push(current);
     if (lines.length >= maxLines) break;
   }
 
@@ -1329,8 +1380,30 @@ function resolveOptionalBrandTagline() {
   return String(branding.templateBrandTagline || '').trim();
 }
 
+function pushHitBox(hitBoxes, W, H, key, x, y, w, h, rotation = 0) {
+  hitBoxes.push({
+    key,
+    xPx: x,
+    yPx: y,
+    wPx: w,
+    hPx: h,
+    xPct: (x / W) * 100,
+    yPct: (y / H) * 100,
+    wPct: (w / W) * 100,
+    hPct: (h / H) * 100,
+    cxPct: ((x + w / 2) / W) * 100,
+    cyPct: ((y + h / 2) / H) * 100,
+    rotation: Number(rotation) || 0,
+  });
+}
+
+// =============================================================================
+// 7. رسم الشارة الفخمة، الأشكال الهندسية، الصور المفرغة، الشعار، والعناوين
+// =============================================================================
+
 function drawLuxuryBadge(
   ctx,
+  hitBoxes,
   {
     W,
     H,
@@ -1338,6 +1411,8 @@ function drawLuxuryBadge(
     badgeText,
     badgeStyleMode,
     badgeScale,
+    badgeRotation,
+    badgeOpacity,
     badgeXPercent,
     badgeYPercent,
     accent,
@@ -1355,11 +1430,12 @@ function drawLuxuryBadge(
         tpl.category === 'عاجل' ||
         /(عاجل|طارئ|هام|مباشر|الآن|فوري)/.test(badgeText);
 
-  const userScale = Math.max(0.65, Math.min(1.5, (Number(badgeScale) || 100) / 100));
+  const userScale = Math.max(0.55, Math.min(1.65, (Number(badgeScale) || 100) / 100));
   const scaleFactor = (Math.min(W, H) / 1080) * userScale;
 
   ctx.save();
   ctx.direction = 'rtl';
+  ctx.globalAlpha = Math.max(0.1, Math.min(1, Number(badgeOpacity ?? 100) / 100));
 
   const badgeFontSize = Math.round((isBreakingStyle ? 44 : 34) * scaleFactor);
   ctx.font = `800 ${badgeFontSize}px ${fontFamilyStack}`;
@@ -1374,7 +1450,7 @@ function drawLuxuryBadge(
   const radius = Math.round((isBreakingStyle ? 22 : 18) * scaleFactor);
 
   const normY = Number.isFinite(Number(badgeYPercent))
-    ? Math.max(2, Math.min(88, Number(badgeYPercent))) / 100
+    ? Math.max(2, Math.min(90, Number(badgeYPercent))) / 100
     : Number(tpl.badge?.y) || 0.065;
   const badgeY = Math.round(H * normY);
 
@@ -1392,7 +1468,14 @@ function drawLuxuryBadge(
     pillX = Math.round(W * (Number(tpl.badge?.x) || 0.92) - pillW);
   }
 
-  pillX = Math.max(20, Math.min(W - pillW - 20, pillX));
+  pillX = Math.max(16, Math.min(W - pillW - 16, pillX));
+  const rot = Number(badgeRotation) || 0;
+
+  if (rot !== 0) {
+    ctx.translate(pillX + pillW / 2, badgeY + pillH / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    ctx.translate(-(pillX + pillW / 2), -(badgeY + pillH / 2));
+  }
 
   const badgeGrad = ctx.createLinearGradient(pillX, badgeY, pillX + pillW, badgeY + pillH);
   badgeGrad.addColorStop(0, shiftHexColor(accent, 1.14));
@@ -1472,12 +1555,130 @@ function drawLuxuryBadge(
   ctx.restore();
 
   ctx.restore();
+
+  pushHitBox(hitBoxes, W, H, 'badge', pillX, badgeY, pillW, pillH, rot);
 }
 
-/**
- * رسم طبقة شعار الموقع المستقل بموضع وحجم وشفافية وإطار قابل للتخصيص الكامل.
- */
-async function drawSiteLogoLayer(ctx, { W, H, editorState }) {
+function drawExtraShapeLayers(ctx, hitBoxes, { W, H, extraShapes = [] }) {
+  if (!Array.isArray(extraShapes) || extraShapes.length === 0) return;
+  const scaleFactor = Math.min(W, H) / 1080;
+
+  for (const shp of extraShapes) {
+    if (!shp || shp.visible === false) continue;
+
+    const sw = Math.round((Math.max(2, Math.min(100, Number(shp.widthPercent) || 40)) / 100) * W);
+    const sh = Math.round((Math.max(1, Math.min(100, Number(shp.heightPercent) || 14)) / 100) * H);
+    const cx = Math.round((Math.max(2, Math.min(98, Number(shp.xPercent ?? 50))) / 100) * W);
+    const cy = Math.round((Math.max(2, Math.min(98, Number(shp.yPercent ?? 50))) / 100) * H);
+    const x = Math.round(cx - sw / 2);
+    const y = Math.round(cy - sh / 2);
+    const rot = Number(shp.rotation) || 0;
+    const opacity = Math.max(0.05, Math.min(1, Number(shp.opacity ?? 92) / 100));
+    const kind = shp.kind || 'rect';
+    const strokeW = Math.max(0, Number(shp.strokeWidth) || 0) * scaleFactor;
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    if (rot !== 0) {
+      ctx.translate(cx, cy);
+      ctx.rotate((rot * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
+
+    if (kind === 'circle') {
+      const rx = sw / 2;
+      const ry = sh / 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, Math.max(4, rx), Math.max(4, ry), 0, 0, Math.PI * 2);
+      ctx.closePath();
+    } else if (kind === 'pill') {
+      drawRoundedRectPath(ctx, x, y, sw, sh, Math.min(sw, sh) / 2);
+    } else if (kind === 'line') {
+      const lineH = Math.max(4, Math.round(sh * 0.4));
+      drawRoundedRectPath(ctx, x, cy - lineH / 2, sw, lineH, lineH / 2);
+    } else {
+      const r = Math.round((Number(shp.radius) || 0) * scaleFactor);
+      drawRoundedRectPath(ctx, x, y, sw, sh, r);
+    }
+
+    if (shp.fillColor && shp.fillColor !== 'transparent' && shp.fillColor !== 'none') {
+      ctx.fillStyle = shp.fillColor;
+      ctx.fill();
+    }
+    if (strokeW > 0) {
+      ctx.lineWidth = strokeW;
+      ctx.strokeStyle = shp.strokeColor || '#ffffff';
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    pushHitBox(hitBoxes, W, H, `shape:${shp.id}`, x, y, sw, Math.max(sh, 26), rot);
+  }
+}
+
+async function drawExtraImageLayers(ctx, hitBoxes, { W, H, extraImages = [] }) {
+  if (!Array.isArray(extraImages) || extraImages.length === 0) return;
+  const scaleFactor = Math.min(W, H) / 1080;
+
+  for (const item of extraImages) {
+    if (!item || item.visible === false || !item.src) continue;
+    const img = await loadImageCached(item.src);
+    if (!img) continue;
+
+    const maxSide = Math.round(
+      Math.max(40, Math.min(900, Number(item.size) || 260)) * scaleFactor
+    );
+    const shape = item.shape || 'none';
+    const dims =
+      shape === 'none'
+        ? getContainedDimensions(img, maxSide, maxSide)
+        : { w: maxSide, h: maxSide };
+
+    const cx = Math.round((Math.max(2, Math.min(98, Number(item.xPercent ?? 50))) / 100) * W);
+    const cy = Math.round((Math.max(2, Math.min(98, Number(item.yPercent ?? 35))) / 100) * H);
+    const x = Math.round(cx - dims.w / 2);
+    const y = Math.round(cy - dims.h / 2);
+    const rot = Number(item.rotation) || 0;
+    const opacity = Math.max(0.1, Math.min(1, Number(item.opacity ?? 100) / 100));
+    const shadowBlur = Math.max(0, Number(item.shadowBlur) || 0) * scaleFactor;
+    const borderW = Math.max(0, Number(item.borderWidth) || 0) * scaleFactor;
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.translate(cx, cy);
+    if (rot !== 0) ctx.rotate((rot * Math.PI) / 180);
+    if (item.flipX || item.flipY) ctx.scale(item.flipX ? -1 : 1, item.flipY ? -1 : 1);
+
+    if (shape === 'circle' || shape === 'rounded') {
+      const rad = shape === 'circle' ? dims.w / 2 : Math.round(dims.w * 0.16);
+      ctx.save();
+      drawRoundedRectPath(ctx, -dims.w / 2, -dims.h / 2, dims.w, dims.h, rad);
+      ctx.clip();
+      drawPhotoCover(ctx, img, -dims.w / 2, -dims.h / 2, dims.w, dims.h, { scale: 1 });
+      ctx.restore();
+
+      if (borderW > 0) {
+        drawRoundedRectPath(ctx, -dims.w / 2, -dims.h / 2, dims.w, dims.h, rad);
+        ctx.lineWidth = borderW;
+        ctx.strokeStyle = item.borderColor || '#ffffff';
+        ctx.stroke();
+      }
+    } else {
+      // رسم مباشر بشفافية PNG كاملة 100% دون أي خلفية بيضاء
+      if (shadowBlur > 0) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.36)';
+        ctx.shadowBlur = shadowBlur;
+        ctx.shadowOffsetY = Math.round(shadowBlur * 0.25);
+      }
+      ctx.drawImage(img, -dims.w / 2, -dims.h / 2, dims.w, dims.h);
+    }
+
+    ctx.restore();
+    pushHitBox(hitBoxes, W, H, `img:${item.id}`, x, y, dims.w, dims.h, rot);
+  }
+}
+
+async function drawSiteLogoLayer(ctx, hitBoxes, { W, H, editorState }) {
   if (!editorState.showLogo) return;
   const logoUrl = String(editorState.logoSrc || resolveDefaultPublicLogoUrl()).trim();
   if (!logoUrl) return;
@@ -1486,34 +1687,38 @@ async function drawSiteLogoLayer(ctx, { W, H, editorState }) {
   if (!logoImg) return;
 
   const scaleFactor = Math.min(W, H) / 1080;
-  const size = Math.round(
-    Math.max(44, Math.min(300, Number(editorState.logoSize) || 108)) * scaleFactor
+  const maxSide = Math.round(
+    Math.max(44, Math.min(460, Number(editorState.logoSize) || 120)) * scaleFactor
   );
-  const xRatio = Math.max(4, Math.min(96, Number(editorState.logoXPercent ?? 11))) / 100;
-  const yRatio = Math.max(4, Math.min(96, Number(editorState.logoYPercent ?? 10))) / 100;
-  const opacity = Math.max(0.15, Math.min(1, Number(editorState.logoOpacity ?? 100) / 100));
-  const shape = editorState.logoShape || 'rounded';
+  const xRatio = Math.max(3, Math.min(97, Number(editorState.logoXPercent ?? 12))) / 100;
+  const yRatio = Math.max(3, Math.min(97, Number(editorState.logoYPercent ?? 10))) / 100;
+  const opacity = Math.max(0.1, Math.min(1, Number(editorState.logoOpacity ?? 100) / 100));
+  const shape = editorState.logoShape || 'none';
+  const rot = Number(editorState.logoRotation) || 0;
+  const shadowBlur = Math.max(0, Number(editorState.logoShadowBlur) || 0) * scaleFactor;
 
   const cx = Math.round(W * xRatio);
   const cy = Math.round(H * yRatio);
-  const boxX = Math.round(cx - size / 2);
-  const boxY = Math.round(cy - size / 2);
+  const dims =
+    shape === 'none'
+      ? getContainedDimensions(logoImg, maxSide, maxSide)
+      : { w: maxSide, h: maxSide };
 
   ctx.save();
   ctx.globalAlpha = opacity;
+  ctx.translate(cx, cy);
+  if (rot !== 0) ctx.rotate((rot * Math.PI) / 180);
 
   if (shape === 'circle' || shape === 'rounded') {
-    const pad = Math.round(size * 0.12);
-    const outerX = boxX - pad;
-    const outerY = boxY - pad;
-    const outerSize = size + pad * 2;
+    const pad = Math.round(maxSide * 0.11);
+    const outerSize = maxSide + pad * 2;
     const rad = shape === 'circle' ? outerSize / 2 : Math.round(outerSize * 0.24);
 
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 6;
-    drawRoundedRectPath(ctx, outerX, outerY, outerSize, outerSize, rad);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.26)';
+    ctx.shadowBlur = 16 * scaleFactor;
+    ctx.shadowOffsetY = 5 * scaleFactor;
+    drawRoundedRectPath(ctx, -outerSize / 2, -outerSize / 2, outerSize, outerSize, rad);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
     ctx.fill();
     ctx.lineWidth = 2;
@@ -1522,55 +1727,78 @@ async function drawSiteLogoLayer(ctx, { W, H, editorState }) {
     ctx.restore();
 
     ctx.save();
-    drawRoundedRectPath(ctx, outerX, outerY, outerSize, outerSize, rad);
+    drawRoundedRectPath(ctx, -outerSize / 2, -outerSize / 2, outerSize, outerSize, rad);
     ctx.clip();
-    drawPhotoContain(ctx, logoImg, boxX, boxY, size, size);
+    const inner = getContainedDimensions(logoImg, maxSide, maxSide);
+    ctx.drawImage(logoImg, -inner.w / 2, -inner.h / 2, inner.w, inner.h);
     ctx.restore();
-  } else {
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 4;
-    drawPhotoContain(ctx, logoImg, boxX, boxY, size, size);
+
+    ctx.restore();
+    pushHitBox(
+      hitBoxes,
+      W,
+      H,
+      'logo',
+      cx - outerSize / 2,
+      cy - outerSize / 2,
+      outerSize,
+      outerSize,
+      rot
+    );
+    return;
   }
 
+  // الوضع الافتراضي: شعار PNG مفرغ تماماً بدون أي خلفية أو إطار أبيض
+  if (shadowBlur > 0) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+    ctx.shadowBlur = shadowBlur;
+    ctx.shadowOffsetY = Math.round(shadowBlur * 0.22);
+  }
+  ctx.drawImage(logoImg, -dims.w / 2, -dims.h / 2, dims.w, dims.h);
   ctx.restore();
+
+  pushHitBox(hitBoxes, W, H, 'logo', cx - dims.w / 2, cy - dims.h / 2, dims.w, dims.h, rot);
 }
 
-/**
- * رسم طبقة العناوين الإضافية الحرة (مع دعم التدوير والخلفية الكبسولية والموضع X/Y).
- */
-function drawExtraTitleLayers(ctx, { W, H, extraTitles = [] }) {
+function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
   if (!Array.isArray(extraTitles) || extraTitles.length === 0) return;
   const scaleFactor = Math.min(W, H) / 1080;
 
   for (const rawItem of extraTitles) {
-    const text = String(rawItem?.text || '').trim();
+    if (!rawItem || rawItem.visible === false) continue;
+    const text = String(rawItem.text || '').trim();
     if (!text) continue;
 
     const fontSize = Math.round(
-      Math.max(18, Math.min(96, Number(rawItem.fontSize) || 38)) * scaleFactor
+      Math.max(16, Math.min(120, Number(rawItem.fontSize) || 44)) * scaleFactor
     );
-    const lineH = Math.round(fontSize * 1.38);
+    const lineH = Math.round(fontSize * Math.max(1.0, Math.min(2.0, Number(rawItem.lineHeight) || 1.35)));
     const fontStack = resolveFontStack(rawItem.fontFamily || 'Alexandria');
+    const weight = String(rawItem.fontWeight || '800');
+    const italicPrefix = rawItem.italic ? 'italic ' : '';
     const align = ['right', 'center', 'left'].includes(rawItem.align) ? rawItem.align : 'center';
-    const xRatio = Math.max(4, Math.min(96, Number(rawItem.xPercent ?? 50))) / 100;
-    const yRatio = Math.max(4, Math.min(94, Number(rawItem.yPercent ?? 44))) / 100;
+    const xRatio = Math.max(3, Math.min(97, Number(rawItem.xPercent ?? 50))) / 100;
+    const yRatio = Math.max(3, Math.min(95, Number(rawItem.yPercent ?? 44))) / 100;
     const maxW = Math.round(
-      W * (Math.max(28, Math.min(92, Number(rawItem.maxWidthPercent) || 80)) / 100)
+      W * (Math.max(24, Math.min(94, Number(rawItem.maxWidthPercent) || 82)) / 100)
     );
     const anchorX = Math.round(W * xRatio);
     const anchorY = Math.round(H * yRatio);
     const color = String(rawItem.color || '#ffffff');
     const bgColor = String(rawItem.bgColor || 'none');
-    const rotation = Math.max(-30, Math.min(30, Number(rawItem.rotation) || 0));
+    const rotation = Math.max(-180, Math.min(180, Number(rawItem.rotation) || 0));
+    const opacity = Math.max(0.1, Math.min(1, Number(rawItem.opacity ?? 100) / 100));
+    const strokeW = Math.max(0, Math.min(12, Number(rawItem.strokeWidth) || 0)) * scaleFactor;
+    const shadowBlur = Math.max(0, Math.min(36, Number(rawItem.shadowBlur ?? 12))) * scaleFactor;
 
     ctx.save();
     ctx.direction = 'rtl';
-    ctx.font = `800 ${fontSize}px ${fontStack}`;
+    ctx.globalAlpha = opacity;
+    ctx.font = `${italicPrefix}${weight} ${fontSize}px ${fontStack}`;
     ctx.textAlign = align;
     ctx.textBaseline = 'top';
 
-    const lines = wrapArabicLines(ctx, text, maxW, 4);
+    const lines = wrapArabicLines(ctx, text, maxW, 6);
     if (lines.length === 0) {
       ctx.restore();
       continue;
@@ -1582,52 +1810,126 @@ function drawExtraTitleLayers(ctx, { W, H, extraTitles = [] }) {
     }
 
     const totalH = lines.length * lineH;
+    const padX = Math.round((Number(rawItem.bgPadding ?? 16) + 4) * scaleFactor);
+    const padY = Math.round(Number(rawItem.bgPadding ?? 16) * 0.65 * scaleFactor);
+    const boxW = Math.min(W - 24, maxMeasured + padX * 2);
+    const boxH = Math.max(fontSize + padY, totalH + padY * 2 - Math.round(fontSize * 0.16));
+
+    let boxX;
+    if (align === 'center') boxX = Math.round(anchorX - boxW / 2);
+    else if (align === 'left') boxX = Math.round(anchorX - padX);
+    else boxX = Math.round(anchorX - boxW + padX);
+    const boxY = Math.round(anchorY - padY);
+
+    const centerX = boxX + boxW / 2;
+    const centerY = boxY + boxH / 2;
+
     if (rotation !== 0) {
-      ctx.translate(anchorX, anchorY + totalH / 2);
+      ctx.translate(centerX, centerY);
       ctx.rotate((rotation * Math.PI) / 180);
-      ctx.translate(-anchorX, -(anchorY + totalH / 2));
+      ctx.translate(-centerX, -centerY);
     }
 
     if (bgColor && bgColor !== 'none' && bgColor !== 'transparent') {
-      const padX = Math.round(22 * scaleFactor);
-      const padY = Math.round(12 * scaleFactor);
-      const boxW = Math.min(W - 36, maxMeasured + padX * 2);
-      const boxH = totalH + padY * 2 - Math.round(fontSize * 0.16);
-
-      let boxX;
-      if (align === 'center') boxX = Math.round(anchorX - boxW / 2);
-      else if (align === 'left') boxX = Math.round(anchorX - padX);
-      else boxX = Math.round(anchorX - boxW + padX);
-
-      const boxY = Math.round(anchorY - padY);
-
+      const bgRad = Math.round(Number(rawItem.bgRadius ?? 16) * scaleFactor);
       ctx.save();
       ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
-      ctx.shadowBlur = 14;
-      ctx.shadowOffsetY = 4;
-      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, Math.round(16 * scaleFactor));
+      ctx.shadowBlur = 12 * scaleFactor;
+      ctx.shadowOffsetY = 4 * scaleFactor;
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, bgRad);
       ctx.fillStyle = bgColor;
       ctx.fill();
       ctx.restore();
-    } else {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 3;
+    }
+
+    if (shadowBlur > 0) {
+      ctx.shadowColor = rawItem.shadowColor || 'rgba(0, 0, 0, 0.48)';
+      ctx.shadowBlur = shadowBlur;
+      ctx.shadowOffsetY = Math.round(3 * scaleFactor);
+    }
+
+    if (strokeW > 0) {
+      ctx.lineWidth = strokeW * 1.6;
+      ctx.strokeStyle = rawItem.strokeColor || '#0f080e';
+      ctx.lineJoin = 'round';
     }
 
     ctx.fillStyle = color;
     for (let i = 0; i < lines.length; i += 1) {
-      ctx.fillText(lines[i], anchorX, anchorY + i * lineH, maxW);
+      const ly = anchorY + i * lineH;
+      if (strokeW > 0) ctx.strokeText(lines[i], anchorX, ly, maxW);
+      ctx.fillText(lines[i], anchorX, ly, maxW);
     }
+
     ctx.restore();
+    pushHitBox(hitBoxes, W, H, `extra:${rawItem.id}`, boxX, boxY, boxW, boxH, rotation);
   }
 }
 
 /**
- * رسم القالب الكامل بدقة عالية على Canvas مع تطبيق جميع الفلاتر والطبقات لحظياً.
+ * رسم إطار التحديد التفاعلي (أسلوب PixelLab) حول الطبقة النشطة في المعاينة فقط.
  */
-export async function renderTemplateToCanvas(canvas, template, editorState = {}, photoSrc = '') {
-  if (!(canvas instanceof HTMLCanvasElement)) return;
+function drawSelectionOverlay(ctx, box, W, H) {
+  if (!box) return;
+  const scaleFactor = Math.min(W, H) / 1080;
+  const pad = Math.round(10 * scaleFactor);
+  const x = box.xPx - pad;
+  const y = box.yPx - pad;
+  const w = box.wPx + pad * 2;
+  const h = box.hPx + pad * 2;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+
+  ctx.save();
+  if (box.rotation) {
+    ctx.translate(cx, cy);
+    ctx.rotate((box.rotation * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+  }
+
+  // إطار أبيض سفلي + إطار قرمزي متقطع واضح فوق أي خلفية فاتحة أو داكنة
+  ctx.lineWidth = Math.max(2.5, 3 * scaleFactor);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.strokeRect(x, y, w, h);
+
+  ctx.setLineDash([Math.round(12 * scaleFactor), Math.round(8 * scaleFactor)]);
+  ctx.strokeStyle = '#e11d48';
+  ctx.strokeRect(x, y, w, h);
+  ctx.setLineDash([]);
+
+  // مقابض الزوايا الأربع الدائرية (توضّح أن العنصر قابل للتحريك والتكبير)
+  const r = Math.max(7, Math.round(10 * scaleFactor));
+  const corners = [
+    [x, y],
+    [x + w, y],
+    [x, y + h],
+    [x + w, y + h],
+  ];
+  for (const [px, py] of corners) {
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, 3 * scaleFactor);
+    ctx.strokeStyle = '#e11d48';
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+// =============================================================================
+// 8. المحرك الرئيسي للرسم الحي على Canvas (يُرجع مناطق اللمس HitBoxes للاستوديو)
+// =============================================================================
+
+export async function renderTemplateToCanvas(
+  canvas,
+  template,
+  editorState = {},
+  photoSrc = '',
+  options = {}
+) {
+  if (!(canvas instanceof HTMLCanvasElement)) return { hitBoxes: [] };
 
   const tpl = template || BUILTIN_TEMPLATES[0];
   const W = Math.max(480, Math.min(2400, Number(editorState.canvasWidth || tpl.width) || 1080));
@@ -1637,8 +1939,9 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   if (canvas.height !== H) canvas.height = H;
 
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return { hitBoxes: [] };
 
+  const hitBoxes = [];
   const scaleFactor = Math.min(W, H) / 1080;
   const theme = tpl.theme || {};
   const accent = editorState.accentColor || theme.accent || '#d91b3e';
@@ -1652,25 +1955,30 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
   const overlayStyle = editorState.overlayStyle || tpl.photo?.overlayStyle || 'bottom-gradient';
   const overlayColor = editorState.overlayColor || '#0f080e';
 
-  // 1) الخلفية المتدرجة الأساسية (مع دعم تخصيص اللونين وزاوية التدرّج)
-  const bgAngleRad = ((Number(editorState.bgAngle ?? 135)) * Math.PI) / 180;
-  const gx = Math.cos(bgAngleRad) * (W / 2);
-  const gy = Math.sin(bgAngleRad) * (H / 2);
-  const bgGrad = ctx.createLinearGradient(W / 2 - gx, H / 2 - gy, W / 2 + gx, H / 2 + gy);
-  bgGrad.addColorStop(0, editorState.bgColorStart || theme.background || '#16080f');
-  bgGrad.addColorStop(1, editorState.bgColorEnd || theme.backgroundEnd || theme.background || '#470618');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, W, H);
+  // مسح اللوحة بالكامل لدعم الخلفية الشفافة الحقيقية (PNG مفرغ)
+  ctx.clearRect(0, 0, W, H);
 
-  ctx.save();
-  const orbGrad = ctx.createRadialGradient(W * 0.16, H * 0.14, 10, W * 0.16, H * 0.14, W * 0.52);
-  orbGrad.addColorStop(0, hexToRgba(accent, 0.18));
-  orbGrad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = orbGrad;
-  ctx.fillRect(0, 0, W, H);
-  ctx.restore();
+  // 1) الخلفية المتدرجة (تُتخطى عند تفعيل الخلفية الشفافة)
+  if (!editorState.bgTransparent) {
+    const bgAngleRad = ((Number(editorState.bgAngle ?? 135)) * Math.PI) / 180;
+    const gx = Math.cos(bgAngleRad) * (W / 2);
+    const gy = Math.sin(bgAngleRad) * (H / 2);
+    const bgGrad = ctx.createLinearGradient(W / 2 - gx, H / 2 - gy, W / 2 + gx, H / 2 + gy);
+    bgGrad.addColorStop(0, editorState.bgColorStart || theme.background || '#16080f');
+    bgGrad.addColorStop(1, editorState.bgColorEnd || theme.backgroundEnd || theme.background || '#470618');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
 
-  // 2) رسم الصورة داخل الإطار المختار + تطبيق فلاتر الصور الاحترافية والتعتيم الجانبي
+    ctx.save();
+    const orbGrad = ctx.createRadialGradient(W * 0.16, H * 0.14, 10, W * 0.16, H * 0.14, W * 0.52);
+    orbGrad.addColorStop(0, hexToRgba(accent, 0.16));
+    orbGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = orbGrad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // 2) طبقة الصورة الرئيسية والفلاتر
   const photoImg = photoSrc && frameMode !== 'none' ? await loadImageCached(photoSrc) : null;
   const scale = (Number(editorState.photoScale) || 100) / 100;
   const offX = Number(editorState.photoOffsetX) || 0;
@@ -1718,7 +2026,7 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     };
   }
 
-  if (frameMode !== 'none') {
+  if (frameMode !== 'none' && (photoImg || !editorState.bgTransparent)) {
     ctx.save();
     if (photoBox.isCircle) {
       ctx.beginPath();
@@ -1766,7 +2074,6 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
     }
 
-    // التعتيم الدائري الاحترافي للحواف (Vignette)
     if (vignetteStrength > 0 && photoImg) {
       const vx = photoBox.x + photoBox.w / 2;
       const vy = photoBox.y + photoBox.h / 2;
@@ -1779,7 +2086,6 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
       ctx.fillRect(photoBox.x, photoBox.y, photoBox.w, photoBox.h);
     }
 
-    // طبقة التعتيم لوضوح النصوص (تدرّج سفلي / كامل / علوي وسفلي)
     if (overlayAlpha > 0 && frameMode !== 'circle' && overlayStyle !== 'none') {
       if (overlayStyle === 'full-tint') {
         ctx.fillStyle = hexToRgba(overlayColor, overlayAlpha);
@@ -1830,20 +2136,36 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     }
   }
 
-  // 3) رسم الشارة الفخمة البارزة (عاجل / تصريح / تقرير / حسب التخصيص)
+  // 3) طبقة الأشكال الهندسية الحرة (تحت النصوص كخلفية إبداعية)
+  drawExtraShapeLayers(ctx, hitBoxes, {
+    W,
+    H,
+    extraShapes: editorState.extraShapes,
+  });
+
+  // 4) طبقة الملصقات والصور المفرغة الإضافية (PNG شفاف)
+  await drawExtraImageLayers(ctx, hitBoxes, {
+    W,
+    H,
+    extraImages: editorState.extraImages,
+  });
+
+  // 5) طبقة الشارة الفخمة (عاجل / تصريح / خاص)
   const fontFamilyStack = resolveFontStack(editorState.fontFamily || tpl.headline?.fontFamily);
   const showBadge = editorState.showBadge !== false;
   const badgeText = String(editorState.badgeText || '').trim();
   const textAlign = editorState.textAlign || tpl.headline?.align || 'right';
 
   if (showBadge && badgeText) {
-    drawLuxuryBadge(ctx, {
+    drawLuxuryBadge(ctx, hitBoxes, {
       W,
       H,
       tpl,
       badgeText,
       badgeStyleMode: editorState.badgeStyle || 'auto',
       badgeScale: editorState.badgeScale || 100,
+      badgeRotation: editorState.badgeRotation || 0,
+      badgeOpacity: editorState.badgeOpacity ?? 100,
       badgeXPercent: editorState.badgeXPercent,
       badgeYPercent: editorState.badgeYPercent,
       accent,
@@ -1853,140 +2175,153 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
     });
   }
 
-  // 4) رسم العنوان الرئيسي بتحكم كامل (الموضع X/Y، الحجم، تباعد الأسطر، الحدود، الخلفية)
-  const headlineText =
-    String(editorState.headlineText || '').trim() || 'اكتب عنوان الخبر ليظهر هنا مباشرة';
-  const fontSize = Math.round(
-    Math.max(24, Math.min(104, Number(editorState.fontSize) || 56)) * scaleFactor
-  );
-  const lineHeightRatio = Math.max(
-    1.1,
-    Math.min(1.9, Number(editorState.headlineLineHeight) || Number(tpl.headline?.lineHeight) || 1.38)
-  );
-  const lineHeightPx = Math.round(fontSize * lineHeightRatio);
-  const maxTextW = Math.round(W * (Number(tpl.headline?.maxWidth) || 0.84));
-  const startY = Math.round(
-    (Math.max(8, Math.min(86, Number(editorState.textYPercent ?? 62))) / 100) * H
-  );
-
-  let anchorX;
-  if (Number.isFinite(Number(editorState.textXPercent))) {
-    anchorX = Math.round(
-      (Math.max(6, Math.min(94, Number(editorState.textXPercent))) / 100) * W
+  // 6) طبقة العنوان الرئيسي والسطر الثانوي
+  const showHeadline = editorState.showHeadline !== false;
+  if (showHeadline) {
+    const headlineText =
+      String(editorState.headlineText || '').trim() ||
+      (tpl.id === 'tpl-blank-canvas' ? 'اضغط مرتين لتعديل النص' : 'اكتب عنوان الخبر ليظهر هنا مباشرة');
+    const fontSize = Math.round(
+      Math.max(20, Math.min(120, Number(editorState.fontSize) || 56)) * scaleFactor
     );
-  } else if (textAlign === 'center') {
-    anchorX = W / 2;
-  } else if (textAlign === 'left') {
-    anchorX = W * 0.08;
-  } else {
-    anchorX = W * 0.92;
-  }
+    const lineHeightRatio = Math.max(
+      1.05,
+      Math.min(1.95, Number(editorState.headlineLineHeight) || Number(tpl.headline?.lineHeight) || 1.38)
+    );
+    const lineHeightPx = Math.round(fontSize * lineHeightRatio);
+    const maxTextW = Math.round(W * (Number(tpl.headline?.maxWidth) || 0.84));
+    const startY = Math.round(
+      (Math.max(4, Math.min(90, Number(editorState.textYPercent ?? 62))) / 100) * H
+    );
 
-  ctx.save();
-  ctx.direction = 'rtl';
-  ctx.font = `800 ${fontSize}px ${fontFamilyStack}`;
-  ctx.textBaseline = 'top';
-  ctx.textAlign = textAlign;
+    let anchorX;
+    if (Number.isFinite(Number(editorState.textXPercent))) {
+      anchorX = Math.round(
+        (Math.max(4, Math.min(96, Number(editorState.textXPercent))) / 100) * W
+      );
+    } else if (textAlign === 'center') {
+      anchorX = W / 2;
+    } else if (textAlign === 'left') {
+      anchorX = W * 0.08;
+    } else {
+      anchorX = W * 0.92;
+    }
 
-  const lines = wrapArabicLines(ctx, headlineText, maxTextW, tpl.headline?.maxLines || 4);
+    const headRot = Number(editorState.headlineRotation) || 0;
+    const headOpacity = Math.max(0.1, Math.min(1, Number(editorState.headlineOpacity ?? 100) / 100));
 
-  // خلفية كبسولية اختيارية خلف العنوان الرئيسي عند اختيارها من أدوات المونتاج
-  const headlineBgColor = String(editorState.headlineBgColor || 'none');
-  if (headlineBgColor && headlineBgColor !== 'none' && headlineBgColor !== 'transparent' && lines.length > 0) {
+    ctx.save();
+    ctx.direction = 'rtl';
+    ctx.globalAlpha = headOpacity;
+    ctx.font = `800 ${fontSize}px ${fontFamilyStack}`;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = textAlign;
+    if ('letterSpacing' in ctx && Number(editorState.headlineLetterSpacing)) {
+      ctx.letterSpacing = `${Number(editorState.headlineLetterSpacing)}px`;
+    }
+
+    const lines = wrapArabicLines(ctx, headlineText, maxTextW, tpl.headline?.maxLines || 5);
+
     let maxMeasured = 0;
     for (const ln of lines) {
       maxMeasured = Math.max(maxMeasured, ctx.measureText(ln).width);
     }
-    const padX = Math.round(24 * scaleFactor);
-    const padY = Math.round(14 * scaleFactor);
-    const boxW = Math.min(W - 36, maxMeasured + padX * 2);
-    const boxH = lines.length * lineHeightPx + padY * 2 - Math.round(fontSize * 0.16);
+    const padX = Math.round(20 * scaleFactor);
+    const padY = Math.round(12 * scaleFactor);
+    const boxW = Math.min(W - 24, Math.max(120, maxMeasured + padX * 2));
+    const boxH = Math.max(lineHeightPx, lines.length * lineHeightPx + padY);
     let boxX;
     if (textAlign === 'center') boxX = Math.round(anchorX - boxW / 2);
     else if (textAlign === 'left') boxX = Math.round(anchorX - padX);
     else boxX = Math.round(anchorX - boxW + padX);
+    const boxY = Math.round(startY - padY * 0.6);
 
-    ctx.save();
-    drawRoundedRectPath(ctx, boxX, startY - padY, boxW, boxH, Math.round(18 * scaleFactor));
-    ctx.fillStyle = headlineBgColor;
-    ctx.fill();
-    ctx.restore();
-  }
-
-  const showAccentBar =
-    editorState.showAccentBar !== undefined
-      ? Boolean(editorState.showAccentBar)
-      : Boolean(tpl.headline?.accentBar);
-
-  if (showAccentBar && textAlign === 'right' && lines.length > 0) {
-    const barH = Math.max(lineHeightPx, lines.length * lineHeightPx - 8);
-    drawRoundedRectPath(
-      ctx,
-      Math.min(W - 18, anchorX + Math.round(16 * scaleFactor)),
-      startY + 6,
-      Math.max(7, Math.round(10 * scaleFactor)),
-      barH,
-      5
-    );
-    ctx.fillStyle = accent;
-    ctx.fill();
-  }
-
-  const isLightText = textColor.toLowerCase() === '#ffffff' || textColor.toLowerCase() === '#fff';
-  if (isLightText) {
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.44)';
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 4;
-  }
-
-  const strokeWidth = Math.max(0, Math.min(8, Number(editorState.headlineStroke) || 0));
-  if (strokeWidth > 0) {
-    ctx.lineWidth = strokeWidth * scaleFactor * 1.4;
-    ctx.strokeStyle = isLightText ? 'rgba(15, 8, 14, 0.85)' : 'rgba(255, 255, 255, 0.9)';
-    ctx.lineJoin = 'round';
-  }
-
-  ctx.fillStyle = textColor;
-  for (let i = 0; i < lines.length; i += 1) {
-    const ly = startY + i * lineHeightPx;
-    if (strokeWidth > 0) {
-      ctx.strokeText(lines[i], anchorX, ly);
+    if (headRot !== 0) {
+      ctx.translate(boxX + boxW / 2, boxY + boxH / 2);
+      ctx.rotate((headRot * Math.PI) / 180);
+      ctx.translate(-(boxX + boxW / 2), -(boxY + boxH / 2));
     }
-    ctx.fillText(lines[i], anchorX, ly);
-  }
-  ctx.restore();
 
-  // 5) السطر الثانوي (المصدر أو اسم المتحدث)
-  const subtitleText = String(editorState.subtitleText || '').trim();
-  if (subtitleText) {
-    const subY =
-      startY +
-      Math.max(1, lines.length) * lineHeightPx +
-      Math.round((Number(tpl.subtitle?.yOffset) || 24) * scaleFactor);
-    if (subY < H - Math.round(84 * scaleFactor)) {
+    const headlineBgColor = String(editorState.headlineBgColor || 'none');
+    if (headlineBgColor && headlineBgColor !== 'none' && headlineBgColor !== 'transparent' && lines.length > 0) {
       ctx.save();
-      ctx.direction = 'rtl';
-      const subSize = Math.round((Number(tpl.subtitle?.fontSize) || 26) * scaleFactor);
-      ctx.font = `700 ${subSize}px ${fontFamilyStack}`;
-      ctx.textAlign = textAlign;
-      ctx.textBaseline = 'top';
-      ctx.fillStyle = subtitleColor;
-      ctx.fillText(subtitleText, anchorX, subY, maxTextW);
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH + padY * 0.4, Math.round(18 * scaleFactor));
+      ctx.fillStyle = headlineBgColor;
+      ctx.fill();
       ctx.restore();
     }
+
+    const showAccentBar =
+      editorState.showAccentBar !== undefined
+        ? Boolean(editorState.showAccentBar)
+        : Boolean(tpl.headline?.accentBar);
+
+    if (showAccentBar && textAlign === 'right' && lines.length > 0) {
+      const barH = Math.max(lineHeightPx, lines.length * lineHeightPx - 8);
+      drawRoundedRectPath(
+        ctx,
+        Math.min(W - 18, anchorX + Math.round(16 * scaleFactor)),
+        startY + 6,
+        Math.max(7, Math.round(10 * scaleFactor)),
+        barH,
+        5
+      );
+      ctx.fillStyle = accent;
+      ctx.fill();
+    }
+
+    const headShadowBlur = Math.max(0, Number(editorState.headlineShadowBlur ?? 14)) * scaleFactor;
+    if (headShadowBlur > 0) {
+      ctx.shadowColor = editorState.headlineShadowColor || 'rgba(0, 0, 0, 0.48)';
+      ctx.shadowBlur = headShadowBlur;
+      ctx.shadowOffsetY = Math.round(4 * scaleFactor);
+    }
+
+    const strokeWidth = Math.max(0, Math.min(10, Number(editorState.headlineStroke) || 0));
+    if (strokeWidth > 0) {
+      ctx.lineWidth = strokeWidth * scaleFactor * 1.5;
+      ctx.strokeStyle = editorState.headlineStrokeColor || 'rgba(15, 8, 14, 0.88)';
+      ctx.lineJoin = 'round';
+    }
+
+    ctx.fillStyle = textColor;
+    for (let i = 0; i < lines.length; i += 1) {
+      const ly = startY + i * lineHeightPx;
+      if (strokeWidth > 0) ctx.strokeText(lines[i], anchorX, ly);
+      ctx.fillText(lines[i], anchorX, ly);
+    }
+
+    // السطر الثانوي (المصدر أو المتحدث)
+    const subtitleText = String(editorState.subtitleText || '').trim();
+    if (subtitleText) {
+      const subY =
+        startY +
+        Math.max(1, lines.length) * lineHeightPx +
+        Math.round((Number(tpl.subtitle?.yOffset) || 22) * scaleFactor);
+      if (subY < H - Math.round(78 * scaleFactor)) {
+        const subSize = Math.round((Number(tpl.subtitle?.fontSize) || 26) * scaleFactor);
+        ctx.font = `700 ${subSize}px ${fontFamilyStack}`;
+        ctx.shadowBlur = 4;
+        ctx.fillStyle = subtitleColor;
+        ctx.fillText(subtitleText, anchorX, subY, maxTextW);
+      }
+    }
+
+    ctx.restore();
+    pushHitBox(hitBoxes, W, H, 'headline', boxX, boxY, boxW, boxH, headRot);
   }
 
-  // 6) طبقة العناوين الإضافية المتعددة بمواضعها الحرة X/Y
-  drawExtraTitleLayers(ctx, {
+  // 7) طبقة العناوين الإضافية المتعددة
+  drawExtraTitleLayers(ctx, hitBoxes, {
     W,
     H,
     extraTitles: editorState.extraTitles,
   });
 
-  // 7) طبقة شعار الموقع المستقل
-  await drawSiteLogoLayer(ctx, { W, H, editorState });
+  // 8) طبقة شعار الموقع المستقل (مفرغ PNG افتراضياً)
+  await drawSiteLogoLayer(ctx, hitBoxes, { W, H, editorState });
 
-  // 8) شريط الهوية الرسمي النقي في الأسفل («حجرية برس» فقط دون أي اسم أو رابط خارجي)
+  // 9) شريط الهوية الرسمي النقي في الأسفل («حجرية برس» فقط)
   if (editorState.showBrandBar !== false) {
     const brandName = resolveCleanPublicBrandName(editorState.brandBarText);
     const optionalTagline = resolveOptionalBrandTagline();
@@ -2062,13 +2397,23 @@ export async function renderTemplateToCanvas(canvas, template, editorState = {},
 
     ctx.restore();
   }
+
+  // 10) إطار التحديد التفاعلي للطبقة المختارة (في المعاينة الحية فقط — لا يُرسم عند التصدير)
+  if (options?.selectedLayerKey && options.selectedLayerKey !== 'photo') {
+    const targetBox = hitBoxes.find((b) => b.key === options.selectedLayerKey);
+    if (targetBox) {
+      drawSelectionOverlay(ctx, targetBox, W, H);
+    }
+  }
+
+  return { hitBoxes };
 }
 
 // =============================================================================
-// 7. أدوات التصدير: تحميل الصورة إلى الهاتف + مشاركتها عبر تطبيقات الجهاز
+// 9. أدوات التصدير: تحميل PNG (يدعم الشفافية الكاملة) + مشاركة فورية
 // =============================================================================
 
-export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0.94 } = {}) {
+export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0.95 } = {}) {
   return new Promise((resolve, reject) => {
     try {
       canvas.toBlob(
@@ -2086,7 +2431,7 @@ export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0
 }
 
 export async function downloadCanvasImage(canvas, baseName = 'hujariyapress-design') {
-  const blob = await canvasToExportBlob(canvas, { mimeType: 'image/png', quality: 0.95 });
+  const blob = await canvasToExportBlob(canvas, { mimeType: 'image/png', quality: 0.96 });
   const safeName = String(baseName || 'hujariyapress-design')
     .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '-')
     .replace(/-+/g, '-')
@@ -2111,7 +2456,7 @@ export async function shareCanvasImage(
   canvas,
   { title = 'حجرية برس', text = '', baseName = 'hujariyapress-card' } = {}
 ) {
-  const blob = await canvasToExportBlob(canvas, { mimeType: 'image/png', quality: 0.95 });
+  const blob = await canvasToExportBlob(canvas, { mimeType: 'image/png', quality: 0.96 });
   const fileName = `${String(baseName || 'hujariyapress').slice(0, 36)}.png`;
   const file = new File([blob], fileName, { type: 'image/png' });
 
