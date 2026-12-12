@@ -2,7 +2,7 @@
 // الخدمة السحابية المركزية للنظام والأمان والملاحظات والدعم والإحصائيات
 // استوديو حجرية برس (Hujariya Press) — متوافقة تماماً مع قواعد Firestore
 // system_settings/* + staff/{uid} + staff/{uid}/notes + support_tickets + analytics_daily
-// تشفير رمز PIN عبر Web Crypto (SHA-256 + Salt) + رفع الشعارات والصور الرمزية إلى R2
+// تشفير رمز PIN عبر Web Crypto (SHA-256 + Salt) + رفع الشعارات والصور والخطوط إلى R2
 // =============================================================================
 
 import * as constants from '../config/constants.js';
@@ -67,7 +67,7 @@ function getActorInfo(state = appState.getState()) {
 }
 
 // =============================================================================
-// 2. أداة ضغط ورفع الشعارات والصور الرمزية إلى Cloudflare R2
+// 2. أدوات رفع الشعارات والصور الرمزية وملفات الخطوط إلى Cloudflare R2
 // =============================================================================
 
 export async function uploadSystemImageFile(
@@ -113,6 +113,105 @@ export async function uploadSystemImageFile(
     });
   } finally {
     URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function detectFontFormatInfo(nameOrUrl = '') {
+  const clean = String(nameOrUrl || '').split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith('.woff2')) return { ext: 'woff2', format: 'woff2', mime: 'font/woff2' };
+  if (clean.endsWith('.woff')) return { ext: 'woff', format: 'woff', mime: 'font/woff' };
+  if (clean.endsWith('.ttf')) return { ext: 'ttf', format: 'truetype', mime: 'font/ttf' };
+  if (clean.endsWith('.otf')) return { ext: 'otf', format: 'opentype', mime: 'font/otf' };
+  return { ext: '', format: '', mime: 'application/octet-stream' };
+}
+
+function buildSafeFontFamilyName(rawInput = '', fallbackBase = '') {
+  const cleaned = String(rawInput || '')
+    .replace(/["'`;\\{}]/g, '')
+    .trim();
+  if (/^[A-Za-z][A-Za-z0-9 _-]{1,48}$/.test(cleaned)) {
+    return cleaned;
+  }
+
+  const asciiBase = String(fallbackBase || '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^A-Za-z0-9]+/g, '')
+    .slice(0, 18);
+  const stamp = Date.now().toString(36).slice(-5);
+  return asciiBase ? `HP_${asciiBase}_${stamp}` : `HPFont_${stamp}`;
+}
+
+function buildFontElementId(fontObj = {}) {
+  const seed = String(fontObj.id || fontObj.name || fontObj.url || '');
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  const safeSlug = String(fontObj.name || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 24);
+  return `hp-custom-font-${safeSlug || 'fnt'}-${hash.toString(36)}`;
+}
+
+/**
+ * رفع ملف خط محلي (TTF / OTF / WOFF / WOFF2) مباشرة من الهاتف إلى Cloudflare R2
+ * وتجهيز بطاقة الخط باسم برمجي آمن ليعمل فوراً في المونتاج والدفتر والموقع العام.
+ */
+export async function uploadSystemFontFile(file, { label = '' } = {}) {
+  if (!appState.isDeveloper()) {
+    throw new Error('رفع الخطوط المخصّصة محصور بمطور المنصة.');
+  }
+  if (!(file instanceof File)) {
+    throw new Error('يرجى اختيار ملف خط صالح من جهازك.');
+  }
+  if (typeof mediaService.uploadFontAsset !== 'function') {
+    throw new Error('خدمة رفع الخطوط (R2) غير متاحة حالياً.');
+  }
+
+  const info = detectFontFormatInfo(file.name);
+  if (!info.ext) {
+    throw new Error('صيغة الملف غير مدعومة؛ اختر ملف خط بصيغة TTF أو OTF أو WOFF2 أو WOFF.');
+  }
+
+  // ضبط نوع MIME القياسي لتفادي فراغ file.type في بعض متصفحات أندرويد
+  const preparedFile =
+    file.type && /^font\//i.test(file.type)
+      ? file
+      : new File([file], file.name || `font.${info.ext}`, { type: info.mime });
+
+  const uploaded = await mediaService.uploadFontAsset(preparedFile);
+  if (!uploaded?.url) {
+    throw new Error('اكتمل الرفع لكن لم يُرجع الجسر السحابي رابط الخط.');
+  }
+
+  const baseName = String(file.name || '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  const displayLabel = String(label || '').trim().slice(0, 64) || baseName || 'خط عربي مخصّص';
+  const safeFamily = buildSafeFontFamilyName('', file.name);
+
+  return {
+    id: `fnt_${Date.now().toString(36)}`,
+    name: safeFamily,
+    family: safeFamily,
+    label: displayLabel,
+    url: uploaded.url,
+    key: uploaded.key || '',
+    format: info.format,
+    ext: info.ext,
+    source: 'r2',
+    size: Number(uploaded.size || file.size || 0),
+  };
+}
+
+export async function deleteUploadedFontAsset(key = '') {
+  const cleanKey = String(key || '').trim();
+  if (!cleanKey || typeof mediaService.deleteMediaAsset !== 'function') return;
+  try {
+    await mediaService.deleteMediaAsset({ key: cleanKey });
+  } catch {
+    // لا يعطل إزالة الخط من القائمة في حال حذف الملف سابقاً
   }
 }
 
@@ -223,6 +322,7 @@ export async function loadAllSystemSettings() {
   };
 
   mergeSettingsIntoState(normalized);
+  injectCustomFontsIntoDocument(fonts);
   return normalized;
 }
 
@@ -315,17 +415,27 @@ export async function saveFontsSettings(fontsList = []) {
   const seen = new Set();
   for (const item of fontsList) {
     if (!item) continue;
-    const name = String(item.name || item.family || '').trim().slice(0, 60);
     const url = String(item.url || '').trim();
-    if (!name || !url) continue;
-    if (seen.has(name.toLowerCase())) continue;
-    seen.add(name.toLowerCase());
+    const rawName = String(item.name || item.family || '').trim();
+    if (!url || (!rawName && !item.label)) continue;
+
+    const safeName = buildSafeFontFamilyName(rawName, item.label || url);
+    const dedupeKey = `${safeName.toLowerCase()}|${url.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const detected = detectFontFormatInfo(url);
     cleaned.push({
-      id: String(item.id || `fnt_${Date.now().toString(36)}`),
-      name,
-      family: name,
-      label: String(item.label || name).trim().slice(0, 64),
+      id: String(item.id || `fnt_${Date.now().toString(36)}_${cleaned.length}`),
+      name: safeName,
+      family: safeName,
+      label: String(item.label || rawName || safeName).trim().slice(0, 64),
       url,
+      key: String(item.key || '').trim(),
+      format: String(item.format || detected.format || '').trim(),
+      ext: String(item.ext || detected.ext || '').trim(),
+      source: item.source === 'r2' || Boolean(item.key) ? 'r2' : 'link',
+      size: Number(item.size || 0) || 0,
     });
   }
 
@@ -336,11 +446,15 @@ export async function saveFontsSettings(fontsList = []) {
 }
 
 export function injectCustomFontsIntoDocument(fontsList = []) {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || !Array.isArray(fontsList)) return;
   for (const f of fontsList) {
     if (!f?.url || !f?.name) continue;
-    const linkId = `hp-custom-font-${f.name.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    const family = String(f.family || f.name).replace(/["'`;\\{}]/g, '').trim();
+    if (!family) continue;
+
+    const linkId = buildFontElementId({ id: f.id, name: family, url: f.url });
     if (document.getElementById(linkId)) continue;
+
     if (/\.css($|\?)|fonts\.googleapis\.com/i.test(f.url)) {
       const link = document.createElement('link');
       link.id = linkId;
@@ -348,10 +462,18 @@ export function injectCustomFontsIntoDocument(fontsList = []) {
       link.href = f.url;
       document.head.appendChild(link);
     } else {
+      const fmt = f.format || detectFontFormatInfo(f.url).format;
+      const srcRule = fmt
+        ? `url("${f.url}") format("${fmt}")`
+        : `url("${f.url}")`;
       const style = document.createElement('style');
       style.id = linkId;
-      style.textContent = `@font-face { font-family: "${f.name}"; src: url("${f.url}"); font-display: swap; }`;
+      style.textContent = `@font-face { font-family: "${family}"; src: ${srcRule}; font-weight: 100 900; font-style: normal; font-display: swap; }`;
       document.head.appendChild(style);
+    }
+
+    if (document.fonts && typeof document.fonts.load === 'function') {
+      document.fonts.load(`700 22px "${family}"`).catch(() => {});
     }
   }
 }
