@@ -1,5 +1,6 @@
 // =============================================================================
 // شاشة «إدارة الكادر والصلاحيات والحوكمة» — استوديو حجرية برس (Hujariya Press)
+// إضافة الأعضاء عبر دعوة البريد الإلكتروني + التفعيل التلقائي عبر Google (بدون UID)
 // دليل الكادر بالبحث الذكي + استوديو حوكمة العضو + مصفوفة الصلاحيات الفردية
 // إدارة جلسات الأجهزة والطرد عن بُعد + سجل التدقيق الأمني + تأكيدات التجميد والحذف
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
@@ -34,6 +35,7 @@ import {
   deleteStaffMember,
   getAllPermissionDefinitions,
   getRoleDisplayMeta,
+  isPendingInviteMember,
   isRootMember,
   revokeAllStaffSessions,
   revokeStaffSession,
@@ -78,16 +80,20 @@ function getRolePillClass(roleId) {
   return 'is-neutral';
 }
 
+function buildWhatsAppShareUrl(message = '', phoneRaw = '') {
+  const digits = String(phoneRaw || '').replace(/[^\d]/g, '');
+  const encoded = encodeURIComponent(String(message || ''));
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}
+
 function createEmptyNewMemberDraft() {
   return {
-    uid: '',
     email: '',
     displayName: '',
     jobTitle: '',
     whatsapp: '',
     bio: '',
     role: STAFF_ROLES.CORRESPONDENT,
-    status: STAFF_STATUSES.ACTIVE,
     forceReview: false,
     publicWriterEnabled: false,
   };
@@ -145,7 +151,7 @@ export async function renderStaffView(container, params = {}) {
   let staffList = [];
   let auditLogs = [];
 
-  let activeTab = 'all'; // all | active | frozen | admins | review | audit
+  let activeTab = 'all'; // all | active | pending | frozen | admins | review | audit
   let searchQuery = '';
   let selectedUid = String(params?.uid || params?.memberId || '').trim();
   let mountedStudioUid = '';
@@ -162,9 +168,10 @@ export async function renderStaffView(container, params = {}) {
   let isLoadingSessions = false;
   let unsubSessions = null;
 
-  // ورقة إضافة عضو جديد
-  let activeSheet = ''; // '' | 'create'
+  // الأوراق السفلية: إضافة عضو جديد + شاشة نجاح الدعوة الجاهزة للواتساب
+  let activeSheet = ''; // '' | 'create' | 'invite-ready'
   let createDraft = createEmptyNewMemberDraft();
+  let lastCreatedInvite = null; // { uid, member, inviteMessage }
 
   const actorUid = initState.auth?.user?.uid || '';
   const actorIsAdmin = appState.isAdmin(initState);
@@ -185,10 +192,12 @@ export async function renderStaffView(container, params = {}) {
     selectedUid ? staffList.find((m) => m.uid === selectedUid) || null : null;
 
   const computeCounts = () => {
-    const c = { all: staffList.length, active: 0, frozen: 0, admins: 0, review: 0 };
+    const c = { all: staffList.length, active: 0, pending: 0, frozen: 0, admins: 0, review: 0 };
     for (const m of staffList) {
-      if (m.status === STAFF_STATUSES.ACTIVE) c.active += 1;
+      if (isPendingInviteMember(m)) c.pending += 1;
+      else if (m.status === STAFF_STATUSES.ACTIVE) c.active += 1;
       else c.frozen += 1;
+
       if (m.role === STAFF_ROLES.DEVELOPER || m.role === STAFF_ROLES.MANAGING_EDITOR) {
         c.admins += 1;
       }
@@ -199,8 +208,15 @@ export async function renderStaffView(container, params = {}) {
 
   const getFilteredStaff = () => {
     const base = searchQuery.trim() ? searchIndex.search(searchQuery) : staffList;
-    if (activeTab === 'active') return base.filter((m) => m.status === STAFF_STATUSES.ACTIVE);
-    if (activeTab === 'frozen') return base.filter((m) => m.status === STAFF_STATUSES.FROZEN);
+    if (activeTab === 'active') {
+      return base.filter((m) => !isPendingInviteMember(m) && m.status === STAFF_STATUSES.ACTIVE);
+    }
+    if (activeTab === 'pending') {
+      return base.filter((m) => isPendingInviteMember(m));
+    }
+    if (activeTab === 'frozen') {
+      return base.filter((m) => !isPendingInviteMember(m) && m.status === STAFF_STATUSES.FROZEN);
+    }
     if (activeTab === 'admins') {
       return base.filter(
         (m) => m.role === STAFF_ROLES.DEVELOPER || m.role === STAFF_ROLES.MANAGING_EDITOR
@@ -224,7 +240,7 @@ export async function renderStaffView(container, params = {}) {
   const attachSessionsListener = (member) => {
     detachSessionsListener();
     memberSessions = [];
-    if (!member || (!actorIsAdmin && member.uid !== actorUid)) {
+    if (!member || isPendingInviteMember(member) || (!actorIsAdmin && member.uid !== actorUid)) {
       renderSessionsHostOnly();
       return;
     }
@@ -259,14 +275,15 @@ export async function renderStaffView(container, params = {}) {
     }
 
     const canEdit = canEditTargetMember(member);
-    const isFrozen = member.status === STAFF_STATUSES.FROZEN;
-    const canToggleStatus = canEdit && !isRootMember(member) && member.uid !== actorUid;
+    const isPending = isPendingInviteMember(member);
+    const isFrozen = !isPending && member.status === STAFF_STATUSES.FROZEN;
+    const canToggleStatus = canEdit && !isRootMember(member) && !isPending && member.uid !== actorUid;
 
     const middleItems = [
       {
         id: 'copy-welcome',
-        label: 'رسالة ترحيب',
-        icon: 'copy',
+        label: isPending ? 'نسخ الدعوة' : 'رسالة ترحيب',
+        icon: isPending ? 'send' : 'copy',
         variant: 'soft',
       },
     ];
@@ -297,7 +314,12 @@ export async function renderStaffView(container, params = {}) {
         ? [
             {
               id: 'save',
-              label: busyKey === 'save' ? 'جارٍ الحفظ...' : hasUnsavedDraft ? 'حفظ التعديلات *' : 'حفظ الحوكمة',
+              label:
+                busyKey === 'save'
+                  ? 'جارٍ الحفظ...'
+                  : hasUnsavedDraft
+                  ? 'حفظ التعديلات *'
+                  : 'حفظ الحوكمة',
               icon: 'check',
               variant: 'primary',
               disabled: busyKey === 'save',
@@ -309,7 +331,12 @@ export async function renderStaffView(container, params = {}) {
         if (!latest) return;
         if (actionId === 'back') await attemptCloseStudio();
         else if (actionId === 'copy-welcome') {
-          await copyToClipboard(buildStaffWelcomeMessage(latest), 'تم نسخ رسالة الترحيب لإرسالها للعضو.');
+          await copyToClipboard(
+            buildStaffWelcomeMessage(latest),
+            isPendingInviteMember(latest)
+              ? 'تم نسخ رسالة الدعوة الرسمية لإرسالها عبر واتساب.'
+              : 'تم نسخ رسالة الترحيب لإرسالها للعضو.'
+          );
         } else if (actionId === 'toggle-status') {
           await handleToggleStatusFlow(latest, btn);
         } else if (actionId === 'save') {
@@ -325,11 +352,18 @@ export async function renderStaffView(container, params = {}) {
 
   const buildStaffCardHtml = (member) => {
     const roleMeta = getRoleDisplayMeta(member.role);
-    const isFrozen = member.status === STAFF_STATUSES.FROZEN;
+    const isPending = isPendingInviteMember(member);
+    const isFrozen = !isPending && member.status === STAFF_STATUSES.FROZEN;
     const isSelf = member.uid === actorUid;
-    const lastSeen = member.lastLoginAt
+    const lastSeen = isPending
+      ? 'بانتظار أول دخول عبر Google'
+      : member.lastLoginAt
       ? formatRelativeTimeAr(member.lastLoginAt)
       : 'لم يسجّل دخولاً بعد';
+
+    const statusPillClass = isPending ? 'is-review' : isFrozen ? 'is-frozen' : 'is-active';
+    const statusIcon = isPending ? 'clock' : isFrozen ? 'ban' : 'check-circle-2';
+    const statusLabel = isPending ? 'بانتظار التفعيل' : isFrozen ? 'حساب مجمّد' : 'نشط';
 
     return `
       <article
@@ -372,9 +406,9 @@ export async function renderStaffView(container, params = {}) {
             ${iconHtml(roleMeta.icon, 'hp-icon hp-icon-sm')}
             <span>${escapeHtml(roleMeta.label)}</span>
           </span>
-          <span class="stf-pill ${isFrozen ? 'is-frozen' : 'is-active'}">
-            ${iconHtml(isFrozen ? 'ban' : 'check-circle-2', 'hp-icon hp-icon-sm')}
-            <span>${isFrozen ? 'حساب مجمّد' : 'نشط'}</span>
+          <span class="stf-pill ${statusPillClass}">
+            ${iconHtml(statusIcon, 'hp-icon hp-icon-sm')}
+            <span>${statusLabel}</span>
           </span>
           ${
             member.forceReview
@@ -400,10 +434,26 @@ export async function renderStaffView(container, params = {}) {
             </span>
           </div>
 
-          <span class="stf-open-hint">
-            <span>الحوكمة</span>
-            ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
-          </span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${
+              isPending
+                ? `
+                  <button
+                    type="button"
+                    class="hp-btn hp-btn-soft hp-btn-sm"
+                    data-stf-copy-card-invite="${escapeAttr(member.uid)}"
+                  >
+                    ${iconHtml('copy', 'hp-icon hp-icon-sm')}
+                    <span>نسخ الدعوة</span>
+                  </button>
+                `
+                : ''
+            }
+            <span class="stf-open-hint">
+              <span>الحوكمة</span>
+              ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+            </span>
+          </div>
         </div>
       </article>
     `;
@@ -425,7 +475,7 @@ export async function renderStaffView(container, params = {}) {
         <div class="stf-empty">
           <span class="stf-empty-icon">${iconHtml('history', 'hp-icon hp-icon-lg')}</span>
           <h3>لا توجد أحداث مسجّلة في سجل التدقيق بعد</h3>
-          <p>يُوثّق هنا تلقائياً كل إجراء إداري: إضافة عضو، تغيير دور أو صلاحية، تجميد، طرد جهاز، أو حذف.</p>
+          <p>يُوثّق هنا تلقائياً كل إجراء إداري: دعوة عضو، تغيير دور أو صلاحية، تجميد، طرد جهاز، أو حذف.</p>
         </div>
       `;
     }
@@ -482,13 +532,13 @@ export async function renderStaffView(container, params = {}) {
           <span class="stf-stat-num">${counts.active}</span>
           <span class="stf-stat-label">نشطون</span>
         </button>
+        <button type="button" class="stf-stat-box ${activeTab === 'pending' ? 'is-active-filter' : ''}" data-stf-tab="pending">
+          <span class="stf-stat-num">${counts.pending}</span>
+          <span class="stf-stat-label">بانتظار التفعيل</span>
+        </button>
         <button type="button" class="stf-stat-box ${counts.frozen > 0 ? 'is-alert' : ''} ${activeTab === 'frozen' ? 'is-active-filter' : ''}" data-stf-tab="frozen">
           <span class="stf-stat-num">${counts.frozen}</span>
           <span class="stf-stat-label">مجمّدون</span>
-        </button>
-        <button type="button" class="stf-stat-box ${activeTab === 'review' ? 'is-active-filter' : ''}" data-stf-tab="review">
-          <span class="stf-stat-num">${counts.review}</span>
-          <span class="stf-stat-label">مراجعة إلزامية</span>
         </button>
         <button type="button" class="stf-stat-box ${activeTab === 'all' ? 'is-active-filter' : ''}" data-stf-tab="all">
           <span class="stf-stat-num">${counts.all}</span>
@@ -501,6 +551,7 @@ export async function renderStaffView(container, params = {}) {
       const tabs = [
         { id: 'all', label: 'الكل', count: counts.all },
         { id: 'active', label: 'نشط', count: counts.active },
+        { id: 'pending', label: 'بانتظار التفعيل', count: counts.pending },
         { id: 'frozen', label: 'مجمّد', count: counts.frozen },
         { id: 'admins', label: 'الإدارة والتطوير', count: counts.admins },
         { id: 'review', label: 'مراجعة إلزامية', count: counts.review },
@@ -567,7 +618,7 @@ export async function renderStaffView(container, params = {}) {
           <p>${
             hasFilter
               ? 'جرّب مسح عبارة البحث أو اختيار تبويب «الكل».'
-              : 'أضف أول عضو كادر وحدّد دوره وصلاحياته التحريرية.'
+              : 'أرسل دعوة بالبريد الإلكتروني لأول عضو كادر وسيتفعّل حسابه تلقائياً فور دخوله بحساب Google.'
           }</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
             ${
@@ -580,7 +631,7 @@ export async function renderStaffView(container, params = {}) {
             }
             <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-stf-action="open-create">
               ${iconHtml('user-plus', 'hp-icon hp-icon-sm')}
-              <span>إضافة عضو جديد</span>
+              <span>إضافة ودعوة عضو</span>
             </button>
           </div>
         </div>
@@ -611,7 +662,7 @@ export async function renderStaffView(container, params = {}) {
                 <span>الكادر والصلاحيات والحوكمة</span>
               </h1>
               <p class="stf-hero-sub">
-                إدارة حسابات الصحفيين والمحررين، تخصيص الصلاحيات الفردية، التجميد، ومراقبة الأجهزة المتصلة.
+                دعوة الصحفيين والمحررين بالبريد الإلكتروني للتفعيل التلقائي عبر Google، وتخصيص الصلاحيات ومراقبة الأجهزة.
               </p>
             </div>
             <div class="stf-hero-actions">
@@ -668,14 +719,19 @@ export async function renderStaffView(container, params = {}) {
     if (!host || !member) return;
 
     const roleMeta = getRoleDisplayMeta(member.role);
-    const isFrozen = member.status === STAFF_STATUSES.FROZEN;
+    const isPending = isPendingInviteMember(member);
+    const isFrozen = !isPending && member.status === STAFF_STATUSES.FROZEN;
     const isRoot = isRootMember(member);
     const isSelf = member.uid === actorUid;
     const canEdit = canEditTargetMember(member);
     const canDelete = canDeleteTargetMember(member);
-    const canFreezeToggle = canEdit && !isRoot && !isSelf;
+    const canFreezeToggle = canEdit && !isRoot && !isSelf && !isPending;
     const canForceReviewToggle = canEdit && !isRoot && member.role !== STAFF_ROLES.DEVELOPER;
     const isBusy = Boolean(busyKey);
+
+    const statusPillClass = isPending ? 'is-review' : isFrozen ? 'is-frozen' : 'is-active';
+    const statusIcon = isPending ? 'clock' : isFrozen ? 'ban' : 'check-circle-2';
+    const statusLabel = isPending ? 'بانتظار التفعيل' : isFrozen ? 'حساب مجمّد' : 'حساب نشط';
 
     host.innerHTML = `
       <div class="stf-topbar">
@@ -690,9 +746,9 @@ export async function renderStaffView(container, params = {}) {
               ? `<span class="stf-pill is-review">${iconHtml('circle-dot', 'hp-icon hp-icon-sm')}<span>تعديلات غير محفوظة</span></span>`
               : ''
           }
-          <span class="stf-pill ${isFrozen ? 'is-frozen' : 'is-active'}">
-            ${iconHtml(isFrozen ? 'ban' : 'check-circle-2', 'hp-icon hp-icon-sm')}
-            <span>${isFrozen ? 'حساب مجمّد' : 'حساب نشط'}</span>
+          <span class="stf-pill ${statusPillClass}">
+            ${iconHtml(statusIcon, 'hp-icon hp-icon-sm')}
+            <span>${statusLabel}</span>
           </span>
         </div>
       </div>
@@ -723,12 +779,12 @@ export async function renderStaffView(container, params = {}) {
                 <span>${escapeHtml(roleMeta.label)}</span>
               </span>
               ${
-                member.passkeyEnabled
+                !isPending && member.passkeyEnabled
                   ? `<span class="stf-pill is-active">${iconHtml('fingerprint', 'hp-icon hp-icon-sm')}<span>بصمة مفعّلة</span></span>`
                   : ''
               }
               ${
-                member.hasPin
+                !isPending && member.hasPin
                   ? `<span class="stf-pill is-info">${iconHtml('key-round', 'hp-icon hp-icon-sm')}<span>رمز PIN</span></span>`
                   : ''
               }
@@ -742,6 +798,19 @@ export async function renderStaffView(container, params = {}) {
               <div class="stf-alert-banner is-root">
                 ${iconHtml('shield-check', 'hp-icon hp-icon-sm')}
                 <span>هذا الحساب محصّن كحساب المؤسس الجذري للمنظومة؛ لا يمكن تجميده أو خفض دوره أو حذفه.</span>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          isPending
+            ? `
+              <div class="stf-alert-banner is-review">
+                ${iconHtml('mail', 'hp-icon hp-icon-sm')}
+                <span>دعوة جاهزة بانتظار أول دخول للعضو عبر حساب Google بالبريد (${escapeHtml(
+                  member.email
+                )}). سيتفعّل حسابه وصلاحياته تلقائياً فور دخوله دون أي خطوة إضافية منك.</span>
               </div>
             `
             : ''
@@ -785,15 +854,26 @@ export async function renderStaffView(container, params = {}) {
               : ''
           }
 
-          <button type="button" class="stf-action-tile" data-stf-studio="copy-welcome">
-            ${iconHtml('message-square-share', 'hp-icon')}
-            <span>نسخ رسالة ترحيب</span>
+          <button type="button" class="stf-action-tile ${isPending ? 'is-on' : ''}" data-stf-studio="copy-welcome">
+            ${iconHtml(isPending ? 'send' : 'message-square-share', 'hp-icon')}
+            <span>${isPending ? 'نسخ رسالة الدعوة' : 'نسخ رسالة ترحيب'}</span>
           </button>
 
-          <button type="button" class="stf-action-tile" data-stf-studio="copy-uid">
-            ${iconHtml('copy', 'hp-icon')}
-            <span>نسخ UID</span>
-          </button>
+          ${
+            isPending
+              ? `
+                <button type="button" class="stf-action-tile" data-stf-studio="share-whatsapp">
+                  ${iconHtml('share-2', 'hp-icon')}
+                  <span>إرسال عبر واتساب</span>
+                </button>
+              `
+              : `
+                <button type="button" class="stf-action-tile" data-stf-studio="copy-uid">
+                  ${iconHtml('copy', 'hp-icon')}
+                  <span>نسخ UID</span>
+                </button>
+              `
+          }
 
           ${
             canForceReviewToggle
@@ -828,7 +908,7 @@ export async function renderStaffView(container, params = {}) {
                   isBusy ? 'disabled' : ''
                 }>
                   ${iconHtml('trash-2', 'hp-icon')}
-                  <span>حذف العضو نهائياً</span>
+                  <span>${isPending ? 'إلغاء الدعوة' : 'حذف العضو نهائياً'}</span>
                 </button>
               `
               : ''
@@ -1049,7 +1129,7 @@ export async function renderStaffView(container, params = {}) {
     const member = getSelectedMember();
     if (!host || !member) return;
 
-    if (!actorIsAdmin && member.uid !== actorUid) {
+    if (isPendingInviteMember(member) || (!actorIsAdmin && member.uid !== actorUid)) {
       host.innerHTML = '';
       return;
     }
@@ -1173,16 +1253,78 @@ export async function renderStaffView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 6. الورقة السفلية لإضافة عضو جديد إلى الكادر
+  // 6. الأوراق السفلية: دعوة عضو جديد (بدون UID) + شاشة الدعوة الجاهزة للواتساب
   // ===========================================================================
 
   const renderSheetUI = () => {
     const backdrop = container.querySelector('[data-stf-sheet-backdrop]');
     if (!backdrop) return;
 
-    backdrop.hidden = activeSheet !== 'create';
-    if (activeSheet !== 'create') {
+    const isOpen = activeSheet === 'create' || (activeSheet === 'invite-ready' && Boolean(lastCreatedInvite));
+    backdrop.hidden = !isOpen;
+    if (!isOpen) {
       backdrop.innerHTML = '';
+      return;
+    }
+
+    if (activeSheet === 'invite-ready' && lastCreatedInvite) {
+      const invMember = lastCreatedInvite.member || {};
+      const invMsg = lastCreatedInvite.inviteMessage || buildStaffWelcomeMessage(invMember);
+
+      backdrop.innerHTML = `
+        <div class="stf-sheet" role="dialog" aria-modal="true">
+          <div class="stf-sheet-head">
+            <span class="stf-sheet-title">
+              ${iconHtml('check-circle-2', 'hp-icon hp-icon-sm')}
+              <span>تم إصدار دعوة الانضمام بنجاح</span>
+            </span>
+            <button type="button" class="stf-icon-btn" data-stf-sheet-close aria-label="إغلاق">
+              ${iconHtml('x', 'hp-icon hp-icon-sm')}
+            </button>
+          </div>
+
+          <div class="stf-sheet-body">
+            <div class="stf-alert-banner is-root" style="margin:0;">
+              ${iconHtml('shield-check', 'hp-icon hp-icon-sm')}
+              <span>أرسل هذه الدعوة إلى «${escapeHtml(
+                invMember.displayName || ''
+              )}». بمجرد فتحه الرابط وتسجيل الدخول بحساب Google (${escapeHtml(
+        invMember.email || ''
+      )}) سيتفعّل حسابه وصلاحياته تلقائياً.</span>
+            </div>
+
+            <div class="stf-field">
+              <label class="stf-label" for="stf-inv-preview">نص الدعوة الرسمية الجاهزة</label>
+              <textarea
+                id="stf-inv-preview"
+                class="stf-textarea"
+                rows="8"
+                readonly
+                style="font-size:0.84rem;line-height:1.65;"
+              >${escapeHtml(invMsg)}</textarea>
+            </div>
+          </div>
+
+          <div class="stf-sheet-foot" style="justify-content:space-between;flex-wrap:wrap;">
+            <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-stf-invite-op="open-studio">
+              ${iconHtml('key-round', 'hp-icon hp-icon-sm')}
+              <span>تخصيص الصلاحيات</span>
+            </button>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-stf-invite-op="whatsapp">
+                ${iconHtml('share-2', 'hp-icon hp-icon-sm')}
+                <span>واتساب</span>
+              </button>
+              <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-stf-invite-op="copy">
+                ${iconHtml('copy', 'hp-icon hp-icon-sm')}
+                <span>نسخ الدعوة</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      renderIcons(backdrop);
       return;
     }
 
@@ -1193,7 +1335,7 @@ export async function renderStaffView(container, params = {}) {
         <div class="stf-sheet-head">
           <span class="stf-sheet-title">
             ${iconHtml('user-plus', 'hp-icon hp-icon-sm')}
-            <span>إضافة عضو جديد إلى دليل الكادر</span>
+            <span>دعوة وإضافة عضو جديد للكادر</span>
           </span>
           <button type="button" class="stf-icon-btn" data-stf-sheet-close aria-label="إغلاق">
             ${iconHtml('x', 'hp-icon hp-icon-sm')}
@@ -1202,15 +1344,8 @@ export async function renderStaffView(container, params = {}) {
 
         <div class="stf-sheet-body">
           <div class="stf-alert-banner is-root" style="margin:0;">
-            ${iconHtml('info', 'hp-icon hp-icon-sm')}
-            <span>أنشئ حساب البريد وكلمة المرور أولاً في Firebase Authentication ثم انسخ معرّف المستخدم (UID) وألصقه هنا لتفعيل دخوله الفوري بصلاحياته.</span>
-          </div>
-
-          <div class="stf-field">
-            <label class="stf-label" for="stf-c-uid">معرّف المستخدم (Firebase UID) *</label>
-            <input id="stf-c-uid" type="text" class="stf-input" style="font-family:var(--hp-font-mono);direction:ltr;text-align:left;" value="${escapeAttr(
-              createDraft.uid
-            )}" placeholder="مثال: xYz98aBcDeFgHiJkLmNoPqR123">
+            ${iconHtml('sparkles', 'hp-icon hp-icon-sm')}
+            <span>أدخل الاسم وبريد Google (Gmail) فقط دون الحاجة لـ UID أو كلمة مرور؛ سيجهّز الاستوديو دعوة رسمية للواتساب، وبمجرد دخول الزميل عبر Google يتفعّل حسابه وصلاحياته تلقائياً.</span>
           </div>
 
           <div class="stf-two-cols">
@@ -1221,10 +1356,10 @@ export async function renderStaffView(container, params = {}) {
               )}" placeholder="الاسم كما يظهر في الاستوديو">
             </div>
             <div class="stf-field">
-              <label class="stf-label" for="stf-c-email">البريد الإلكتروني *</label>
+              <label class="stf-label" for="stf-c-email">بريد Google (Gmail) *</label>
               <input id="stf-c-email" type="email" class="stf-input" style="direction:ltr;text-align:left;" value="${escapeAttr(
                 createDraft.email
-              )}" placeholder="journalist@example.com">
+              )}" placeholder="journalist@gmail.com">
             </div>
           </div>
 
@@ -1251,7 +1386,7 @@ export async function renderStaffView(container, params = {}) {
           </div>
 
           <div class="stf-field">
-            <label class="stf-label" for="stf-c-wa">رقم الواتساب (اختياري)</label>
+            <label class="stf-label" for="stf-c-wa">رقم الواتساب لإرسال الدعوة (اختياري)</label>
             <input id="stf-c-wa" type="tel" class="stf-input" maxlength="30" style="direction:ltr;text-align:right;" value="${escapeAttr(
               createDraft.whatsapp
             )}" placeholder="+9677...">
@@ -1275,6 +1410,25 @@ export async function renderStaffView(container, params = {}) {
               <span class="stf-switch-knob"></span>
             </span>
           </div>
+
+          <div
+            class="stf-perm-row ${createDraft.publicWriterEnabled ? 'is-on' : ''}"
+            data-stf-create-toggle="publicWriterEnabled"
+            role="switch"
+            aria-checked="${createDraft.publicWriterEnabled ? 'true' : 'false'}"
+            tabindex="0"
+          >
+            <div class="stf-perm-info">
+              <span class="stf-perm-icon">${iconHtml('feather', 'hp-icon hp-icon-sm')}</span>
+              <div>
+                <div class="stf-perm-title">إظهار العضو في زاوية «أقلام حجرية برس»</div>
+                <div class="stf-perm-desc">يُنشر ملفه التعريفي تلقائياً في الزاوية العامة فور تفعيل حسابه.</div>
+              </div>
+            </div>
+            <span class="stf-switch ${createDraft.publicWriterEnabled ? 'is-on' : ''}" aria-hidden="true">
+              <span class="stf-switch-knob"></span>
+            </span>
+          </div>
         </div>
 
         <div class="stf-sheet-foot">
@@ -1282,8 +1436,8 @@ export async function renderStaffView(container, params = {}) {
           <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-stf-create-submit ${
             busyKey === 'create' ? 'disabled' : ''
           }>
-            ${iconHtml('user-plus', 'hp-icon hp-icon-sm')}
-            <span>تفعيل وإضافة العضو</span>
+            ${iconHtml('send', 'hp-icon hp-icon-sm')}
+            <span>إصدار الدعوة وإضافة العضو</span>
           </button>
         </div>
       </div>
@@ -1370,6 +1524,11 @@ export async function renderStaffView(container, params = {}) {
   };
 
   const handleToggleStatusFlow = async (member, btn = null) => {
+    if (isPendingInviteMember(member)) {
+      showToast('هذه دعوة معلّقة بانتظار دخول العضو عبر Google.', { type: 'info' });
+      return;
+    }
+
     const isCurrentlyFrozen = member.status === STAFF_STATUSES.FROZEN;
 
     if (isCurrentlyFrozen) {
@@ -1421,6 +1580,32 @@ export async function renderStaffView(container, params = {}) {
   };
 
   const handleDeleteMemberFlow = async (member, btn = null) => {
+    const isPending = isPendingInviteMember(member);
+
+    if (isPending) {
+      const ok = await confirmModal({
+        title: 'إلغاء دعوة الانضمام المعلّقة',
+        icon: 'trash-2',
+        tone: 'danger',
+        message: `هل تؤكد إلغاء دعوة «${member.displayName}» (${member.email})؟ لن يتمكن من تفعيل حسابه عبر الرابط السابق.`,
+        confirmText: 'إلغاء الدعوة',
+        cancelText: 'تراجع',
+      });
+      if (!ok || disposed) return;
+
+      await runGuarded('delete', btn, async () => {
+        await deleteStaffMember(member);
+        showToast(`تم إلغاء دعوة «${member.displayName}» بنجاح.`, { type: 'info' });
+        hasUnsavedDraft = false;
+        selectedUid = '';
+        mountedStudioUid = '';
+        detachSessionsListener();
+        clearAdaptiveDock(DOCK_ID);
+        renderListShell();
+      });
+      return;
+    }
+
     const step1 = await confirmModal({
       title: 'حذف ملف عضو كادر نهائياً',
       icon: 'trash-2',
@@ -1528,8 +1713,7 @@ export async function renderStaffView(container, params = {}) {
     }
 
     if (activeSheet === 'create') {
-      if (t.id === 'stf-c-uid' && t instanceof HTMLInputElement) createDraft.uid = t.value;
-      else if (t.id === 'stf-c-name' && t instanceof HTMLInputElement) createDraft.displayName = t.value;
+      if (t.id === 'stf-c-name' && t instanceof HTMLInputElement) createDraft.displayName = t.value;
       else if (t.id === 'stf-c-email' && t instanceof HTMLInputElement) createDraft.email = t.value;
       else if (t.id === 'stf-c-job' && t instanceof HTMLInputElement) createDraft.jobTitle = t.value;
       else if (t.id === 'stf-c-wa' && t instanceof HTMLInputElement) createDraft.whatsapp = t.value;
@@ -1570,21 +1754,56 @@ export async function renderStaffView(container, params = {}) {
     const el = event.target instanceof Element ? event.target : null;
     if (!el) return;
 
-    // 1) إغلاق ورقة إضافة عضو
+    // 1) إغلاق الورقة السفلية
     if (el.hasAttribute('data-stf-sheet-backdrop') || el.closest('[data-stf-sheet-close]')) {
       activeSheet = '';
       renderSheetUI();
       return;
     }
 
-    // 2) فتح استوديو حوكمة عضو
+    // 2) أزرار شاشة نجاح الدعوة الجاهزة
+    const invOpBtn = el.closest('[data-stf-invite-op]');
+    if (invOpBtn instanceof HTMLButtonElement && lastCreatedInvite) {
+      const op = invOpBtn.getAttribute('data-stf-invite-op');
+      const msg =
+        lastCreatedInvite.inviteMessage || buildStaffWelcomeMessage(lastCreatedInvite.member || {});
+      if (op === 'copy') {
+        await copyToClipboard(msg, 'تم نسخ رسالة الدعوة الرسمية لإرسالها عبر واتساب.');
+      } else if (op === 'whatsapp') {
+        const waUrl = buildWhatsAppShareUrl(msg, lastCreatedInvite.member?.whatsapp || '');
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      } else if (op === 'open-studio') {
+        const targetUid = lastCreatedInvite.uid || '';
+        activeSheet = '';
+        renderSheetUI();
+        if (targetUid) openStudio(targetUid);
+      }
+      return;
+    }
+
+    // 3) زر نسخ الدعوة السريع على بطاقة العضو المدعو
+    const quickCopyBtn = el.closest('[data-stf-copy-card-invite]');
+    if (quickCopyBtn instanceof HTMLButtonElement) {
+      event.stopPropagation();
+      const uid = quickCopyBtn.getAttribute('data-stf-copy-card-invite') || '';
+      const found = staffList.find((m) => m.uid === uid);
+      if (found) {
+        await copyToClipboard(
+          buildStaffWelcomeMessage(found),
+          'تم نسخ رسالة الدعوة الرسمية لإرسالها عبر واتساب.'
+        );
+      }
+      return;
+    }
+
+    // 4) فتح استوديو حوكمة عضو
     const openCard = el.closest('[data-stf-open]');
     if (openCard instanceof HTMLElement) {
       openStudio(openCard.getAttribute('data-stf-open') || '');
       return;
     }
 
-    // 3) تبويبات ومؤشرات القائمة
+    // 5) تبويبات ومؤشرات القائمة
     const tabBtn = el.closest('[data-stf-tab]');
     if (tabBtn instanceof HTMLButtonElement) {
       const next = tabBtn.getAttribute('data-stf-tab') || 'all';
@@ -1618,12 +1837,12 @@ export async function renderStaffView(container, params = {}) {
       return;
     }
 
-    // 4) نموذج إضافة عضو جديد
+    // 6) نموذج دعوة عضو جديد
     const createToggle = el.closest('[data-stf-create-toggle]');
     if (createToggle instanceof HTMLElement) {
       const key = createToggle.getAttribute('data-stf-create-toggle');
-      if (key === 'forceReview') {
-        createDraft.forceReview = !createDraft.forceReview;
+      if (key === 'forceReview' || key === 'publicWriterEnabled') {
+        createDraft[key] = !createDraft[key];
         renderSheetUI();
       }
       return;
@@ -1634,19 +1853,23 @@ export async function renderStaffView(container, params = {}) {
       await runGuarded('create', createSubmitBtn, async () => {
         const res = await createStaffMember(createDraft);
         if (!disposed) {
-          activeSheet = '';
+          lastCreatedInvite = {
+            uid: res.uid,
+            member: res.member || { ...createDraft, uid: res.uid, status: STAFF_STATUSES.PENDING },
+            inviteMessage: res.inviteMessage || '',
+          };
+          activeSheet = 'invite-ready';
           renderSheetUI();
-          showToast(`تمت إضافة «${createDraft.displayName}» إلى الكادر بنجاح.`, {
+          showToast(`تم إصدار دعوة الانضمام لـ «${createDraft.displayName}» بنجاح.`, {
             type: 'success',
-            duration: 4200,
+            duration: 4000,
           });
-          if (res.uid) selectedUid = res.uid;
         }
       });
       return;
     }
 
-    // 5) تبديل الدور والصلاحيات الفردية داخل استوديو العضو
+    // 7) تبديل الدور والصلاحيات الفردية داخل استوديو العضو
     const roleBtn = el.closest('[data-stf-set-role]');
     if (roleBtn instanceof HTMLButtonElement && editDraft) {
       const nextRole = roleBtn.getAttribute('data-stf-set-role') || STAFF_ROLES.CORRESPONDENT;
@@ -1699,7 +1922,7 @@ export async function renderStaffView(container, params = {}) {
       return;
     }
 
-    // 6) طرد جلسة جهاز واحد
+    // 8) طرد جلسة جهاز واحد
     const revokeBtn = el.closest('[data-stf-revoke-session]');
     if (revokeBtn instanceof HTMLButtonElement) {
       const sId = revokeBtn.getAttribute('data-stf-revoke-session') || '';
@@ -1721,7 +1944,7 @@ export async function renderStaffView(container, params = {}) {
       return;
     }
 
-    // 7) إجراءات شريط وأدوات استوديو العضو
+    // 9) إجراءات شريط وأدوات استوديو العضو
     const studioBtn = el.closest('[data-stf-studio]');
     if (studioBtn instanceof HTMLButtonElement) {
       const op = studioBtn.getAttribute('data-stf-studio');
@@ -1738,8 +1961,16 @@ export async function renderStaffView(container, params = {}) {
       } else if (op === 'copy-welcome') {
         await copyToClipboard(
           buildStaffWelcomeMessage(member),
-          'تم نسخ رسالة الترحيب لإرسالها للعضو.'
+          isPendingInviteMember(member)
+            ? 'تم نسخ رسالة الدعوة الرسمية لإرسالها عبر واتساب.'
+            : 'تم نسخ رسالة الترحيب لإرسالها للعضو.'
         );
+      } else if (op === 'share-whatsapp') {
+        const waUrl = buildWhatsAppShareUrl(
+          buildStaffWelcomeMessage(member),
+          member.whatsapp || ''
+        );
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
       } else if (op === 'copy-uid') {
         await copyToClipboard(member.uid, 'تم نسخ معرّف العضو (UID).');
       } else if (op === 'apply-role-defaults' && editDraft) {
