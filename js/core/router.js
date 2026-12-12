@@ -1,8 +1,9 @@
 // =============================================================================
 // النواة المعزولة والموجّه الرئيسي — استوديو حجرية برس (Hujariya Press)
-// إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر والمونتاج + الشريط السفلي المتكيّف
+// إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر والمونتاج وغرف المحادثة السرية
 // تفعيل المراحل 1 (الدفتر) + 2 (المنشورات) + 3 (غرفة الأخبار) + 4 (المونتاج)
-//             + 5 (ملفات القضايا والتغطيات الحية) + 6 (الكادر والصلاحيات والحوكمة)
+//             + 5 (ملفات القضايا والتغطيات الحية) + 6 (الكادر والصلاحيات)
+//             + 7 (المراسلات السرية + مركز الإشعارات والتعاميم وإشعارات الهاتف)
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
@@ -74,13 +75,74 @@ const BUILT_ROUTE_MODULES = Object.freeze({
   dossiers: '../views/dossiers/dossiers.js',
   live: '../views/live/live.js',
   staff: '../views/staff/staff.js',
+  chat: '../views/chat/chat.js',
+  secret_chat: '../views/chat/chat.js',
+  'secret-chat': '../views/chat/chat.js',
+  messages: '../views/chat/chat.js',
+  alerts: '../views/notifications/notifications.js',
+  notifications: '../views/notifications/notifications.js',
 });
+
+// تعريفات احتياطية للمسارات المبنية في حال اختلاف التسمية داخل constants.js
+const FALLBACK_ROUTE_DEFS = Object.freeze({
+  chat: {
+    id: 'chat',
+    title: 'المراسلات السرية',
+    icon: 'message-circle',
+    phase: 7,
+    requiredPermission: 'canUseSecretChat',
+  },
+  secret_chat: {
+    id: 'secret_chat',
+    title: 'المراسلات السرية',
+    icon: 'message-circle',
+    phase: 7,
+    requiredPermission: 'canUseSecretChat',
+  },
+  'secret-chat': {
+    id: 'secret-chat',
+    title: 'المراسلات السرية',
+    icon: 'message-circle',
+    phase: 7,
+    requiredPermission: 'canUseSecretChat',
+  },
+  messages: {
+    id: 'messages',
+    title: 'المراسلات السرية',
+    icon: 'message-circle',
+    phase: 7,
+    requiredPermission: 'canUseSecretChat',
+  },
+  alerts: {
+    id: 'alerts',
+    title: 'مركز الإشعارات والتعاميم',
+    icon: 'bell',
+    phase: 7,
+  },
+  notifications: {
+    id: 'notifications',
+    title: 'مركز الإشعارات والتعاميم',
+    icon: 'bell',
+    phase: 7,
+  },
+});
+
+const ROUTE_ALIASES = Object.freeze({
+  chat: ['chat', 'secret_chat', 'secret-chat', 'messages'],
+  secret_chat: ['secret_chat', 'chat', 'secret-chat', 'messages'],
+  'secret-chat': ['secret-chat', 'secret_chat', 'chat', 'messages'],
+  messages: ['messages', 'chat', 'secret_chat'],
+  alerts: ['alerts', 'notifications'],
+  notifications: ['notifications', 'alerts'],
+});
+
+const CHAT_ROUTE_IDS = new Set(['chat', 'secret_chat', 'secret-chat', 'messages']);
 
 // المسارات التي تفتح افتراضياً بوضع ملء الشاشة (تُخفي البانر العلوي لصالح مساحة العمل)
 const FULLSCREEN_ROUTES = new Set(['notebook', 'designer']);
 
 // المرحلة الحالية المكتملة في البناء
-const ACTIVE_BUILT_PHASE = 6;
+const ACTIVE_BUILT_PHASE = 7;
 
 // =============================================================================
 // 1. إدارة وضع ملء الشاشة وإشعار الشريط السفلي المتكيّف
@@ -99,6 +161,30 @@ function dispatchRouteLifecycleEvent(type, detail = {}) {
   } catch {
     // تجاهل في البيئات المقيدة
   }
+}
+
+function resolveCanonicalRouteId(rawId) {
+  const normalized = String(rawId || 'dashboard').trim().toLowerCase();
+  if (STUDIO_ROUTES[normalized]) return normalized;
+
+  const aliases = ROUTE_ALIASES[normalized];
+  if (Array.isArray(aliases)) {
+    for (const candidate of aliases) {
+      if (STUDIO_ROUTES[candidate]) return candidate;
+    }
+  }
+
+  if (BUILT_ROUTE_MODULES[normalized]) return normalized;
+  return 'dashboard';
+}
+
+function getRouteDefinition(routeId) {
+  const canonical = resolveCanonicalRouteId(routeId);
+  return (
+    STUDIO_ROUTES[canonical] ||
+    FALLBACK_ROUTE_DEFS[canonical] ||
+    STUDIO_ROUTES.dashboard
+  );
 }
 
 // =============================================================================
@@ -291,8 +377,7 @@ function parseRouteFromHash(rawHash = window.location.hash) {
   }
 
   const [pathPart, queryPart] = clean.split('?');
-  const normalizedId = (pathPart || 'dashboard').trim().toLowerCase();
-  const routeId = STUDIO_ROUTES[normalizedId] ? normalizedId : 'dashboard';
+  const routeId = resolveCanonicalRouteId(pathPart || 'dashboard');
 
   const params = {};
   if (queryPart) {
@@ -306,7 +391,7 @@ function parseRouteFromHash(rawHash = window.location.hash) {
 }
 
 function buildHashForRoute(routeId, params = {}) {
-  const safeId = STUDIO_ROUTES[routeId] ? routeId : 'dashboard';
+  const safeId = resolveCanonicalRouteId(routeId);
   const entries = Object.entries(params || {}).filter(
     ([, val]) => val !== undefined && val !== null && val !== ''
   );
@@ -324,7 +409,7 @@ function buildHashForRoute(routeId, params = {}) {
 
 export function canAccessRoute(routeIdOrDef, state = getState()) {
   const routeDef =
-    typeof routeIdOrDef === 'string' ? STUDIO_ROUTES[routeIdOrDef] : routeIdOrDef;
+    typeof routeIdOrDef === 'string' ? getRouteDefinition(routeIdOrDef) : routeIdOrDef;
 
   if (!routeDef || !isActiveStaff(state)) return false;
 
@@ -351,11 +436,18 @@ export function canAccessRoute(routeIdOrDef, state = getState()) {
     );
   }
 
+  // قناة المراسلات السرية: متاحة للمطور دائماً، وللمخوّلين بصلاحيتها ما لم تُعطّل من النظام
+  if (
+    CHAT_ROUTE_IDS.has(routeDef.id) ||
+    routeDef.requiredPermission === 'canUseSecretChat'
+  ) {
+    if (isDeveloper(state)) return true;
+    const chatEnabled = state.settings?.systemFlags?.secretChatEnabled !== false;
+    if (!chatEnabled) return false;
+    return hasPermission('canUseSecretChat', state);
+  }
+
   if (routeDef.requiredPermission) {
-    if (routeDef.requiredPermission === 'canUseSecretChat') {
-      const chatFlagEnabled = state.settings?.systemFlags?.secretChatEnabled === true;
-      if (!chatFlagEnabled) return false;
-    }
     if (!hasPermission(routeDef.requiredPermission, state)) {
       return false;
     }
@@ -558,7 +650,7 @@ function unmountStudioChrome() {
 }
 
 // =============================================================================
-// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المراحل القادمة (بدءاً من المرحلة 7)
+// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المرحلة الأخيرة (المرحلة 8)
 // =============================================================================
 
 function renderPhaseHubView(container, routeDef) {
@@ -582,7 +674,7 @@ function renderPhaseHubView(container, routeDef) {
         </h1>
 
         <p style="font-size:0.86rem;color:var(--hp-ink-secondary);max-width:420px;line-height:1.6;">
-          سيتم تفعيل هذا القسم بالكامل ضمن خارطة البناء المتسلسلة دون المساس بالأقسام الجاهزة حالياً.
+          سيتم تفعيل هذا القسم بالكامل ضمن المرحلة النهائية دون المساس بالأقسام الجاهزة حالياً.
         </p>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px;">
@@ -688,9 +780,15 @@ function cleanupActiveView() {
     }
     activeCleanup = null;
   }
-  // تنظيف وقائي لقفل شاشة التصميم في حال الخروج المفاجئ
+  // تنظيف وقائي لسمات ملء الشاشة عند المغادرة المفاجئة بزر الرجوع
   if (document.body.dataset.designerLock) {
     delete document.body.dataset.designerLock;
+  }
+  if (document.body.dataset.chatRoom) {
+    delete document.body.dataset.chatRoom;
+  }
+  if (document.body.dataset.dockHidden) {
+    delete document.body.dataset.dockHidden;
   }
 }
 
@@ -732,8 +830,8 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
   }
 
   const latestBeforeRoute = getState();
-  const requestedId = latestBeforeRoute.ui.currentRoute || 'dashboard';
-  const routeDef = STUDIO_ROUTES[requestedId] || STUDIO_ROUTES.dashboard;
+  const requestedId = resolveCanonicalRouteId(latestBeforeRoute.ui.currentRoute || 'dashboard');
+  const routeDef = getRouteDefinition(requestedId);
 
   if (!canAccessRoute(routeDef, latestBeforeRoute)) {
     showToast(`لا تملك صلاحية الوصول إلى قسم «${routeDef.title}».`, { type: 'warning' });
@@ -844,8 +942,8 @@ export async function navigateTo(
   params = {},
   { replace = false, skipGuard = false } = {}
 ) {
-  const targetId = STUDIO_ROUTES[routeId] ? routeId : 'dashboard';
-  const current = getState().ui.currentRoute || 'dashboard';
+  const targetId = resolveCanonicalRouteId(routeId);
+  const current = resolveCanonicalRouteId(getState().ui.currentRoute || 'dashboard');
   const nextParams = params && typeof params === 'object' ? params : {};
 
   if (!skipGuard && targetId !== current) {
@@ -898,7 +996,7 @@ export async function goBack(fallbackRoute = 'dashboard') {
 export function getCurrentRoute() {
   const ui = getState().ui;
   return {
-    routeId: ui.currentRoute || 'dashboard',
+    routeId: resolveCanonicalRouteId(ui.currentRoute || 'dashboard'),
     params: ui.routeParams || {},
   };
 }
@@ -916,7 +1014,7 @@ function installHistoryNavigationListener() {
     try {
       const parsed = parseRouteFromHash(window.location.hash);
       const state = getState();
-      const prevRoute = state.ui.currentRoute || 'dashboard';
+      const prevRoute = resolveCanonicalRouteId(state.ui.currentRoute || 'dashboard');
       const prevParams = state.ui.routeParams || {};
 
       if (hasUnsavedChanges() && parsed.routeId !== prevRoute) {
@@ -981,8 +1079,8 @@ async function bootstrapStudio() {
     if (!window.location.hash) {
       try {
         const saved = window.localStorage.getItem(STORAGE_KEYS.LAST_ROUTE);
-        if (saved && STUDIO_ROUTES[saved]) {
-          initialRouteId = saved;
+        if (saved && (STUDIO_ROUTES[saved] || BUILT_ROUTE_MODULES[saved])) {
+          initialRouteId = resolveCanonicalRouteId(saved);
         }
       } catch {
         // تجاهل
