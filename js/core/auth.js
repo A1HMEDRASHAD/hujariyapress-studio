@@ -1,6 +1,6 @@
 // =============================================================================
 // وحدة المصادقة والفتح الفوري وحوكمة الجلسات — استوديو حجرية برس (Hujariya Press)
-// حفظ ثقة الجهاز للإقلاع المباشر + تفعيل تلقائي لدعوات البريد عبر Google
+// حفظ ثقة الجهاز للإقلاع المباشر (مع بيانات البصمة و PIN) + تفعيل تلقائي لدعوات Google
 // تحقق صامت بالخلفية + مراقبة التجميد والطرد عن بُعد
 // =============================================================================
 
@@ -87,6 +87,12 @@ function serializeStaffForTrustedCache(staffData, uid, email) {
         ? { ...staffData.permissions }
         : buildDefaultPermissionsForRole(staffData.role || ROLES.CORRESPONDENT),
     passkeyEnabled: staffData.passkeyEnabled === true,
+    passkeyMeta:
+      staffData.passkeyMeta && typeof staffData.passkeyMeta === 'object'
+        ? { ...staffData.passkeyMeta }
+        : null,
+    pinHash: String(staffData.pinHash || '').trim(),
+    pinSalt: String(staffData.pinSalt || '').trim(),
     pushPrefs:
       staffData.pushPrefs && typeof staffData.pushPrefs === 'object'
         ? { ...staffData.pushPrefs }
@@ -386,6 +392,9 @@ async function tryActivatePendingStaffInvite(fbUser) {
     permissions: exactPermissions,
     freezeReason: '',
     passkeyEnabled: false,
+    passkeyMeta: null,
+    pinHash: '',
+    pinSalt: '',
     pushPrefs: {
       enabled: false,
       hideSecretPreview: true,
@@ -457,6 +466,9 @@ async function ensureRootFounderBootstrapped(fbUser) {
       chatId,
       permissions: rootPerms,
       passkeyEnabled: false,
+      passkeyMeta: null,
+      pinHash: '',
+      pinSalt: '',
       pushPrefs: {
         enabled: false,
         hideSecretPreview: true,
