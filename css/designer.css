@@ -1,8 +1,8 @@
 /* =============================================================================
-   تنسيقات استوديو التصميم الاحترافي (نمط PixelLab) — استوديو حجرية برس
+   تنسيقات استوديو التصميم السحابي الاحترافي (نمط PixelLab Pro) — استوديو حجرية برس
    شاشة ثابتة 100dvh بلا تمرير عمودي + مساحة تصميم واسعة + أشرطة أدوات أفقية
-   دعم الشفافية الحقيقية (خلفية الشطرنج) + درج الطبقات + نوافذ الإضافة والتصدير
-   هوية نهارية زجاجية قرمزية — صفر إيموجي — متجاوب مع الجوال وسطح المكتب
+   دعم الشفافية الحقيقية (PNG) + مؤشر المزامنة السحابية + معاينات المشاريع والقوالب
+   هوية نهارية زجاجية قرمزية — صفر إيموجي — متجاوب مع الهاتف وسطح المكتب
    ============================================================================= */
 
 /* قفل التمرير العام وإخفاء الشريط السفلي والبانر العام أثناء فتح استوديو التصميم */
@@ -33,7 +33,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 /* =============================================================================
-   1. الشريط العلوي النحيف (رجوع، إضافة +، حفظ/تصدير، تراجع/إعادة، شبكة، طبقات)
+   1. الشريط العلوي النحيف (رجوع، إضافة +، حفظ سحابي وتصدير، تراجع/إعادة، شبكة، طبقات)
    ============================================================================= */
 
 .px-topbar {
@@ -123,7 +123,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 /* =============================================================================
-   2. منصة التصميم المركزية الواسعة (Canvas Stage — تشغل معظم الشاشة دائماً)
+   2. منصة التصميم المركزية الواسعة (Canvas Stage) + شريط HUD والمزامنة السحابية
    ============================================================================= */
 
 .px-stage {
@@ -132,7 +132,7 @@ body[data-designer-lock="on"] #studio-dock-host {
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  padding: 36px 12px 12px;
+  padding: 38px 12px 12px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -142,7 +142,6 @@ body[data-designer-lock="on"] #studio-dock-host {
     #ede7ea;
 }
 
-/* الشريط العائم الرشيق أعلى المنصة للطبقة النشطة (تحرير سريع / تكرار / حذف) */
 .px-stage-hud {
   position: absolute;
   top: 6px;
@@ -155,17 +154,26 @@ body[data-designer-lock="on"] #studio-dock-host {
   pointer-events: none;
 }
 
+.px-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 58%;
+  pointer-events: none;
+}
+
 .px-hud-pill {
   pointer-events: auto;
-  max-width: 58%;
+  max-width: 100%;
   height: 26px;
-  padding: 0 10px;
+  padding: 0 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.93);
   border: 1px solid rgba(225, 29, 72, 0.18);
   box-shadow: 0 3px 10px rgba(30, 22, 29, 0.08);
   color: var(--hp-ink, #1e161d);
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
@@ -180,11 +188,63 @@ body[data-designer-lock="on"] #studio-dock-host {
   flex-shrink: 0;
 }
 
+/* مؤشر الحالة السحابية السريع أعلى اللوحة */
+.px-cloud-pill {
+  pointer-events: auto;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  color: var(--hp-ink-secondary, #5b4855);
+  font-size: 0.66rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(30, 22, 29, 0.07);
+}
+
+.px-cloud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+
+.px-cloud-pill.is-synced .px-cloud-dot {
+  background: #10b981;
+}
+
+.px-cloud-pill.is-dirty .px-cloud-dot {
+  background: #f59e0b;
+}
+
+.px-cloud-pill.is-syncing .px-cloud-dot {
+  background: var(--hp-crimson, #e11d48);
+  animation: pxPulseDot 1.1s infinite ease-in-out;
+}
+
+@keyframes pxPulseDot {
+  0%, 100% {
+    transform: scale(0.9);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+}
+
 .px-hud-quick {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .px-hud-mini-btn {
@@ -250,7 +310,7 @@ body[data-designer-lock="on"] #studio-dock-host {
   height: 100%;
 }
 
-/* خطوط الإرشاد ومغناطيس التوسيط الدقيق (PixelLab Grid & Magnet) */
+/* خطوط الإرشاد ومغناطيس التوسيط الدقيق */
 .px-guide-layer {
   position: absolute;
   inset: 0;
@@ -301,7 +361,6 @@ body[data-designer-lock="on"] #studio-dock-host {
   opacity: 1;
 }
 
-/* مؤشر الإحداثيات والتدوير والحجم أثناء اللمس */
 .px-coords-hud {
   position: absolute;
   bottom: 8px;
@@ -341,7 +400,6 @@ body[data-designer-lock="on"] #studio-dock-host {
   z-index: 25;
 }
 
-/* درج الخصائص المدمج (يظهر مباشرة أسفل الصورة دون حجبها أبداً) */
 .px-prop-tray {
   border-bottom: 1px solid rgba(225, 29, 72, 0.1);
   background: linear-gradient(180deg, #ffffff 0%, #fff7f8 100%);
@@ -349,7 +407,7 @@ body[data-designer-lock="on"] #studio-dock-host {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  max-height: 152px;
+  max-height: 168px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -373,16 +431,22 @@ body[data-designer-lock="on"] #studio-dock-host {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .px-prop-title .hp-icon {
   color: var(--hp-crimson, #e11d48);
+  flex-shrink: 0;
 }
 
 .px-prop-head-actions {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
 }
 
 .px-prop-mini-btn {
@@ -406,7 +470,6 @@ body[data-designer-lock="on"] #studio-dock-host {
   color: #ffffff;
 }
 
-/* عناصر التحكم المدمجة داخل الدرج (أشرطة سحب + ألوان + شرائح أفقية + أزرار تحريك دقيق) */
 .px-slider-row {
   display: flex;
   align-items: center;
@@ -414,7 +477,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-slider-lbl {
-  min-width: 58px;
+  min-width: 56px;
   font-size: 0.72rem;
   font-weight: 800;
   color: var(--hp-ink-secondary, #5b4855);
@@ -429,7 +492,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-slider-val {
-  min-width: 40px;
+  min-width: 42px;
   text-align: left;
   font-family: var(--hp-font-mono);
   font-size: 0.72rem;
@@ -457,7 +520,35 @@ body[data-designer-lock="on"] #studio-dock-host {
   background: var(--hp-rose-50, #fff1f2);
 }
 
-/* شريط أفقي داخلي للألوان والخطوط والفلاتر والمقاسات والقوالب */
+/* حقول الأبعاد المخصّصة (العرض × الارتفاع) داخل درج المقاس */
+.px-dim-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.px-dim-input {
+  width: 74px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid rgba(225, 29, 72, 0.22);
+  background: #ffffff;
+  padding: 0 8px;
+  font-family: var(--hp-font-mono);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.px-dim-x {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--hp-ink-muted, #87717f);
+}
+
 .px-h-rail {
   display: flex;
   align-items: center;
@@ -530,9 +621,9 @@ body[data-designer-lock="on"] #studio-dock-host {
   cursor: pointer;
 }
 
-/* بطاقات القوالب المربعة المدمجة داخل الدرج الأفقي */
+/* بطاقات القوالب المربعة داخل الدرج الأفقي (تدعم صور معاينة R2 + شارة القالب السحابي) */
 .px-tpl-mini {
-  flex: 0 0 74px;
+  flex: 0 0 80px;
   border-radius: 13px;
   border: 2px solid rgba(225, 29, 72, 0.14);
   background: #ffffff;
@@ -550,9 +641,11 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-tpl-mini-box {
+  position: relative;
   width: 100%;
-  height: 46px;
+  height: 50px;
   border-radius: 9px;
+  overflow: hidden;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -560,6 +653,38 @@ body[data-designer-lock="on"] #studio-dock-host {
   color: #ffffff;
   font-size: 0.58rem;
   font-weight: 800;
+}
+
+.px-tpl-mini-box img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.px-tpl-mini-label {
+  position: relative;
+  z-index: 2;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(20, 12, 18, 0.62);
+  color: #ffffff;
+}
+
+.px-tpl-cloud-dot {
+  position: absolute;
+  top: 4px;
+  inset-inline-start: 4px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--hp-crimson, #e11d48);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .px-tpl-mini-name {
@@ -571,7 +696,6 @@ body[data-designer-lock="on"] #studio-dock-host {
   text-overflow: ellipsis;
 }
 
-/* أزرار التحريك الدقيق بالبكسل والتوسيط (PixelLab Position / Relative Position) */
 .px-nudge-row {
   display: flex;
   align-items: center;
@@ -586,7 +710,7 @@ body[data-designer-lock="on"] #studio-dock-host {
   gap: 5px;
 }
 
-/* شريط الأدوات الأفقي (الصف الثاني فوق التبويبات الـ 5 — التمرير يمين ويسار) */
+/* شريط الأدوات الأفقي (التمرير يميناً ويساراً فوق التبويبات الـ 5) */
 .px-tools-strip {
   display: flex;
   align-items: center;
@@ -641,7 +765,7 @@ body[data-designer-lock="on"] #studio-dock-host {
   color: var(--hp-crimson, #e11d48);
 }
 
-/* شريط الفئات الخمس السفلية (مطابق لتنظيم PixelLab: قوالب • نص A • عناصر • خلفية • فلاتر) */
+/* شريط الفئات الخمس السفلية */
 .px-cat-bar {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -691,7 +815,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 /* =============================================================================
-   4. درج الطبقات الجانبي الزجاجي (PixelLab Layers Panel)
+   4. درج الطبقات الجانبي الزجاجي (مع أزرار ترتيب للأعلى/الأسفل وإخفاء وقفل)
    ============================================================================= */
 
 .px-overlay-backdrop {
@@ -716,7 +840,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-layers-drawer {
-  width: min(86vw, 340px);
+  width: min(88vw, 356px);
   height: 100%;
   background: rgba(255, 255, 255, 0.97);
   backdrop-filter: blur(18px);
@@ -764,13 +888,13 @@ body[data-designer-lock="on"] #studio-dock-host {
 
 .px-layer-row {
   border-radius: 15px;
-  padding: 9px 10px;
+  padding: 8px 9px;
   border: 1px solid rgba(225, 29, 72, 0.14);
   background: #ffffff;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   cursor: pointer;
 }
 
@@ -791,8 +915,8 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-layer-icon {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 9px;
   background: var(--hp-rose-50, #fff1f2);
   color: var(--hp-crimson, #e11d48);
@@ -803,7 +927,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-layer-name {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 800;
   color: var(--hp-ink, #1e161d);
   white-space: nowrap;
@@ -812,21 +936,21 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-layer-sub {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   color: var(--hp-ink-muted, #87717f);
 }
 
 .px-layer-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex-shrink: 0;
 }
 
 .px-layer-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   border: 1px solid rgba(225, 29, 72, 0.13);
   background: #ffffff;
   color: var(--hp-ink-secondary, #5b4855);
@@ -847,14 +971,14 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 /* =============================================================================
-   5. نوافذ الورقة السفلية الزجاجية (إضافة + / تصدير / تحرير نص / سحب خبر / JSON)
+   5. النوافذ السفلية الزجاجية (إضافة / حفظ وتصدير / مشاريع سحابية / اعتماد قالب)
    ============================================================================= */
 
 .px-sheet-backdrop {
   position: fixed;
   inset: 0;
   z-index: 65;
-  background: rgba(24, 14, 20, 0.45);
+  background: rgba(24, 14, 20, 0.46);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
   display: flex;
@@ -868,8 +992,8 @@ body[data-designer-lock="on"] #studio-dock-host {
 }
 
 .px-sheet {
-  width: min(100%, 520px);
-  max-height: 78dvh;
+  width: min(100%, 540px);
+  max-height: 82dvh;
   border-radius: 24px;
   background: rgba(255, 255, 255, 0.98);
   border: 1px solid rgba(225, 29, 72, 0.18);
@@ -896,7 +1020,7 @@ body[data-designer-lock="on"] #studio-dock-host {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
 }
 
 .px-sheet-grid {
@@ -907,24 +1031,29 @@ body[data-designer-lock="on"] #studio-dock-host {
 
 .px-sheet-tile {
   border-radius: 16px;
-  padding: 13px 10px;
+  padding: 12px 10px;
   border: 1px solid rgba(225, 29, 72, 0.15);
   background: linear-gradient(155deg, #ffffff 0%, var(--hp-rose-50, #fff1f2) 100%);
   color: var(--hp-ink, #1e161d);
   font-family: var(--hp-font-heading);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 800;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   text-align: center;
   cursor: pointer;
 }
 
-.px-sheet-tile:active {
+.px-sheet-tile:active:not(:disabled) {
   transform: scale(0.95);
+}
+
+.px-sheet-tile:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .px-sheet-tile .hp-icon {
@@ -941,31 +1070,133 @@ body[data-designer-lock="on"] #studio-dock-host {
   color: #ffffff;
 }
 
+.px-sheet-note {
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: var(--hp-rose-50, #fff1f2);
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  font-size: 0.78rem;
+  color: var(--hp-ink-secondary, #5b4855);
+  line-height: 1.55;
+}
+
+.px-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.px-label {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--hp-ink-secondary, #5b4855);
+}
+
 .px-input,
+.px-select,
 .px-textarea {
   width: 100%;
-  border-radius: 14px;
+  border-radius: 13px;
   border: 1px solid rgba(225, 29, 72, 0.22);
   background: #ffffff;
-  padding: 10px 12px;
+  padding: 9px 12px;
   font-family: var(--hp-font-body);
-  font-size: 1rem;
+  font-size: 0.96rem;
   color: var(--hp-ink, #1e161d);
   user-select: text;
   -webkit-user-select: text;
 }
 
 .px-textarea {
-  min-height: 92px;
+  min-height: 86px;
   resize: vertical;
   line-height: 1.6;
 }
 
 .px-input:focus,
+.px-select:focus,
 .px-textarea:focus {
   outline: none;
   border-color: var(--hp-crimson, #e11d48);
   box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.11);
+}
+
+/* بطاقات المشاريع السحابية مع صورة المعاينة الحقيقية */
+.px-proj-card {
+  border-radius: 16px;
+  padding: 9px;
+  border: 1px solid rgba(225, 29, 72, 0.15);
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.px-proj-card.is-current {
+  border-color: var(--hp-crimson, #e11d48);
+  background: var(--hp-rose-50, #fff1f2);
+}
+
+.px-proj-thumb {
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: linear-gradient(140deg, #ffe4e6, #fff1f2);
+  color: var(--hp-crimson, #e11d48);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(225, 29, 72, 0.12);
+}
+
+.px-proj-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.px-proj-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.px-proj-title {
+  font-family: var(--hp-font-heading);
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--hp-ink, #1e161d);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.px-proj-meta {
+  font-size: 0.7rem;
+  color: var(--hp-ink-muted, #87717f);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.px-proj-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  background: var(--hp-rose-50, #fff1f2);
+  color: var(--hp-crimson, #e11d48);
+}
+
+.px-proj-badge.is-cloud {
+  background: #ecfdf5;
+  color: #047857;
 }
 
 .px-list-row {
@@ -1007,7 +1238,7 @@ body[data-designer-lock="on"] #studio-dock-host {
 
 @media (min-width: 820px) {
   .px-stage {
-    padding: 40px 28px 18px;
+    padding: 42px 28px 18px;
   }
 
   .px-prop-tray {
