@@ -1,6 +1,7 @@
 // =============================================================================
 // خدمة إدارة الكادر والصلاحيات والحوكمة الأمنية — استوديو حجرية برس (Hujariya Press)
-// متوافقة بالكامل مع قواعد Firestore: staff + sessions + public_writers + studio_audit
+// متوافقة بالكامل مع قواعد Firestore: staff + الدعوات التلقائية + sessions + public_writers + studio_audit
+// إضافة عضو بالبريد الإلكتروني فقط (بدون الحاجة لـ Firebase UID) + تفعيل تلقائي عبر Google
 // حصانة المؤسس الجذري + التجميد والتنشيط + المراجعة الإلزامية + طرد الجلسات عن بُعد
 // مصفوفة الصلاحيات الفردية (بما فيها استوديو التصميم والمراسلات السرية) + سجل تدقيق حي
 // =============================================================================
@@ -65,8 +66,29 @@ export const STAFF_ROLE_OPTIONS = Object.freeze([
 
 export const STAFF_STATUSES = Object.freeze({
   ACTIVE: 'active',
+  PENDING: 'pending',
   FROZEN: 'frozen',
 });
+
+/**
+ * توليد معرّف وثيقة الدعوة القياسي المطابق لقواعد Firestore (`inv_<email>`).
+ */
+export function buildStaffInviteId(email = '') {
+  const clean = String(email || '').trim().toLowerCase();
+  return clean ? `inv_${clean}` : '';
+}
+
+/**
+ * التحقق مما إذا كان السجل دعوة بانتظار التفعيل عبر Google.
+ */
+export function isPendingInviteMember(member) {
+  if (!member || typeof member !== 'object') return false;
+  return (
+    member.status === STAFF_STATUSES.PENDING ||
+    Boolean(member.isInvite) ||
+    String(member.uid || '').startsWith('inv_')
+  );
+}
 
 /**
  * كتالوج الصلاحيات الفردية الكامل (مقسّم لفئات واضحة ليظهر بسلاسة في لوحة الحوكمة).
@@ -194,7 +216,7 @@ export const PERMISSION_CATALOG = Object.freeze([
     group: 'admin',
     groupLabel: 'الإدارة والأمان والاتصال',
     label: 'المراسلات السرية',
-    description: 'الوصول إلى قناة المراسلات السرية المعزولة في البانر العلوي.',
+    description: 'الوصول إلى قناة المراسلات السرية المعزولة.',
     icon: 'lock',
   },
 ]);
@@ -306,6 +328,9 @@ export function canDeleteTargetMember(targetMember, state = appState.getState())
   const actor = getActorInfo(state);
   if (targetMember.uid === actor.uid) return false;
   if (isRootMember(targetMember)) return false;
+  if (isPendingInviteMember(targetMember)) {
+    return canAccessStaffGovernance(state);
+  }
   return appState.isAdmin(state) || appState.isDeveloper(state);
 }
 
@@ -317,7 +342,7 @@ export function canAssignRole(roleId, state = appState.getState()) {
 }
 
 // =============================================================================
-// 3. تطبيع بيانات الكادر والجلسات وسجل التدقيق
+// 3. تطبيع بيانات الكادر والدعوات والجلسات وسجل التدقيق
 // =============================================================================
 
 export function getRoleDisplayMeta(roleId) {
@@ -329,6 +354,7 @@ export function getRoleDisplayMeta(roleId) {
 
 export function normalizeStaffRecord(uid, raw = {}) {
   const data = raw && typeof raw === 'object' ? raw : {};
+  const docId = String(uid || data.uid || '');
   const email = String(data.email || '').trim().toLowerCase();
   const rootFlag = Boolean(data.isRoot) || email === ROOT_EMAIL;
   const role = rootFlag
@@ -337,8 +363,16 @@ export function normalizeStaffRecord(uid, raw = {}) {
     ? data.role
     : STAFF_ROLES.CORRESPONDENT;
 
+  const isInvite =
+    !rootFlag &&
+    (data.status === STAFF_STATUSES.PENDING ||
+      Boolean(data.isInvite) ||
+      docId.startsWith('inv_'));
+
   const status = rootFlag
     ? STAFF_STATUSES.ACTIVE
+    : isInvite
+    ? STAFF_STATUSES.PENDING
     : data.status === STAFF_STATUSES.ACTIVE
     ? STAFF_STATUSES.ACTIVE
     : STAFF_STATUSES.FROZEN;
@@ -347,7 +381,8 @@ export function normalizeStaffRecord(uid, raw = {}) {
     data.permissions && typeof data.permissions === 'object' ? data.permissions : {};
   const permissions = {};
   for (const def of getAllPermissionDefinitions()) {
-    permissions[def.key] = rootFlag || role === STAFF_ROLES.DEVELOPER ? true : Boolean(rawPerms[def.key]);
+    permissions[def.key] =
+      rootFlag || role === STAFF_ROLES.DEVELOPER ? true : Boolean(rawPerms[def.key]);
   }
 
   const createdAt = normalizeToDate(data.createdAt);
@@ -355,7 +390,7 @@ export function normalizeStaffRecord(uid, raw = {}) {
   const lastLoginAt = normalizeToDate(data.lastLoginAt);
 
   return {
-    uid: String(uid || data.uid || ''),
+    uid: docId,
     email,
     displayName: String(data.displayName || '').trim() || email.split('@')[0] || 'عضو كادر',
     jobTitle: String(data.jobTitle || '').trim(),
@@ -364,6 +399,7 @@ export function normalizeStaffRecord(uid, raw = {}) {
     whatsapp: String(data.whatsapp || '').trim(),
     role,
     status,
+    isInvite,
     isRoot: rootFlag,
     forceReview: rootFlag || role === STAFF_ROLES.DEVELOPER ? false : Boolean(data.forceReview),
     publicWriterEnabled: Boolean(data.publicWriterEnabled),
@@ -381,10 +417,18 @@ export function normalizeStaffRecord(uid, raw = {}) {
   };
 }
 
+function getStatusSortRank(status) {
+  if (status === STAFF_STATUSES.ACTIVE) return 0;
+  if (status === STAFF_STATUSES.PENDING) return 1;
+  return 2;
+}
+
 function sortStaffList(list) {
   return [...list].sort((a, b) => {
     if (a.isRoot !== b.isRoot) return a.isRoot ? -1 : 1;
-    if (a.status !== b.status) return a.status === STAFF_STATUSES.ACTIVE ? -1 : 1;
+    const stA = getStatusSortRank(a.status);
+    const stB = getStatusSortRank(b.status);
+    if (stA !== stB) return stA - stB;
     const rankA = getRoleDisplayMeta(a.role).rank;
     const rankB = getRoleDisplayMeta(b.role).rank;
     if (rankA !== rankB) return rankA - rankB;
@@ -402,7 +446,7 @@ function normalizeSessionRecord(id, raw = {}) {
 
   return {
     id: String(id || ''),
-    deviceName: String(data.deviceName || data.platform || 'جهاز غير مسمّى').trim(),
+    deviceName: String(data.deviceName || data.label || data.platform || 'جهاز غير مسمّى').trim(),
     userAgent: String(data.userAgent || '').trim(),
     browser: String(data.browser || '').trim(),
     os: String(data.os || '').trim(),
@@ -542,7 +586,7 @@ export function subscribeStaffList({ onData, onError, maxItems = 150 } = {}) {
 
 export function subscribeStaffSessions(uid, { onData, onError } = {}) {
   const targetUid = String(uid || '').trim();
-  if (!targetUid) return () => {};
+  if (!targetUid || targetUid.startsWith('inv_')) return () => {};
 
   const subCol = fb.collection(fb.db, STAFF_COLLECTION, targetUid, 'sessions');
   let closed = false;
@@ -573,11 +617,47 @@ export function subscribeStaffSessions(uid, { onData, onError } = {}) {
 }
 
 // =============================================================================
-// 6. عمليات الحوكمة: إضافة، تعديل، تجميد، مراجعة إلزامية، طرد جلسات، وحذف
+// 6. عمليات الحوكمة: دعوة بالبريد (بدون UID)، تعديل، تجميد، مراجعة إلزامية، وحذف
 // =============================================================================
 
+async function findExistingStaffByEmail(email) {
+  if (!email) return null;
+
+  // 1) فحص وجود دعوة مسبقة بالمعرّف القياسي
+  const inviteId = buildStaffInviteId(email);
+  try {
+    const invSnap = await fb.getDoc(fb.doc(fb.db, STAFF_COLLECTION, inviteId));
+    if (invSnap.exists()) {
+      return normalizeStaffRecord(invSnap.id, invSnap.data());
+    }
+  } catch {
+    // تجاهل
+  }
+
+  // 2) فحص وجود عضو مفعّل سابقاً بنفس البريد الإلكتروني
+  if (typeof fb.where === 'function' && typeof fb.getDocs === 'function') {
+    try {
+      const q = fb.query(
+        fb.collection(fb.db, STAFF_COLLECTION),
+        fb.where('email', '==', email),
+        fb.limit(1)
+      );
+      const snap = await fb.getDocs(q);
+      if (!snap.empty) {
+        const first = snap.docs[0];
+        return normalizeStaffRecord(first.id, first.data());
+      }
+    } catch {
+      // تجاهل إذا لم يُضبط الاستعلام
+    }
+  }
+
+  return null;
+}
+
 /**
- * إنشاء سجل كادر جديد (بمعرّف Firebase Auth UID).
+ * إضافة عضو جديد عبر «دعوة البريد الإلكتروني» تلقائياً (بدون الحاجة لـ Firebase UID).
+ * يفعل العضو حسابه تلقائياً بمجرد دخوله بحساب Google، مع إبقاء دعم UID اختيارياً إن مُرّر.
  */
 export async function createStaffMember(input = {}) {
   const state = appState.getState();
@@ -585,21 +665,18 @@ export async function createStaffMember(input = {}) {
     throw new Error('لا تملك صلاحية إضافة أعضاء جدد إلى الكادر.');
   }
 
-  const uid = String(input.uid || '').trim();
+  const rawUid = String(input.uid || '').trim();
   const email = String(input.email || '').trim().toLowerCase();
   const displayName = String(input.displayName || '').trim();
   const role = STAFF_ROLE_OPTIONS.some((r) => r.id === input.role)
     ? input.role
     : STAFF_ROLES.CORRESPONDENT;
 
-  if (uid.length < 6 || /\s|\//.test(uid)) {
-    throw new Error('أدخل معرّف المستخدم (UID) الصحيح من Firebase Authentication بدون مسافات.');
-  }
-  if (!email || !email.includes('@')) {
-    throw new Error('أدخل بريداً إلكترونياً صالحاً لعضو الكادر.');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('أدخل بريداً إلكترونياً صالحاً (Gmail) لعضو الكادر.');
   }
   if (email === ROOT_EMAIL) {
-    throw new Error('لا يمكن إنشاء سجل مكرر لبريد المؤسس الجذري.');
+    throw new Error('لا يمكن إنشاء دعوة مكررة لبريد المؤسس الجذري.');
   }
   if (displayName.length < 2) {
     throw new Error('أدخل الاسم الكامل للعضو (حرفين على الأقل).');
@@ -608,20 +685,46 @@ export async function createStaffMember(input = {}) {
     throw new Error('منح دور مطور المنصة محصور بمطوري المنصة فقط.');
   }
 
-  const ref = fb.doc(fb.db, STAFF_COLLECTION, uid);
+  const isInviteMode = !rawUid;
+  if (!isInviteMode && (rawUid.length < 6 || /\s|\//.test(rawUid))) {
+    throw new Error('معرّف المستخدم (UID) غير صالح؛ اتركه فارغاً للتفعيل التلقائي عبر Google.');
+  }
+
+  // منع التكرار سواء كدعوة معلّقة أو عضو نشط
+  const duplicateByEmail = await findExistingStaffByEmail(email);
+  if (duplicateByEmail) {
+    throw new Error(
+      isPendingInviteMember(duplicateByEmail)
+        ? 'توجد دعوة معلّقة بالفعل لهذا البريد الإلكتروني؛ يمكنك نسخ رابط الدعوة مباشرة من بطاقته.'
+        : 'يوجد عضو مسجّل بالفعل في الكادر بهذا البريد الإلكتروني.'
+    );
+  }
+
+  const docId = isInviteMode ? buildStaffInviteId(email) : rawUid;
+  const ref = fb.doc(fb.db, STAFF_COLLECTION, docId);
   const existing = await fb.getDoc(ref);
   if (existing.exists()) {
-    throw new Error('يوجد عضو مسجّل بالفعل بنفس معرّف UID هذا.');
+    throw new Error('يوجد سجل مطابق بالفعل في دليل الكادر.');
   }
 
   const actor = getActorInfo(state);
-  const perms =
-    input.permissions && typeof input.permissions === 'object'
-      ? { ...buildDefaultPermissionsForRole(role), ...input.permissions }
-      : buildDefaultPermissionsForRole(role);
+  const basePerms = buildDefaultPermissionsForRole(role);
+  const rawInputPerms =
+    input.permissions && typeof input.permissions === 'object' ? input.permissions : {};
+  const cleanPerms = {};
+  for (const def of getAllPermissionDefinitions()) {
+    cleanPerms[def.key] =
+      role === STAFF_ROLES.DEVELOPER
+        ? true
+        : Boolean(
+            Object.prototype.hasOwnProperty.call(rawInputPerms, def.key)
+              ? rawInputPerms[def.key]
+              : basePerms[def.key]
+          );
+  }
 
   const payload = {
-    uid,
+    uid: docId,
     email,
     displayName: displayName.slice(0, 80),
     jobTitle: String(input.jobTitle || '').trim().slice(0, 80),
@@ -629,10 +732,15 @@ export async function createStaffMember(input = {}) {
     whatsapp: String(input.whatsapp || '').trim().slice(0, 30),
     photoUrl: String(input.photoUrl || '').trim(),
     role,
-    status: input.status === STAFF_STATUSES.FROZEN ? STAFF_STATUSES.FROZEN : STAFF_STATUSES.ACTIVE,
+    status: isInviteMode
+      ? STAFF_STATUSES.PENDING
+      : input.status === STAFF_STATUSES.FROZEN
+      ? STAFF_STATUSES.FROZEN
+      : STAFF_STATUSES.ACTIVE,
+    isInvite: isInviteMode,
     forceReview: role === STAFF_ROLES.DEVELOPER ? false : Boolean(input.forceReview),
     publicWriterEnabled: Boolean(input.publicWriterEnabled),
-    permissions: perms,
+    permissions: cleanPerms,
     freezeReason: '',
     createdByUid: actor.uid,
     createdByName: actor.name,
@@ -647,24 +755,35 @@ export async function createStaffMember(input = {}) {
   }
   await fb.setDoc(ref, payload);
 
-  if (payload.publicWriterEnabled) {
-    await syncPublicWriterProfile(uid, payload, true);
+  // لا ننشئ بطاقة public_writers للدعوة المعلّقة قبل أن يفعّل العضو حسابه بمعرّفه الحقيقي
+  if (!isInviteMode && payload.publicWriterEnabled) {
+    await syncPublicWriterProfile(docId, payload, true);
   }
 
   await recordStaffAuditLog({
-    action: 'staff_create',
-    actionLabel: 'إضافة عضو جديد للكادر',
-    targetUid: uid,
+    action: isInviteMode ? 'staff_invite_create' : 'staff_create',
+    actionLabel: isInviteMode ? 'إصدار دعوة انضمام بالبريد' : 'إضافة عضو جديد للكادر',
+    targetUid: docId,
     targetName: displayName,
-    summary: `إضافة ${displayName} (${email}) بدور ${getRoleDisplayMeta(role).label}.`,
+    summary: isInviteMode
+      ? `دعوة ${displayName} (${email}) بدور ${getRoleDisplayMeta(role).label} — بانتظار التفعيل عبر Google.`
+      : `إضافة ${displayName} (${email}) بدور ${getRoleDisplayMeta(role).label}.`,
     severity: 'info',
   });
 
-  return { ok: true, uid };
+  const normalizedMember = normalizeStaffRecord(docId, payload);
+
+  return {
+    ok: true,
+    uid: docId,
+    isInvite: isInviteMode,
+    member: normalizedMember,
+    inviteMessage: buildStaffWelcomeMessage(normalizedMember),
+  };
 }
 
 /**
- * تحديث بيانات وحوكمة وصلاحيات عضو كادر.
+ * تحديث بيانات وحوكمة وصلاحيات عضو كادر (أو دعوة بانتظار التفعيل).
  */
 export async function updateStaffGovernance(targetMember, patch = {}) {
   const state = appState.getState();
@@ -722,7 +841,7 @@ export async function updateStaffGovernance(targetMember, patch = {}) {
 
   await fb.updateDoc(fb.doc(fb.db, STAFF_COLLECTION, targetMember.uid), updateData);
 
-  if (typeof patch.publicWriterEnabled === 'boolean') {
+  if (typeof patch.publicWriterEnabled === 'boolean' && !isPendingInviteMember(targetMember)) {
     await syncPublicWriterProfile(
       targetMember.uid,
       {
@@ -759,6 +878,11 @@ export async function setStaffAccountStatus(targetMember, nextStatus, { reason =
 
   if (!canEditTargetMember(targetMember, state)) {
     throw new Error('لا تملك صلاحية تغيير حالة هذا الحساب.');
+  }
+  if (isPendingInviteMember(targetMember)) {
+    throw new Error(
+      'هذه دعوة بانتظار دخول العضو الأول عبر Google؛ لإلغائها استخدم زر «إلغاء الدعوة».'
+    );
   }
   if (isRootMember(targetMember)) {
     throw new Error('حساب المؤسس الجذري محصّن ولا يمكن تجميده.');
@@ -836,7 +960,7 @@ export async function setStaffForceReview(targetMember, enabled) {
  */
 export async function syncPublicWriterProfile(uid, profile = {}, visible = true) {
   const targetUid = String(uid || '').trim();
-  if (!targetUid) return;
+  if (!targetUid || targetUid.startsWith('inv_')) return;
 
   const ref = fb.doc(fb.db, PUBLIC_WRITERS_COLLECTION, targetUid);
   try {
@@ -921,42 +1045,83 @@ export async function revokeAllStaffSessions(targetMember, sessionsList = []) {
 }
 
 /**
- * الحذف النهائي لملف عضو كادر (مع حماية المؤسس الجذري وتنظيف public_writers وتسجيل التدقيق).
+ * الحذف النهائي لملف عضو كادر أو إلغاء دعوة معلّقة (مع حماية المؤسس الجذري وتسجيل التدقيق).
  */
 export async function deleteStaffMember(targetMember) {
   const state = appState.getState();
   if (!canDeleteTargetMember(targetMember, state)) {
-    throw new Error('لا تملك صلاحية حذف هذا العضو نهائياً.');
+    throw new Error('لا تملك صلاحية حذف هذا العضو أو إلغاء دعوته.');
   }
 
+  const wasPending = isPendingInviteMember(targetMember);
+
   await fb.deleteDoc(fb.doc(fb.db, STAFF_COLLECTION, targetMember.uid));
-  await syncPublicWriterProfile(targetMember.uid, {}, false);
+  if (!wasPending) {
+    await syncPublicWriterProfile(targetMember.uid, {}, false);
+  }
 
   await recordStaffAuditLog({
-    action: 'staff_delete',
-    actionLabel: 'حذف ملف عضو كادر نهائياً',
+    action: wasPending ? 'staff_invite_cancel' : 'staff_delete',
+    actionLabel: wasPending ? 'إلغاء دعوة انضمام معلّقة' : 'حذف ملف عضو كادر نهائياً',
     targetUid: targetMember.uid,
     targetName: targetMember.displayName,
-    summary: `حذف ملف ${targetMember.displayName} (${targetMember.email}) نهائياً من دليل الكادر.`,
-    severity: 'danger',
+    summary: wasPending
+      ? `إلغاء دعوة ${targetMember.displayName} (${targetMember.email}) قبل التفعيل.`
+      : `حذف ملف ${targetMember.displayName} (${targetMember.email}) نهائياً من دليل الكادر.`,
+    severity: wasPending ? 'warning' : 'danger',
   });
 
   return { ok: true, uid: targetMember.uid };
 }
 
 /**
- * بناء نص دعوة رسمي جاهز للنسخ وإرساله للعضو الجديد عبر واتساب.
+ * بناء رسالة دعوة رسمية فخمة جاهزة للنسخ وإرسالها عبر واتساب (صفر إيموجي).
  */
 export function buildStaffWelcomeMessage(member) {
+  const studioName =
+    appState.getState().settings?.branding?.studioName ||
+    constants.ORG_INFO?.studioName ||
+    'استوديو حجرية برس';
   const studioUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : '';
   const roleLabel = getRoleDisplayMeta(member.role).label;
+  const isPending = isPendingInviteMember(member);
+
+  if (isPending) {
+    return [
+      `*دعوة انضمام رسمية — ${studioName}*`,
+      '━━━━━━━━━━━━━━━━━━',
+      `الأستاذ/ة *${member.displayName}* المحترم/ة،`,
+      `يسعدنا انضمامك إلى الكادر التحريري في *${studioName}*، وقد تم اعتماد دعوتك وتجهيز صلاحياتك الكاملة مسبقاً.`,
+      '',
+      `*الصفة المعتمدة:* ${roleLabel}`,
+      member.jobTitle ? `*المسمى الوظيفي:* ${member.jobTitle}` : '',
+      `*البريد المصرح له بالدخول:* ${member.email}`,
+      studioUrl ? `*رابط الدخول المباشر:*\n${studioUrl}` : '',
+      '',
+      '*خطوات التفعيل الفوري (دون كلمة مرور):*',
+      '1. افتح رابط الاستوديو أعلاه من متصفح هاتفك.',
+      `2. اضغط على «الدخول بحساب Google» واختر البريد (${member.email}).`,
+      '3. سيتفعّل حسابك وصلاحياتك تلقائياً فور الدخول.',
+      '4. يُنصح بتثبيت الاستوديو على الشاشة الرئيسية وتفعيل قفل البصمة من «حسابي والأمان».',
+      '━━━━━━━━━━━━━━━━━━',
+      `إدارة التحرير — ${studioName}`,
+    ]
+      .filter((line) => line !== '')
+      .join('\n');
+  }
+
   return [
-    `أهلاً بك يا ${member.displayName} في فريق «${constants.ORG_INFO?.studioName || 'استوديو حجرية برس'}».`,
-    `تم تفعيل حسابك التحريري بدور: ${roleLabel}.`,
-    `البريد الإلكتروني للدخول: ${member.email}`,
-    studioUrl ? `رابط الاستوديو: ${studioUrl}` : '',
-    'يرجى الدخول وتثبيت الاستوديو على شاشة هاتفك ثم تفعيل البصمة أو رمز PIN من «حسابي والأمان».',
+    `*تأكيد تفعيل الحساب — ${studioName}*`,
+    '━━━━━━━━━━━━━━━━━━',
+    `أهلاً بك يا *${member.displayName}* في فريق *${studioName}*.`,
+    `*الدور التحريري:* ${roleLabel}`,
+    `*بريد الدخول عبر Google:* ${member.email}`,
+    studioUrl ? `*رابط الاستوديو:*\n${studioUrl}` : '',
+    'يُرجى تثبيت الاستوديو على شاشة هاتفك وتفعيل البصمة أو رمز PIN من «حسابي والأمان».',
+    '━━━━━━━━━━━━━━━━━━',
   ]
     .filter(Boolean)
     .join('\n');
