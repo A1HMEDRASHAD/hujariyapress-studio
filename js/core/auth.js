@@ -1,6 +1,7 @@
 // =============================================================================
 // وحدة المصادقة والفتح الفوري وحوكمة الجلسات — استوديو حجرية برس (Hujariya Press)
-// حفظ ثقة الجهاز للإقلاع المباشر + تحقق صامت بالخلفية + مراقبة التجميد والطرد
+// حفظ ثقة الجهاز للإقلاع المباشر + تفعيل تلقائي لدعوات البريد عبر Google
+// تحقق صامت بالخلفية + مراقبة التجميد والطرد عن بُعد
 // =============================================================================
 
 import {
@@ -77,7 +78,9 @@ function serializeStaffForTrustedCache(staffData, uid, email) {
     status: staffData.status || STAFF_STATUSES.ACTIVE,
     forceReview: staffData.forceReview === true,
     isVerified: staffData.isVerified === true,
-    showInPublicWriters: staffData.showInPublicWriters === true,
+    publicWriterEnabled: staffData.publicWriterEnabled === true,
+    showInPublicWriters:
+      staffData.showInPublicWriters === true || staffData.publicWriterEnabled === true,
     chatId: String(staffData.chatId || '').trim(),
     permissions:
       staffData.permissions && typeof staffData.permissions === 'object'
@@ -282,7 +285,7 @@ export function mapAuthErrorToArabic(err) {
 }
 
 // =============================================================================
-// 3. مزامنة دليل الكادر في RTDB وتهيئة المؤسس الجذري عند أول دخول
+// 3. مزامنة دليل الكادر في RTDB وتهيئة المؤسس الجذري وتفعيل دعوات البريد
 // =============================================================================
 
 export async function syncStaffDirectoryToRtdb(uid, staffData) {
@@ -314,6 +317,119 @@ export async function syncStaffDirectoryToRtdb(uid, staffData) {
   } catch {
     // عدم تعطيل الدخول في حال تقييد مؤقت بقاعدة RTDB
   }
+}
+
+/**
+ * فحص وتفعيل دعوة البريد الإلكتروني المعلّقة (`staff/inv_<email>`) تلقائياً
+ * عند أول دخول للعضو عبر حساب Google الموثّق، دون الحاجة لإدخال UID يدوياً.
+ */
+async function tryActivatePendingStaffInvite(fbUser) {
+  const email = String(fbUser?.email || '').trim().toLowerCase();
+  if (!fbUser?.uid || !email || fbUser.emailVerified !== true) {
+    return null;
+  }
+
+  const inviteId = `inv_${email}`;
+  const inviteRef = doc(db, COLLECTIONS.STAFF, inviteId);
+
+  let inviteSnap = null;
+  try {
+    inviteSnap = await getDoc(inviteRef);
+  } catch {
+    return null;
+  }
+
+  if (!inviteSnap || !inviteSnap.exists()) {
+    return null;
+  }
+
+  const inviteData = inviteSnap.data() || {};
+  if (
+    inviteData.status !== 'pending' ||
+    String(inviteData.email || '').trim().toLowerCase() !== email
+  ) {
+    return null;
+  }
+
+  const role = inviteData.role || ROLES.CORRESPONDENT;
+  // نسخ خريطة الصلاحيات حرفياً لتتطابق مع شرط الأمان matchesPendingInvite في Firestore Rules
+  const exactPermissions =
+    inviteData.permissions && typeof inviteData.permissions === 'object'
+      ? { ...inviteData.permissions }
+      : {};
+  const displayName =
+    String(inviteData.displayName || '').trim() ||
+    fbUser.displayName ||
+    email.split('@')[0] ||
+    'عضو كادر';
+  const photoUrl = String(inviteData.photoUrl || fbUser.photoURL || '').trim();
+  const chatId = String(inviteData.chatId || '').trim() || generateSecretChatId();
+  const publicWriterEnabled = inviteData.publicWriterEnabled === true;
+
+  const activatedDoc = {
+    uid: fbUser.uid,
+    staffCode: String(inviteData.staffCode || '').trim() || buildStaffCode(fbUser.uid),
+    email,
+    displayName,
+    jobTitle: String(inviteData.jobTitle || '').trim(),
+    bio: String(inviteData.bio || '').trim(),
+    photoUrl,
+    whatsapp: String(inviteData.whatsapp || '').trim(),
+    role,
+    status: STAFF_STATUSES.ACTIVE,
+    isInvite: false,
+    forceReview: inviteData.forceReview === true,
+    publicWriterEnabled,
+    showInPublicWriters: publicWriterEnabled,
+    isVerified: true,
+    chatId,
+    permissions: exactPermissions,
+    freezeReason: '',
+    passkeyEnabled: false,
+    pushPrefs: {
+      enabled: false,
+      hideSecretPreview: true,
+    },
+    createdByUid: String(inviteData.createdByUid || ''),
+    createdByName: String(inviteData.createdByName || ''),
+    updatedByUid: fbUser.uid,
+    updatedByName: displayName,
+    createdAt: serverTimestamp(),
+    activatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    lastLoginAt: serverTimestamp(),
+  };
+
+  const staffRef = doc(db, COLLECTIONS.STAFF, fbUser.uid);
+  await setDoc(staffRef, activatedDoc);
+
+  // إزالة وثيقة الدعوة المؤقتة فور اعتماد الملف الرسمي بمعرّف المستخدم الحقيقي
+  await deleteDoc(inviteRef).catch(() => {});
+
+  // إنشاء بطاقة «أقلام حجرية برس» تلقائياً إذا كانت مفعّلة في الدعوة
+  if (publicWriterEnabled) {
+    const publicWritersCol = COLLECTIONS.PUBLIC_WRITERS || 'public_writers';
+    await setDoc(
+      doc(db, publicWritersCol, fbUser.uid),
+      {
+        displayName,
+        jobTitle: activatedDoc.jobTitle,
+        bio: activatedDoc.bio,
+        photoUrl,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  syncStaffDirectoryToRtdb(fbUser.uid, activatedDoc).catch(() => {});
+
+  showToast(`أهلاً بك يا ${displayName}! تم تفعيل حسابك وصلاحياتك تلقائياً.`, {
+    type: 'success',
+    duration: 4500,
+  });
+
+  return activatedDoc;
 }
 
 async function ensureRootFounderBootstrapped(fbUser) {
@@ -638,6 +754,8 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
   const staffRef = doc(db, COLLECTIONS.STAFF, fbUser.uid);
   let resolvedInitial = false;
   let lastLoginRecorded = false;
+  let inviteClaimAttempted = false;
+  let claimingInvite = false;
 
   const finishInitial = () => {
     if (!resolvedInitial) {
@@ -679,6 +797,37 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
           return;
         }
 
+        // محاولة التفعيل التلقائي من دعوة البريد الإلكتروني المعلّقة (`inv_<email>`)
+        if (claimingInvite) {
+          return;
+        }
+
+        if (!inviteClaimAttempted) {
+          inviteClaimAttempted = true;
+          claimingInvite = true;
+          try {
+            const activated = await tryActivatePendingStaffInvite(fbUser);
+            claimingInvite = false;
+            if (activated) {
+              // سيستقبل onSnapshot الوثيقة المفعّلة فوراً ويكمل الدخول تلقائياً
+              return;
+            }
+          } catch (err) {
+            claimingInvite = false;
+            clearTrustedSessionCache();
+            stopSessionWatcher();
+            stopSettingsWatchers();
+            updateSection('auth', {
+              status: 'error',
+              user: serializedUser,
+              staff: null,
+              errorMessage: `تعذّر تفعيل دعوة انضمامك تلقائياً: ${mapAuthErrorToArabic(err)}`,
+            });
+            finishInitial();
+            return;
+          }
+        }
+
         clearTrustedSessionCache();
         stopSessionWatcher();
         stopSettingsWatchers();
@@ -687,7 +836,7 @@ function watchStaffProfile(fbUser, resolveFirstCheck) {
           user: serializedUser,
           staff: null,
           errorMessage:
-            'هذا البريد الإلكتروني غير مسجل ضمن كادر استوديو حجرية برس. تواصل مع إدارة التحرير لإضافتك.',
+            'هذا البريد الإلكتروني غير مسجل ضمن كادر استوديو حجرية برس. تواصل مع إدارة التحرير لإرسال دعوة انضمام لك.',
         });
         finishInitial();
         return;
