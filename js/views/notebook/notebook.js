@@ -1,9 +1,10 @@
 // =============================================================================
-// استوديو النشر السريع «الدفتر الأبيض» — استوديو حجرية برس (Hujariya Press)
-// 3 خطوات مبسطة: (1) دفتر أبيض بملء الشاشة بأدوات تنسيق كاملة + شريط سفلي متكيّف
-// (2) تفاصيل مختصرة + تقويم عربي ذكي + سرية الكاتب (بلا إعلانات للمحررين)
-// (3) صورة وقوالب مربعة ببحث ذكي + محرر مونتاج حي + تحميل ومشاركة ونشر فوري
-// صفر إيموجي — أيقونات هندسية عبر Lucide فقط
+// استوديو الدفتر المطوّر — استوديو حجرية برس (Hujariya Press)
+// الخطوة 1: دفتر أبيض حر بملء الشاشة للكتابة السريعة + أدوات تنسيق كاملة
+// الخطوة 2: تفاصيل مرتّبة بأولوية النشر + قوائم زجاجية مخصّصة (صفر قوائم متصفح)
+// الخطوة 3: محرر تصميم ثابت الشاشة بأسلوب PixelLab + Canva بلا قوالب مفروضة
+//           طبقات حرة + إطار زجاجي + أقنعة هندسية + موارد SVG عصرية + قوالب تشاركية
+// صفر إيموجي — أيقونات هندسية عبر Lucide والمتجهات النظيفة فقط
 // =============================================================================
 
 import {
@@ -16,7 +17,7 @@ import {
   STORAGE_KEYS,
   YEMEN_GOVERNORATES,
 } from '../../config/constants.js';
-import { goBack, navigateTo, setFullscreenMode } from '../../core/router.js';
+import { goBack, setFullscreenMode } from '../../core/router.js';
 import {
   formatSmartDateTimeAr,
   openSmartCalendar,
@@ -57,12 +58,16 @@ import {
   savePost,
 } from '../../services/posts-service.js';
 import {
-  BUILTIN_TEMPLATES,
-  buildDefaultEditorStateForTemplate,
   downloadCanvasImage,
+  ensureStudioFontReady,
   getAvailableTemplateFonts,
+  getPreferredStudioFont,
+  getUserHiddenTemplateIds,
   listStudioTemplates,
-  renderTemplateToCanvas,
+  removeTemplateSmart,
+  restoreUserHiddenTemplates,
+  saveNotebookStudioTemplate,
+  setPreferredStudioFont,
   shareCanvasImage,
   toggleUserPinnedTemplate,
 } from '../../services/templates-service.js';
@@ -73,6 +78,25 @@ import {
   setAdaptiveDockPopover,
   updateAdaptiveDock,
 } from '../../shell/dock.js';
+import {
+  GLASS_FRAME_TINTS,
+  MODERN_GRADIENT_PRESETS,
+  MODERN_VECTOR_PACK,
+  OVERLAY_MASK_SHAPES,
+  STUDIO_SIZE_PRESETS,
+  buildVectorPreviewSvg,
+  computeMagneticSnap,
+  createEmptyStudioScene,
+  createImageLayer,
+  createSceneFromCloudTemplate,
+  createSceneHistory,
+  createTextLayer,
+  createVectorLayer,
+  getVectorSpecById,
+  hitTestStudioHitBoxes,
+  normalizeStudioScene,
+  renderStudioSceneToCanvas,
+} from './studio-engine.js';
 
 const DOCK_ID = 'notebook';
 const EDITOR_FONT_SIZES = Object.freeze([15, 17, 19, 22, 26]);
@@ -92,19 +116,15 @@ const HIGHLIGHT_SWATCHES = Object.freeze([
   '#e0f2fe',
   '#f3e8ff',
 ]);
-const TEMPLATE_ACCENT_SWATCHES = Object.freeze([
-  '#e11d48',
-  '#f43f5e',
-  '#0f766e',
-  '#1d4ed8',
-  '#b45309',
-  '#1e161d',
-]);
-const TEMPLATE_TEXT_SWATCHES = Object.freeze([
+const STUDIO_SWATCHES = Object.freeze([
   '#ffffff',
   '#1e161d',
-  '#ffe4e6',
-  '#fef08a',
+  '#e11d48',
+  '#f43f5e',
+  '#fde047',
+  '#0f766e',
+  '#0284c7',
+  '#d97706',
 ]);
 
 // =============================================================================
@@ -242,9 +262,6 @@ function serializeInlineNodeToMd(node) {
   return inner;
 }
 
-/**
- * تحويل محتوى الورقة البيضاء (DOM) إلى نص منسّق متوافق تماماً مع posts-service.js.
- */
 function editorDomToMarkdown(editorEl) {
   if (!editorEl) return '';
   const blocks = [];
@@ -297,11 +314,20 @@ function editorDomToMarkdown(editorEl) {
       return;
     }
 
-    if (tag === 'UL' || tag === 'OL') {
+    if (tag === 'UL') {
       const items = Array.from(node.querySelectorAll(':scope > li'));
       items.forEach((li) => {
         const txt = Array.from(li.childNodes).map(serializeInlineNodeToMd).join('').trim();
         if (txt) blocks.push(`- ${txt}`);
+      });
+      return;
+    }
+
+    if (tag === 'OL') {
+      const items = Array.from(node.querySelectorAll(':scope > li'));
+      items.forEach((li, idx) => {
+        const txt = Array.from(li.childNodes).map(serializeInlineNodeToMd).join('').trim();
+        if (txt) blocks.push(`${idx + 1}. ${txt}`);
       });
       return;
     }
@@ -314,6 +340,7 @@ function editorDomToMarkdown(editorEl) {
     }
 
     if (tag === 'HR') {
+      blocks.push('---');
       return;
     }
 
@@ -345,9 +372,6 @@ function editorDomToMarkdown(editorEl) {
   return blocks.join('\n\n').trim();
 }
 
-/**
- * تنقية HTML الغني المحفوظ محلياً لمنع أي وسوم خطرة عند استعادة المسودة.
- */
 function sanitizeRichEditorHtml(rawHtml = '') {
   const html = String(rawHtml || '').trim();
   if (!html) return '';
@@ -372,9 +396,6 @@ function sanitizeRichEditorHtml(rawHtml = '') {
   return tpl.innerHTML;
 }
 
-/**
- * تحويل متن المادة المخزّن إلى HTML جاهز داخل المحرر الغني.
- */
 function buildInitialEditorHtml(form) {
   if (form.richBodyHtml && form.richBodyHtml.trim()) {
     return sanitizeRichEditorHtml(form.richBodyHtml);
@@ -386,7 +407,409 @@ function buildInitialEditorHtml(form) {
 }
 
 // =============================================================================
-// 3. نقطة الدخول الرئيسية لاستوديو النشر السريع «الدفتر الأبيض»
+// 3. مكونات النوافذ السفلية الزجاجية المخصّصة (بديل قوائم ونوافذ المتصفح)
+// =============================================================================
+
+function mountGlassSheet({ title = '', icon = 'sliders-horizontal', bodyHtml = '', footHtml = '' }) {
+  const host = document.getElementById('modal-root') || document.body;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'nb-sheet-backdrop';
+  backdrop.innerHTML = `
+    <div class="nb-sheet-panel" role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}">
+      <div class="nb-sheet-handle" aria-hidden="true"></div>
+      <div class="nb-sheet-head">
+        <h3 class="nb-sheet-title">
+          ${iconHtml(icon, 'hp-icon hp-icon-sm')}
+          <span>${escapeHtml(title)}</span>
+        </h3>
+        <button type="button" class="nb-top-icon-btn" data-sheet-close aria-label="إغلاق">
+          ${iconHtml('x', 'hp-icon hp-icon-sm')}
+        </button>
+      </div>
+      ${bodyHtml}
+      ${footHtml ? `<div class="nb-sheet-foot">${footHtml}</div>` : ''}
+    </div>
+  `;
+
+  host.appendChild(backdrop);
+  renderIcons(backdrop);
+
+  const wasLocked = document.body.classList.contains('hp-scroll-locked');
+  if (!wasLocked) document.body.classList.add('hp-scroll-locked');
+
+  let closed = false;
+  const close = (onClosed) => {
+    if (closed) return;
+    closed = true;
+    window.removeEventListener('keydown', onEsc);
+    backdrop.remove();
+    if (!wasLocked) document.body.classList.remove('hp-scroll-locked');
+    if (typeof onClosed === 'function') onClosed();
+  };
+
+  const onEsc = (ev) => {
+    if (ev.key === 'Escape') {
+      backdrop.dispatchEvent(new CustomEvent('nb-sheet-dismiss'));
+    }
+  };
+  window.addEventListener('keydown', onEsc);
+
+  backdrop.addEventListener('click', (ev) => {
+    if (ev.target === backdrop) {
+      backdrop.dispatchEvent(new CustomEvent('nb-sheet-dismiss'));
+      return;
+    }
+    const closeBtn = ev.target instanceof Element ? ev.target.closest('[data-sheet-close]') : null;
+    if (closeBtn) {
+      backdrop.dispatchEvent(new CustomEvent('nb-sheet-dismiss'));
+    }
+  });
+
+  return { backdrop, close };
+}
+
+/**
+ * قائمة اختيار زجاجية مخصّصة ببحث فوري (تحل محل جميع قوائم select المتصفح).
+ */
+function openGlassPickerSheet({
+  title = 'اختر من القائمة',
+  icon = 'list',
+  options = [],
+  selectedValue = '',
+  searchable = false,
+  searchPlaceholder = 'ابحث سريعاً...',
+}) {
+  return new Promise((resolve) => {
+    let query = '';
+    const searchHtml = searchable
+      ? `
+        <div class="nb-sheet-search-wrap">
+          <div class="nb-sheet-search-box">
+            <span class="nb-sheet-search-ico">${iconHtml('search', 'hp-icon hp-icon-sm')}</span>
+            <input
+              type="search"
+              class="nb-sheet-search"
+              data-picker-search
+              placeholder="${escapeAttr(searchPlaceholder)}"
+              autocomplete="off"
+            >
+          </div>
+        </div>
+      `
+      : '';
+
+    const { backdrop, close } = mountGlassSheet({
+      title,
+      icon,
+      bodyHtml: `${searchHtml}<div class="nb-sheet-body" data-picker-list></div>`,
+    });
+
+    const listEl = backdrop.querySelector('[data-picker-list]');
+    const searchInput = backdrop.querySelector('[data-picker-search]');
+
+    const finish = (val) => {
+      close(() => resolve(val));
+    };
+
+    const renderOptions = () => {
+      if (!listEl) return;
+      const q = query.trim().toLowerCase();
+      const filtered = q
+        ? options.filter((opt) => {
+            const hay = `${opt.label || ''} ${opt.sub || ''} ${opt.badge || ''}`.toLowerCase();
+            return hay.includes(q);
+          })
+        : options;
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `
+          <div class="nb-tpl-empty" style="padding:18px;">
+            <span>لا توجد نتائج مطابقة لعبارة «${escapeHtml(query)}».</span>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = filtered
+        .map((opt) => {
+          const isSel = String(opt.value) === String(selectedValue);
+          const fontStyle = opt.previewFont ? `font-family:${escapeAttr(opt.previewFont)};` : '';
+          return `
+            <button
+              type="button"
+              class="nb-sheet-option ${isSel ? 'is-selected' : ''}"
+              data-picker-val="${escapeAttr(opt.value)}"
+            >
+              <span class="nb-sheet-option-main">
+                <span class="nb-sheet-option-title" style="${fontStyle}">${escapeHtml(opt.label)}</span>
+                ${
+                  opt.sub
+                    ? `<span class="nb-sheet-option-sub">${escapeHtml(opt.sub)}</span>`
+                    : ''
+                }
+              </span>
+              ${opt.badge ? `<span class="nb-sheet-badge">${escapeHtml(opt.badge)}</span>` : ''}
+              ${
+                isSel
+                  ? `<span class="nb-sheet-check">${iconHtml('check', 'hp-icon hp-icon-sm')}</span>`
+                  : ''
+              }
+            </button>
+          `;
+        })
+        .join('');
+      renderIcons(listEl);
+    };
+
+    renderOptions();
+
+    if (searchInput instanceof HTMLInputElement) {
+      searchInput.addEventListener('input', () => {
+        query = searchInput.value;
+        renderOptions();
+      });
+      window.setTimeout(() => searchInput.focus(), 80);
+    }
+
+    listEl?.addEventListener('click', (ev) => {
+      const btn = ev.target instanceof Element ? ev.target.closest('[data-picker-val]') : null;
+      if (!btn) return;
+      finish(btn.getAttribute('data-picker-val'));
+    });
+
+    backdrop.addEventListener('nb-sheet-dismiss', () => finish(null));
+  });
+}
+
+/**
+ * نافذة تحرير نص حر مخصّصة للخطوة 3 (مع زر اختياري لسحب عنوان الخبر دون فرض أي نص).
+ */
+function openStudioTextEditSheet({
+  title = 'تحرير النص',
+  initialText = '',
+  articleTitle = '',
+  confirmLabel = 'تطبيق النص',
+}) {
+  return new Promise((resolve) => {
+    const hasArticleTitle = Boolean(String(articleTitle || '').trim());
+    const { backdrop, close } = mountGlassSheet({
+      title,
+      icon: 'type',
+      bodyHtml: `
+        <div class="nb-sheet-body">
+          <div class="nb-field">
+            <label class="nb-label" for="nb-sheet-text-area">اكتب النص الذي سيظهر على التصميم</label>
+            <textarea
+              id="nb-sheet-text-area"
+              class="nb-textarea"
+              rows="4"
+              placeholder="اكتب هنا..."
+              style="font-size:1.02rem;"
+            >${escapeHtml(initialText)}</textarea>
+          </div>
+          ${
+            hasArticleTitle
+              ? `
+                <div class="nb-chips-wrap">
+                  <button type="button" class="nb-chip-btn" data-pull-article-title>
+                    ${iconHtml('file-text', 'hp-icon hp-icon-sm')}
+                    <span>استيراد عنوان الخبر المكتوب</span>
+                  </button>
+                </div>
+              `
+              : ''
+          }
+        </div>
+      `,
+      footHtml: `
+        <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-sheet-close>إلغاء</button>
+        <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-sheet-confirm>
+          ${iconHtml('check', 'hp-icon hp-icon-sm')}
+          <span>${escapeHtml(confirmLabel)}</span>
+        </button>
+      `,
+    });
+
+    const ta = backdrop.querySelector('#nb-sheet-text-area');
+    const finish = (val) => close(() => resolve(val));
+
+    if (ta instanceof HTMLTextAreaElement) {
+      window.setTimeout(() => {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }, 80);
+    }
+
+    backdrop.addEventListener('click', (ev) => {
+      const pullBtn =
+        ev.target instanceof Element ? ev.target.closest('[data-pull-article-title]') : null;
+      if (pullBtn && ta instanceof HTMLTextAreaElement) {
+        ta.value = String(articleTitle || '').trim();
+        ta.focus();
+        return;
+      }
+
+      const okBtn = ev.target instanceof Element ? ev.target.closest('[data-sheet-confirm]') : null;
+      if (okBtn && ta instanceof HTMLTextAreaElement) {
+        const val = ta.value.trim();
+        if (!val) {
+          showToast('اكتب نصاً واحداً على الأقل أولاً.', { type: 'warning' });
+          ta.focus();
+          return;
+        }
+        finish(val);
+      }
+    });
+
+    backdrop.addEventListener('nb-sheet-dismiss', () => finish(null));
+  });
+}
+
+/**
+ * نافذة نشر التصميم الحالي كقالب تشاركي للفريق بأسلوب Canva.
+ */
+function openPublishTemplateSheet({ defaultName = '', isAdminUser = false } = {}) {
+  return new Promise((resolve) => {
+    const categories = ['عاجل', 'بطاقة تصريح', 'تقرير خاص', 'ميداني', 'بيان', 'قالب تشاركي'];
+    let pickedCat = 'قالب تشاركي';
+    let pinForAll = false;
+
+    const { backdrop, close } = mountGlassSheet({
+      title: 'اعتماد ونشر قالب للفريق',
+      icon: 'layout-template',
+      bodyHtml: `
+        <div class="nb-sheet-body">
+          <div class="nb-governance-pill" style="background:var(--hp-rose-50);border-color:rgba(225,29,72,0.18);color:var(--hp-ink-secondary);">
+            ${iconHtml('lock', 'hp-icon hp-icon-sm')}
+            <span>الطبقات المقفلة ستبقى محمية عند استخدام القالب، والطبقات المفتوحة ستكون جاهزة للتعديل السريع للجميع.</span>
+          </div>
+
+          <div class="nb-field">
+            <label class="nb-label" for="nb-pub-tpl-name">اسم القالب (يظهر في البحث للجميع)</label>
+            <input
+              id="nb-pub-tpl-name"
+              type="text"
+              class="nb-input"
+              maxlength="60"
+              value="${escapeAttr(defaultName)}"
+              placeholder="مثال: قالب خبر عاجل — الحجرية"
+            >
+          </div>
+
+          <div class="nb-field">
+            <span class="nb-label">تصنيف القالب</span>
+            <div class="nb-chips-wrap" data-pub-cats>
+              ${categories
+                .map(
+                  (c) => `
+                    <button
+                      type="button"
+                      class="nb-chip-btn ${c === pickedCat ? 'is-active' : ''}"
+                      data-pub-cat="${escapeAttr(c)}"
+                    >${escapeHtml(c)}</button>
+                  `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="nb-field">
+            <label class="nb-label" for="nb-pub-tpl-tags">كلمات مفتاحية للبحث السريع (اختياري)</label>
+            <input
+              id="nb-pub-tpl-tags"
+              type="text"
+              class="nb-input"
+              maxlength="120"
+              placeholder="مثال: عاجل، تعز، خبر، ميداني"
+            >
+          </div>
+
+          ${
+            isAdminUser
+              ? `
+                <div class="nb-switch-row" data-pub-pin-row>
+                  <div>
+                    <div class="nb-switch-title">
+                      ${iconHtml('pin', 'hp-icon hp-icon-sm')}
+                      <span>تثبيت القالب في صدارة القائمة للجميع</span>
+                    </div>
+                    <div class="nb-switch-desc">يظهر أولاً لدى كافة أعضاء غرفة الأخبار.</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="nb-switch"
+                    data-pub-pin-switch
+                    aria-checked="false"
+                  ></button>
+                </div>
+              `
+              : ''
+          }
+        </div>
+      `,
+      footHtml: `
+        <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-sheet-close>إلغاء</button>
+        <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-pub-submit>
+          ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
+          <span>نشر القالب للجميع</span>
+        </button>
+      `,
+    });
+
+    const nameInput = backdrop.querySelector('#nb-pub-tpl-name');
+    const tagsInput = backdrop.querySelector('#nb-pub-tpl-tags');
+    const finish = (val) => close(() => resolve(val));
+
+    if (nameInput instanceof HTMLInputElement) {
+      window.setTimeout(() => nameInput.focus(), 80);
+    }
+
+    backdrop.addEventListener('click', (ev) => {
+      const target = ev.target instanceof Element ? ev.target : null;
+      if (!target) return;
+
+      const catBtn = target.closest('[data-pub-cat]');
+      if (catBtn instanceof HTMLButtonElement) {
+        pickedCat = catBtn.getAttribute('data-pub-cat') || 'قالب تشاركي';
+        backdrop.querySelectorAll('[data-pub-cat]').forEach((b) => {
+          b.classList.toggle('is-active', b.getAttribute('data-pub-cat') === pickedCat);
+        });
+        return;
+      }
+
+      const pinSw = target.closest('[data-pub-pin-switch]');
+      if (pinSw instanceof HTMLButtonElement) {
+        pinForAll = !pinForAll;
+        pinSw.setAttribute('aria-checked', pinForAll ? 'true' : 'false');
+        const row = backdrop.querySelector('[data-pub-pin-row]');
+        if (row) row.classList.toggle('is-highlighted', pinForAll);
+        return;
+      }
+
+      const submitBtn = target.closest('[data-pub-submit]');
+      if (submitBtn instanceof HTMLButtonElement) {
+        const cleanName = nameInput instanceof HTMLInputElement ? nameInput.value.trim() : '';
+        if (cleanName.length < 2) {
+          showToast('اكتب اسماً واضحاً للقالب أولاً.', { type: 'warning' });
+          if (nameInput instanceof HTMLInputElement) nameInput.focus();
+          return;
+        }
+        finish({
+          name: cleanName,
+          category: pickedCat,
+          tags: tagsInput instanceof HTMLInputElement ? tagsInput.value.trim() : '',
+          isPinned: pinForAll,
+        });
+      }
+    });
+
+    backdrop.addEventListener('nb-sheet-dismiss', () => finish(null));
+  });
+}
+
+// =============================================================================
+// 4. نقطة الدخول الرئيسية لاستوديو النشر السريع «الدفتر المطوّر»
 // =============================================================================
 
 export async function renderNotebookView(container, params = {}) {
@@ -395,9 +818,9 @@ export async function renderNotebookView(container, params = {}) {
   setFullscreenMode(true);
 
   let disposed = false;
-  let currentStep = 1; // 1: الكتابة | 2: التفاصيل | 3: الصورة والقوالب والنشر
+  let currentStep = 1; // 1: الكتابة | 2: التفاصيل | 3: استوديو التصميم والنشر
   let readPreviewMode = false;
-  let activePopoverName = ''; // '' | 'aa' | 'size' | 'color' | 'insert'
+  let activePopoverName = '';
   let dockCollapsedForTyping = false;
   let continuousKeystrokes = 0;
 
@@ -408,30 +831,46 @@ export async function renderNotebookView(container, params = {}) {
   let isUploadingCover = false;
   let isUploadingInline = false;
   let isSubmittingPost = false;
-  let isExportingTemplate = false;
+  let isExportingStudio = false;
+  let isPublishingTemplate = false;
   let isDirty = false;
   let saveStateLabel = 'مسودة جديدة';
-  let saveStateTone = 'idle'; // idle | dirty | saved | saving
+  let saveStateTone = 'idle';
 
-  // حالة الخطوة 3 (الصورة والقوالب بالبحث الذكي ومحرّر المونتاج)
-  let mediaMode = 'template'; // 'template' | 'upload'
-  let allTemplates = BUILTIN_TEMPLATES.map((t) => ({ ...t }));
-  let templateSearchIndex = createSmartSearchIndex(allTemplates, {
+  // حالة المرحلة الثالثة: محرر PixelLab + Canva الحر (بدون أي قالب افتراضي إجباري)
+  let studioScene = createEmptyStudioScene({ width: 1080, height: 1080 });
+  const studioHistory = createSceneHistory(studioScene, 35);
+  let selectedLayerId = '';
+  let activeStudioTab = 'bg'; // templates | bg | text | image | resources | layers
+  const activeStudioSubTab = {
+    bg: 'gradient', // gradient | photo | overlay | size
+    text: 'content', // content | font | style | bg
+    image: 'glass', // glass | shape | transform
+    resources: 'social', // social | editorial | external
+  };
+  let showNudgePad = false;
+  let lastHitBoxes = [];
+  let activeSnapGuides = null;
+  let studioDirtySinceCoverSync = false;
+  let activeTemplateId = '';
+  let activeTemplateName = '';
+  let filePickMode = 'overlay'; // overlay | bg | template-image | cover-direct
+  const objectUrlsToRevoke = new Set();
+
+  // القوالب السحابية التشاركية فقط (excludeBuiltins: true — إلغاء القالب الاحتياطي تماماً)
+  let cloudTemplates = [];
+  let templatesLoaded = false;
+  let templateQuery = '';
+  const templateSearchIndex = createSmartSearchIndex([], {
     fields: [
-      { key: 'name', weight: 3.6 },
+      { key: 'name', weight: 4.0 },
       { key: 'category', weight: 2.6 },
       { key: 'tags', weight: 2.5 },
-      { key: 'description', weight: 1.2 },
+      { key: 'createdByName', weight: 1.4 },
+      { key: 'description', weight: 1.1 },
     ],
     pinnedKey: 'isPinned',
   });
-  let templateQuery = '';
-  let selectedTemplateId = allTemplates[0]?.id || '';
-  let templateStudioTab = 'text'; // 'text' | 'style' | 'photo'
-  let templateEditorState = buildDefaultEditorStateForTemplate(allTemplates[0]);
-  let templatePhotoSrc = '';
-  let templatePhotoObjectUrl = '';
-  let templateDirtySinceLastUpload = false;
 
   const state = getState();
   const staff = state.auth?.staff || {};
@@ -449,27 +888,35 @@ export async function renderNotebookView(container, params = {}) {
   const canPublishDirect = canCurrentUserPublishDirectly(state);
   const forceReview = isForceReviewActive(state);
   const allowBreaking = isAdmin(state) || hasPermission('canManageBreaking', state);
+  const isAdminUser = isAdmin(state);
   const displayName = staff.displayName || user.displayName || ORG_INFO.defaultAuthorName;
 
   const targetPostId = String(params?.postId || params?.id || '').trim();
   const form = createEmptyFormState(sections);
 
-  // ---------------------------------------------------------------------------
-  // تحميل القوالب السحابية بالتوازي بصمت دون تعطيل فتح الدفتر الأبيض
-  // ---------------------------------------------------------------------------
-  listStudioTemplates()
-    .then((loaded) => {
-      if (disposed || !Array.isArray(loaded) || loaded.length === 0) return;
-      allTemplates = loaded;
-      templateSearchIndex.updateItems(allTemplates);
-      if (!allTemplates.some((t) => t.id === selectedTemplateId)) {
-        selectedTemplateId = allTemplates[0].id;
+  const registerLocalObjectUrl = (file) => {
+    const url = URL.createObjectURL(file);
+    objectUrlsToRevoke.add(url);
+    return url;
+  };
+
+  const refreshCloudTemplates = async () => {
+    try {
+      const loaded = await listStudioTemplates({ excludeBuiltins: true });
+      if (disposed) return;
+      cloudTemplates = Array.isArray(loaded) ? loaded : [];
+      templatesLoaded = true;
+      templateSearchIndex.updateItems(cloudTemplates);
+      if (currentStep === 3 && activeStudioTab === 'templates') {
+        renderStudioTrayBodyUI();
       }
-      if (currentStep === 3 && mediaMode === 'template') {
-        renderTemplateRailUI();
-      }
-    })
-    .catch(() => {});
+    } catch {
+      templatesLoaded = true;
+    }
+  };
+
+  // تحميل القوالب السحابية بالتوازي دون تعطيل فتح الدفتر
+  refreshCloudTemplates();
 
   // ---------------------------------------------------------------------------
   // 1) تحميل مادة قائمة للتعديل عند تمرير postId
@@ -516,8 +963,8 @@ export async function renderNotebookView(container, params = {}) {
         form.liveCoverageId = existing.liveCoverageId || '';
         form.contextLabel = `تعديل مادة (${POST_STATUS_META[form.status]?.label || form.status})`;
         if (form.coverImageUrl) {
-          mediaMode = 'upload';
-          templatePhotoSrc = form.coverImageUrl;
+          studioScene.background.imageUrl = form.coverImageUrl;
+          studioHistory.reset(studioScene);
         }
         saveStateLabel = 'محفوظة سحابياً';
         saveStateTone = 'saved';
@@ -540,8 +987,8 @@ export async function renderNotebookView(container, params = {}) {
       form.coverImageUrl = String(handoff.coverImageUrl);
       form.coverImageKey = String(handoff.coverImageKey || '');
       form.coverImageSha256 = String(handoff.coverImageSha256 || '');
-      templatePhotoSrc = form.coverImageUrl;
-      mediaMode = 'upload';
+      studioScene.background.imageUrl = form.coverImageUrl;
+      studioHistory.reset(studioScene);
     }
     if (handoff.sectionId) form.sectionId = String(handoff.sectionId);
     if (handoff.governorateId) form.governorateId = String(handoff.governorateId);
@@ -586,8 +1033,9 @@ export async function renderNotebookView(container, params = {}) {
       scheduledForIso: recoveredDraft.scheduledForIso || form.scheduledForIso,
       reviewNote: recoveredDraft.reviewNote || form.reviewNote,
     });
-    if (form.coverImageUrl && !templatePhotoSrc) {
-      templatePhotoSrc = form.coverImageUrl;
+    if (form.coverImageUrl && !studioScene.background.imageUrl) {
+      studioScene.background.imageUrl = form.coverImageUrl;
+      studioHistory.reset(studioScene);
     }
     isDirty = true;
     markUnsavedChanges(true);
@@ -595,18 +1043,21 @@ export async function renderNotebookView(container, params = {}) {
     saveStateTone = 'dirty';
   }
 
-  // تهيئة نص القالب الافتراضي بالعنوان والمصدر إن وُجدا
-  templateEditorState = buildDefaultEditorStateForTemplate(allTemplates[0], {
-    title: form.title,
-    source: form.sourceLabel || ORG_INFO.defaultAuthorName,
-  });
+  // ضمان مطابقة التصنيف الفرعي للقسم النشط
+  const ensureValidSubcategory = () => {
+    const activeSec = sections.find((s) => s.id === form.sectionId) || sections[0];
+    const subs = Array.isArray(activeSec?.subcategories) ? activeSec.subcategories : [];
+    if (subs.length === 0) {
+      form.subcategory = '';
+    } else if (!subs.includes(form.subcategory)) {
+      form.subcategory = subs[0];
+    }
+  };
+  ensureValidSubcategory();
 
   // ===========================================================================
-  // 4. الحفظ التلقائي وتحديث المؤشرات المصغّرة
+  // 5. الحفظ التلقائي وتحديث المؤشرات المصغّرة
   // ===========================================================================
-
-  const getSelectedTemplate = () =>
-    allTemplates.find((t) => t.id === selectedTemplateId) || allTemplates[0] || BUILTIN_TEMPLATES[0];
 
   const updateMicroMetaUI = () => {
     const statusTextEl = container.querySelector('[data-nb-micro-status]');
@@ -626,7 +1077,7 @@ export async function renderNotebookView(container, params = {}) {
   };
 
   const scheduleLocalAutosave = () => {
-    isDirty = hasAnyContent(form);
+    isDirty = hasAnyContent(form) || studioScene.layers.length > 0;
     markUnsavedChanges(
       isDirty,
       'مسودتك محفوظة محلياً على جهازك. هل تريد مغادرة الدفتر الآن؟'
@@ -637,7 +1088,7 @@ export async function renderNotebookView(container, params = {}) {
     updateMicroMetaUI();
 
     if (autosaveTimer) window.clearTimeout(autosaveTimer);
-    if (!isDirty) {
+    if (!hasAnyContent(form)) {
       removeLocalDraft(localDraftKey);
       return;
     }
@@ -662,7 +1113,7 @@ export async function renderNotebookView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 5. أدوات المحرر الغني (أسلوب Samsung Notes / Word) فوق الشريط السفلي المتكيّف
+  // 6. أدوات المحرر الغني في الخطوة 1 (فوق الشريط السفلي المتكيّف)
   // ===========================================================================
 
   const captureEditorSelection = () => {
@@ -732,6 +1183,42 @@ export async function renderNotebookView(container, params = {}) {
     );
   };
 
+  const handleInsertLink = async () => {
+    const url = await promptModal({
+      title: 'إدراج رابط داخل المنشور',
+      icon: 'link',
+      label: 'الرابط الكامل (يبدأ بـ https://)',
+      placeholder: 'https://hujariyapress.rawi-ye.com/...',
+      multiline: false,
+      required: true,
+      confirmText: 'إدراج الرابط',
+      cancelText: 'إلغاء',
+    });
+    if (!url || disposed) return;
+    const cleanUrl = url.trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      showToast('يجب أن يبدأ الرابط بـ https:// أو http://.', { type: 'warning' });
+      return;
+    }
+    const label = await promptModal({
+      title: 'النص الظاهر للرابط (اختياري)',
+      icon: 'type',
+      label: 'الكلمة التي سيضغط عليها القارئ',
+      placeholder: 'اضغط هنا لمشاهدة المصدر',
+      multiline: false,
+      required: false,
+      confirmText: 'تأكيد',
+      cancelText: 'استخدام الرابط نفسه',
+    });
+    if (disposed) return;
+    const linkText = typeof label === 'string' && label.trim() ? label.trim() : cleanUrl;
+    insertHtmlAtCursor(
+      `<a href="${escapeAttr(cleanUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+        linkText
+      )}</a>&nbsp;`
+    );
+  };
+
   const togglePopover = (name) => {
     if (activePopoverName === name) {
       activePopoverName = '';
@@ -777,13 +1264,9 @@ export async function renderNotebookView(container, params = {}) {
           if (!btn) return;
           const cmd = btn.getAttribute('data-pop-cmd');
           const blk = btn.getAttribute('data-pop-block');
-          if (cmd === 'close') {
-            togglePopover('');
-          } else if (cmd) {
-            execEditorCmd(cmd);
-          } else if (blk) {
-            execEditorCmd('formatBlock', blk);
-          }
+          if (cmd === 'close') togglePopover('');
+          else if (cmd) execEditorCmd(cmd);
+          else if (blk) execEditorCmd('formatBlock', blk);
         };
         popEl.addEventListener('click', onPopClick);
         return () => popEl.removeEventListener('click', onPopClick);
@@ -806,9 +1289,7 @@ export async function renderNotebookView(container, params = {}) {
                   class="nb-pop-btn ${form.editorFontSize === sz ? 'is-active' : ''}"
                   data-pop-size="${sz}"
                   data-preserve-focus="true"
-                >
-                  ${sz}
-                </button>
+                >${sz}</button>
               `
             ).join('')}
           </div>
@@ -941,44 +1422,8 @@ export async function renderNotebookView(container, params = {}) {
     }
   };
 
-  const handleInsertLink = async () => {
-    const url = await promptModal({
-      title: 'إدراج رابط داخل المنشور',
-      icon: 'link',
-      label: 'الرابط الكامل (يبدأ بـ https://)',
-      placeholder: 'https://hujariyapress.rawi-ye.com/...',
-      multiline: false,
-      required: true,
-      confirmText: 'إدراج الرابط',
-      cancelText: 'إلغاء',
-    });
-    if (!url || disposed) return;
-    const cleanUrl = url.trim();
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      showToast('يجب أن يبدأ الرابط بـ https:// أو http://.', { type: 'warning' });
-      return;
-    }
-    const label = await promptModal({
-      title: 'النص الظاهر للرابط (اختياري)',
-      icon: 'type',
-      label: 'الكلمة التي سيضغط عليها القارئ',
-      placeholder: 'اضغط هنا لمشاهدة المصدر',
-      multiline: false,
-      required: false,
-      confirmText: 'تأكيد',
-      cancelText: 'استخدام الرابط نفسه',
-    });
-    if (disposed) return;
-    const linkText = typeof label === 'string' && label.trim() ? label.trim() : cleanUrl;
-    insertHtmlAtCursor(
-      `<a href="${escapeAttr(cleanUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
-        linkText
-      )}</a>&nbsp;`
-    );
-  };
-
   // ===========================================================================
-  // 6. برمجة الشريط السفلي المتكيّف وفق الخطوة الحالية (1 أو 2 أو 3)
+  // 7. برمجة الشريط السفلي المتكيّف والتنقل بين الخطوات الثلاث
   // ===========================================================================
 
   const getPrimaryPublishMeta = () => {
@@ -1054,34 +1499,10 @@ export async function renderNotebookView(container, params = {}) {
             active: activePopoverName === 'color',
             preserveFocus: true,
           },
-          {
-            id: 'checklist',
-            icon: 'check-square',
-            title: 'قائمة مهام',
-            iconOnly: true,
-            preserveFocus: true,
-          },
-          {
-            id: 'ul',
-            icon: 'list',
-            title: 'قائمة نقطية',
-            iconOnly: true,
-            preserveFocus: true,
-          },
-          {
-            id: 'ol',
-            icon: 'list-ordered',
-            title: 'قائمة مرقمة',
-            iconOnly: true,
-            preserveFocus: true,
-          },
-          {
-            id: 'quote',
-            icon: 'quote',
-            title: 'اقتباس صحفي',
-            iconOnly: true,
-            preserveFocus: true,
-          },
+          { id: 'checklist', icon: 'check-square', title: 'قائمة مهام', iconOnly: true, preserveFocus: true },
+          { id: 'ul', icon: 'list', title: 'قائمة نقطية', iconOnly: true, preserveFocus: true },
+          { id: 'ol', icon: 'list-ordered', title: 'قائمة مرقمة', iconOnly: true, preserveFocus: true },
+          { id: 'quote', icon: 'quote', title: 'اقتباس صحفي', iconOnly: true, preserveFocus: true },
           {
             id: 'pop-insert',
             icon: 'image-plus',
@@ -1104,29 +1525,17 @@ export async function renderNotebookView(container, params = {}) {
             activePopoverName = '';
             dockCollapsedForTyping = true;
             setAdaptiveDockCollapsed(true, { revealLabel: 'أدوات التنسيق' });
-          } else if (actionId === 'undo') {
-            execEditorCmd('undo');
-          } else if (actionId === 'redo') {
-            execEditorCmd('redo');
-          } else if (actionId === 'pop-aa') {
-            togglePopover('aa');
-          } else if (actionId === 'pop-size') {
-            togglePopover('size');
-          } else if (actionId === 'pop-color') {
-            togglePopover('color');
-          } else if (actionId === 'pop-insert') {
-            togglePopover('insert');
-          } else if (actionId === 'checklist') {
-            insertChecklistItem();
-          } else if (actionId === 'ul') {
-            execEditorCmd('insertUnorderedList');
-          } else if (actionId === 'ol') {
-            execEditorCmd('insertOrderedList');
-          } else if (actionId === 'quote') {
-            execEditorCmd('formatBlock', 'BLOCKQUOTE');
-          } else if (actionId === 'next-step') {
-            goToStep(2);
-          }
+          } else if (actionId === 'undo') execEditorCmd('undo');
+          else if (actionId === 'redo') execEditorCmd('redo');
+          else if (actionId === 'pop-aa') togglePopover('aa');
+          else if (actionId === 'pop-size') togglePopover('size');
+          else if (actionId === 'pop-color') togglePopover('color');
+          else if (actionId === 'pop-insert') togglePopover('insert');
+          else if (actionId === 'checklist') insertChecklistItem();
+          else if (actionId === 'ul') execEditorCmd('insertUnorderedList');
+          else if (actionId === 'ol') execEditorCmd('insertOrderedList');
+          else if (actionId === 'quote') execEditorCmd('formatBlock', 'BLOCKQUOTE');
+          else if (actionId === 'next-step') goToStep(2);
         },
       });
       return;
@@ -1139,12 +1548,7 @@ export async function renderNotebookView(container, params = {}) {
         layout: 'actions',
         crimsonTint: true,
         pinnedStart: [
-          {
-            id: 'prev-step',
-            label: 'السابق',
-            icon: 'arrow-right',
-            variant: 'ghost',
-          },
+          { id: 'prev-step', label: 'السابق', icon: 'arrow-right', variant: 'ghost' },
         ],
         items: [
           {
@@ -1156,12 +1560,7 @@ export async function renderNotebookView(container, params = {}) {
           },
         ],
         pinnedEnd: [
-          {
-            id: 'next-step',
-            label: 'التالي: الصورة',
-            icon: 'arrow-left',
-            variant: 'primary',
-          },
+          { id: 'next-step', label: 'استوديو الصورة', icon: 'arrow-left', variant: 'primary' },
         ],
         onAction: async (actionId, btn) => {
           if (actionId === 'prev-step') goToStep(1);
@@ -1172,30 +1571,22 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // الخطوة 3: الصورة والقوالب والنشر النهائي
+    // الخطوة 3: استوديو التصميم الحر (تحميل مباشر + مشاركة + مسودة + نشر نهائي)
     activePopoverName = '';
     const pubMeta = getPrimaryPublishMeta();
+    const busyExport = isSubmittingPost || isUploadingCover || isExportingStudio || isPublishingTemplate;
+
     setAdaptiveDock({
       id: DOCK_ID,
       layout: 'actions',
       crimsonTint: true,
       pinnedStart: [
-        {
-          id: 'prev-step',
-          label: 'السابق',
-          icon: 'arrow-right',
-          variant: 'ghost',
-        },
+        { id: 'prev-step', icon: 'arrow-right', title: 'العودة للتفاصيل', iconOnly: true, variant: 'ghost' },
       ],
       items: [
-        {
-          id: 'save-draft',
-          icon: 'save',
-          title: 'حفظ كمسودة',
-          iconOnly: true,
-          variant: 'soft',
-          disabled: isSubmittingPost,
-        },
+        { id: 'download-direct', icon: 'download', title: 'تحميل مباشر للهاتف', iconOnly: true, variant: 'soft', disabled: busyExport },
+        { id: 'share-direct', icon: 'share-2', title: 'مشاركة الصورة', iconOnly: true, variant: 'soft', disabled: busyExport },
+        { id: 'save-draft', icon: 'save', title: 'حفظ كمسودة', iconOnly: true, variant: 'soft', disabled: isSubmittingPost },
       ],
       pinnedEnd: [
         {
@@ -1203,20 +1594,18 @@ export async function renderNotebookView(container, params = {}) {
           label: isSubmittingPost ? 'جارٍ التنفيذ...' : pubMeta.label,
           icon: pubMeta.icon,
           variant: 'primary',
-          disabled: isSubmittingPost || isUploadingCover || isExportingTemplate,
+          disabled: busyExport,
         },
       ],
       onAction: async (actionId, btn) => {
         if (actionId === 'prev-step') goToStep(2);
+        else if (actionId === 'download-direct') await handleDirectDownloadStudio(btn);
+        else if (actionId === 'share-direct') await handleShareStudio(btn);
         else if (actionId === 'save-draft') await handleSubmitPost(POST_STATUSES.DRAFT, btn);
         else if (actionId === 'publish-final') await handleSubmitPost(pubMeta.status, btn);
       },
     });
   };
-
-  // ===========================================================================
-  // 7. التنقل السلس بين الخطوات الثلاث
-  // ===========================================================================
 
   const goToStep = (nextStep) => {
     const safeStep = Math.max(1, Math.min(3, Number(nextStep) || 1));
@@ -1232,85 +1621,412 @@ export async function renderNotebookView(container, params = {}) {
       setAdaptiveDockPopover('');
     }
 
-    // تعبئة عنوان القالب تلقائياً بعنوان الخبر عند الانتقال للخطوة 3 إذا لم يُخصّص بعد
-    if (safeStep === 3) {
-      if (!templateEditorState.headlineText && form.title.trim()) {
-        templateEditorState.headlineText = form.title.trim();
-      }
-      if (
-        form.sourceLabel.trim() &&
-        (!templateEditorState.subtitleText ||
-          templateEditorState.subtitleText === ORG_INFO.defaultAuthorName)
-      ) {
-        templateEditorState.subtitleText = form.sourceLabel.trim();
-      }
-    }
-
     currentStep = safeStep;
     dockCollapsedForTyping = false;
     window.scrollTo(0, 0);
     renderCurrentStep();
   };
 
+  // === [نهاية القسم 1 من 2 — الصق القسم 2 تحت هذا السطر مباشرة] ===
   // ===========================================================================
-  // 8. عمليات الرفع إلى R2، رسم القالب الحي، التحميل، والمشاركة
+  // 8. إدارة مشهد التصميم الحر (الخطوة 3) والطبقات واللمس المباشر على اللوحة
   // ===========================================================================
 
-  const scheduleCanvasRedraw = () => {
-    if (currentStep !== 3 || mediaMode !== 'template') return;
+  const getSelectedLayer = () =>
+    studioScene.layers.find((l) => l.id === selectedLayerId) || null;
+
+  const hasStudioDesignContent = () => {
+    const bg = studioScene.background || {};
+    const hasBgCustom =
+      Boolean(bg.imageUrl) ||
+      bg.mode === 'transparent' ||
+      (bg.mode === 'solid' && bg.colorStart !== '#ffffff') ||
+      (bg.mode === 'gradient' && (bg.colorStart !== '#ffffff' || bg.colorEnd !== '#fff1f2'));
+    return studioScene.layers.length > 0 || hasBgCustom;
+  };
+
+  const getSuggestedTextColorForBg = () => {
+    const bg = studioScene.background || {};
+    if (bg.imageUrl || bg.mode === 'transparent') return '#ffffff';
+    const hex = String(bg.colorStart || '#ffffff').replace('#', '');
+    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      return lum < 0.54 ? '#ffffff' : '#1e161d';
+    }
+    return '#1e161d';
+  };
+
+  const scheduleStudioCanvasRedraw = () => {
+    if (currentStep !== 3) return;
     if (canvasRenderRaf) window.cancelAnimationFrame(canvasRenderRaf);
 
     canvasRenderRaf = window.requestAnimationFrame(async () => {
       canvasRenderRaf = 0;
       if (disposed) return;
-      const canvas = container.querySelector('#nb-tpl-canvas');
+      const canvas = container.querySelector('#nb-studio-canvas');
       if (!(canvas instanceof HTMLCanvasElement)) return;
-      await renderTemplateToCanvas(
-        canvas,
-        getSelectedTemplate(),
-        templateEditorState,
-        templatePhotoSrc
-      );
+      const res = await renderStudioSceneToCanvas(canvas, studioScene, {
+        selectedLayerId,
+        snapGuides: activeSnapGuides,
+        forExport: false,
+      });
+      lastHitBoxes = Array.isArray(res?.hitBoxes) ? res.hitBoxes : [];
     });
   };
 
-  const applyTemplateSelection = (tplId) => {
-    const found = allTemplates.find((t) => t.id === tplId);
-    if (!found) return;
-    selectedTemplateId = found.id;
-    const prevHeadline = templateEditorState.headlineText || form.title.trim();
-    const prevSubtitle = form.sourceLabel.trim() || found.subtitle?.defaultText || ORG_INFO.defaultAuthorName;
-    templateEditorState = buildDefaultEditorStateForTemplate(found, {
-      title: prevHeadline,
-      source: prevSubtitle,
+  const renderCleanExportCanvas = async () => {
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = Number(studioScene.width) || 1080;
+    exportCanvas.height = Number(studioScene.height) || 1080;
+    await renderStudioSceneToCanvas(exportCanvas, studioScene, {
+      selectedLayerId: '',
+      snapGuides: null,
+      forExport: true,
     });
-    templateDirtySinceLastUpload = true;
-    renderTemplateRailUI();
-    renderTemplateControlsUI();
-    scheduleCanvasRedraw();
+    return exportCanvas;
   };
 
-  const handleExportTemplateToPost = async (triggerBtn = null, { silent = false } = {}) => {
-    const canvas = container.querySelector('#nb-tpl-canvas');
-    if (!(canvas instanceof HTMLCanvasElement)) return false;
+  const updateStudioToolbarUI = () => {
+    if (currentStep !== 3) return;
+    const undoBtn = container.querySelector('[data-nb-studio-act="undo"]');
+    const redoBtn = container.querySelector('[data-nb-studio-act="redo"]');
+    const layersBadge = container.querySelector('[data-nb-layers-count]');
+    const applyBtn = container.querySelector('[data-nb-studio-act="apply-cover"]');
+    const statusChip = container.querySelector('[data-nb-stage-status]');
 
-    isExportingTemplate = true;
+    if (undoBtn instanceof HTMLButtonElement) undoBtn.disabled = !studioHistory.canUndo();
+    if (redoBtn instanceof HTMLButtonElement) redoBtn.disabled = !studioHistory.canRedo();
+    if (layersBadge) {
+      layersBadge.textContent = String(studioScene.layers.length);
+      layersBadge.hidden = studioScene.layers.length === 0;
+    }
+    if (applyBtn instanceof HTMLButtonElement) {
+      const isSynced = Boolean(form.coverImageUrl && !studioDirtySinceCoverSync);
+      applyBtn.classList.toggle('is-success', isSynced);
+      applyBtn.classList.toggle('is-solid', !isSynced);
+    }
+    if (statusChip instanceof HTMLElement) {
+      statusChip.hidden = !form.coverImageUrl;
+      const txt = statusChip.querySelector('[data-nb-stage-status-txt]');
+      if (txt) {
+        txt.textContent = studioDirtySinceCoverSync
+          ? 'تعديلات جديدة (ستُعتمد عند النشر)'
+          : 'غلاف الخبر معتمد';
+      }
+    }
+  };
+
+  const renderStudioStageOverlaysUI = () => {
+    if (currentStep !== 3) return;
+    const hudHost = container.querySelector('[data-nb-stage-hud-host]');
+    const nudgeHost = container.querySelector('[data-nb-nudge-host]');
+    const layer = getSelectedLayer();
+
+    if (hudHost) {
+      if (!layer) {
+        hudHost.innerHTML = '';
+      } else {
+        hudHost.innerHTML = `
+          <div class="nb-stage-hud" role="toolbar" aria-label="أدوات الطبقة المحددة">
+            ${
+              layer.type === 'text' && !layer.locked
+                ? `
+                  <button type="button" class="nb-hud-btn" data-nb-studio-act="edit-text" title="تعديل النص">
+                    ${iconHtml('pencil', 'hp-icon hp-icon-sm')}
+                  </button>
+                  <span class="nb-hud-sep"></span>
+                `
+                : ''
+            }
+            <button
+              type="button"
+              class="nb-hud-btn ${layer.locked ? 'is-active' : ''}"
+              data-nb-studio-act="toggle-lock-selected"
+              title="${layer.locked ? 'فتح قفل الطبقة' : 'قفل الطبقة'}"
+            >
+              ${iconHtml(layer.locked ? 'lock' : 'unlock', 'hp-icon hp-icon-sm')}
+            </button>
+            ${
+              !layer.locked
+                ? `
+                  <button type="button" class="nb-hud-btn" data-nb-studio-act="center-selected" title="توسيط الطبقة">
+                    ${iconHtml('align-center-horizontal', 'hp-icon hp-icon-sm')}
+                  </button>
+                  <button
+                    type="button"
+                    class="nb-hud-btn ${showNudgePad ? 'is-active' : ''}"
+                    data-nb-studio-act="toggle-nudge"
+                    title="تحريك دقيق بالأسهم"
+                  >
+                    ${iconHtml('move', 'hp-icon hp-icon-sm')}
+                  </button>
+                  <button type="button" class="nb-hud-btn" data-nb-studio-act="duplicate-selected" title="تكرار الطبقة">
+                    ${iconHtml('copy', 'hp-icon hp-icon-sm')}
+                  </button>
+                `
+                : ''
+            }
+            <span class="nb-hud-sep"></span>
+            <button type="button" class="nb-hud-btn is-danger" data-nb-studio-act="delete-selected" title="حذف الطبقة">
+              ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
+            </button>
+          </div>
+        `;
+        renderIcons(hudHost);
+      }
+    }
+
+    if (nudgeHost) {
+      if (showNudgePad && layer && !layer.locked) {
+        nudgeHost.innerHTML = `
+          <div class="nb-nudge-pad" aria-label="التحريك الدقيق">
+            <span></span>
+            <button type="button" class="nb-nudge-btn" data-nb-nudge="0,-1" aria-label="أعلى">${iconHtml('chevron-up', 'hp-icon hp-icon-sm')}</button>
+            <span></span>
+            <button type="button" class="nb-nudge-btn" data-nb-nudge="1,0" aria-label="يمين">${iconHtml('chevron-right', 'hp-icon hp-icon-sm')}</button>
+            <button type="button" class="nb-nudge-btn" data-nb-studio-act="center-selected" aria-label="توسيط">${iconHtml('crosshair', 'hp-icon hp-icon-sm')}</button>
+            <button type="button" class="nb-nudge-btn" data-nb-nudge="-1,0" aria-label="يسار">${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}</button>
+            <span></span>
+            <button type="button" class="nb-nudge-btn" data-nb-nudge="0,1" aria-label="أسفل">${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}</button>
+            <span></span>
+          </div>
+        `;
+        renderIcons(nudgeHost);
+      } else {
+        nudgeHost.innerHTML = '';
+      }
+    }
+  };
+
+  const commitStudioChange = ({
+    recordHistory = true,
+    updateTray = false,
+    updateHud = true,
+    updateToolbar = true,
+  } = {}) => {
+    studioDirtySinceCoverSync = true;
+    if (recordHistory) {
+      studioHistory.push(studioScene);
+    }
+    scheduleStudioCanvasRedraw();
+    if (updateHud) renderStudioStageOverlaysUI();
+    if (updateToolbar) updateStudioToolbarUI();
+    if (updateTray) renderStudioTrayUI();
+    scheduleLocalAutosave();
+  };
+
+  const selectStudioLayer = (layerId, { autoSwitchTab = false } = {}) => {
+    selectedLayerId = String(layerId || '');
+    const layer = getSelectedLayer();
+    if (!layer) {
+      showNudgePad = false;
+    } else if (autoSwitchTab) {
+      if (layer.type === 'text') activeStudioTab = 'text';
+      else if (layer.type === 'image') activeStudioTab = 'image';
+      else if (layer.type === 'vector') activeStudioTab = 'resources';
+    }
+    renderStudioStageOverlaysUI();
+    renderStudioNavActiveState();
+    renderStudioTrayUI();
+    scheduleStudioCanvasRedraw();
+  };
+
+  const addNewTextLayerFlow = async (presetText = '') => {
+    let textVal = String(presetText || '').trim();
+    if (!textVal) {
+      const entered = await openStudioTextEditSheet({
+        title: 'إضافة نص حر جديد',
+        initialText: '',
+        articleTitle: form.title,
+        confirmLabel: 'إضافة للوحة',
+      });
+      if (!entered || disposed) return;
+      textVal = entered;
+    }
+
+    const offsetStep = (studioScene.layers.filter((l) => l.type === 'text').length % 5) * 6;
+    const preferredFont = getPreferredStudioFont();
+    const newLayer = createTextLayer({
+      name: textVal.slice(0, 26),
+      text: textVal,
+      fontFamily: preferredFont,
+      color: getSuggestedTextColorForBg(),
+      x: 50,
+      y: Math.min(82, 42 + offsetStep),
+      fontSize: textVal.length > 46 ? 46 : 58,
+    });
+
+    await ensureStudioFontReady(newLayer.fontFamily);
+    if (disposed) return;
+
+    studioScene.layers.push(newLayer);
+    selectedLayerId = newLayer.id;
+    activeStudioTab = 'text';
+    activeStudioSubTab.text = 'font';
+    renderStudioNavActiveState();
+    commitStudioChange({ recordHistory: true, updateTray: true });
+  };
+
+  const editSelectedTextLayerFlow = async () => {
+    const layer = getSelectedLayer();
+    if (!layer || layer.type !== 'text') return;
+    if (layer.locked) {
+      showToast('هذه الطبقة مقفلة؛ افتح قفلها أولاً لتعديل نصها.', { type: 'warning' });
+      return;
+    }
+    const updated = await openStudioTextEditSheet({
+      title: 'تعديل النص',
+      initialText: layer.text,
+      articleTitle: form.title,
+      confirmLabel: 'حفظ التعديل',
+    });
+    if (!updated || disposed) return;
+    layer.text = updated;
+    layer.name = updated.slice(0, 26);
+    commitStudioChange({ recordHistory: true, updateTray: true });
+  };
+
+  const decodeLocalImageDimensions = (url) =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () =>
+        resolve({
+          width: img.naturalWidth || img.width || 1080,
+          height: img.naturalHeight || img.height || 1080,
+        });
+      img.onerror = () => resolve({ width: 1080, height: 1080 });
+      img.src = url;
+    });
+
+  const handleStudioImagePicked = async (file) => {
+    if (!file || disposed) return;
+
+    if (filePickMode === 'cover-direct') {
+      await handleDirectCoverUploadFile(file);
+      return;
+    }
+
+    const localUrl = registerLocalObjectUrl(file);
+    const dims = await decodeLocalImageDimensions(localUrl);
+    if (disposed) return;
+
+    if (filePickMode === 'bg') {
+      studioScene.background.imageUrl = localUrl;
+      if (studioScene.background.mode === 'transparent') {
+        studioScene.background.mode = 'solid';
+      }
+      activeStudioTab = 'bg';
+      activeStudioSubTab.bg = 'photo';
+      renderStudioNavActiveState();
+      commitStudioChange({ recordHistory: true, updateTray: true });
+      showToast('تم اعتماد صورة الخلفية.', { type: 'success', duration: 2400 });
+      return;
+    }
+
+    if (filePickMode === 'template-image') {
+      // استيراد قالب كصورة خالصة فقط — إذا كان مفرغاً PNG يمكن وضع خلفية خلفه بحرية
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(dims.width, dims.height));
+      studioScene.width = Math.max(320, Math.round(dims.width * scale));
+      studioScene.height = Math.max(320, Math.round(dims.height * scale));
+      const tplLayer = createImageLayer({
+        name: `قالب: ${String(file.name || 'صورة').replace(/\.[^.]+$/, '').slice(0, 24)}`,
+        src: localUrl,
+        x: 50,
+        y: 50,
+        widthPct: 100,
+        aspectRatio: dims.width / dims.height,
+        fitMode: 'contain',
+        borderRadius: 0,
+        shadowBlur: 0,
+        isTemplateImage: true,
+        locked: true,
+      });
+      studioScene.layers.push(tplLayer);
+      selectedLayerId = tplLayer.id;
+      activeStudioTab = 'layers';
+      renderStudioNavActiveState();
+      commitStudioChange({ recordHistory: true, updateTray: true });
+      showToast('تم استيراد القالب كصورة خالصة وقفل طبقته؛ يمكنك الآن إضافة خلفية أو نصوص.', {
+        type: 'success',
+        duration: 3600,
+      });
+      return;
+    }
+
+    // الوضع الافتراضي: إضافة صورة تراكبية فوق التصميم مع كافة أدوات الشكل والإطار الزجاجي
+    const overlayLayer = createImageLayer({
+      name: String(file.name || 'صورة تراكبية').replace(/\.[^.]+$/, '').slice(0, 24),
+      src: localUrl,
+      x: 50,
+      y: 48,
+      widthPct: 56,
+      aspectRatio: dims.width / dims.height,
+      fitMode: 'cover',
+      borderRadius: 12,
+      shadowBlur: 18,
+    });
+
+    studioScene.layers.push(overlayLayer);
+    selectedLayerId = overlayLayer.id;
+    activeStudioTab = 'image';
+    activeStudioSubTab.image = 'glass';
+    renderStudioNavActiveState();
+    commitStudioChange({ recordHistory: true, updateTray: true });
+    showToast('تمت إضافة الصورة التراكبية؛ يمكنك تطبيق الإطار الزجاجي أو تغيير شكلها.', {
+      type: 'success',
+      duration: 2800,
+    });
+  };
+
+  const applyCloudTemplateToStudio = (tpl) => {
+    if (!tpl) return;
+    studioScene = createSceneFromCloudTemplate(tpl);
+    activeTemplateId = tpl.id;
+    activeTemplateName = tpl.name || '';
+
+    // إذا كان القالب تشاركياً وفيه طبقة نصية مفتوحة، نحددها فوراً ليسهل تعديلها
+    const editableText = studioScene.layers.find((l) => l.type === 'text' && !l.locked);
+    selectedLayerId = editableText ? editableText.id : '';
+    activeStudioTab = editableText ? 'text' : 'layers';
+    renderStudioNavActiveState();
+    commitStudioChange({ recordHistory: true, updateTray: true });
+    showToast(`تم تطبيق القالب «${tpl.name}».`, { type: 'success', duration: 2800 });
+  };
+
+  const moveLayerInStack = (layerId, direction) => {
+    const idx = studioScene.layers.findIndex((l) => l.id === layerId);
+    if (idx < 0) return;
+    const targetIdx = direction === 'up' ? idx + 1 : idx - 1;
+    if (targetIdx < 0 || targetIdx >= studioScene.layers.length) return;
+    const [moved] = studioScene.layers.splice(idx, 1);
+    studioScene.layers.splice(targetIdx, 0, moved);
+    commitStudioChange({ recordHistory: true, updateTray: true });
+  };
+
+  // ===========================================================================
+  // 9. التصدير، التحميل المباشر، المشاركة، نشر القالب، وحفظ المنشور
+  // ===========================================================================
+
+  const handleExportStudioToCover = async (triggerBtn = null, { silent = false } = {}) => {
+    if (isExportingStudio) return false;
+    isExportingStudio = true;
     if (triggerBtn instanceof HTMLButtonElement) {
-      setButtonBusy(triggerBtn, true, 'جارٍ الرفع...');
+      setButtonBusy(triggerBtn, true, 'رفع...');
     }
     syncAdaptiveDockForStep();
 
+    let exportCanvas = null;
     try {
-      await renderTemplateToCanvas(
-        canvas,
-        getSelectedTemplate(),
-        templateEditorState,
-        templatePhotoSrc
-      );
-
-      const uploaded = await uploadCanvasImage(canvas, {
+      exportCanvas = await renderCleanExportCanvas();
+      const usePng = studioScene.background?.mode === 'transparent';
+      const uploaded = await uploadCanvasImage(exportCanvas, {
         folder: 'posts/covers',
-        fileName: `${getSelectedTemplate().id || 'card'}.webp`,
+        fileName: `${activeTemplateName || form.title || 'design'}.${usePng ? 'png' : 'webp'}`,
+        mimeType: usePng ? 'image/png' : 'image/webp',
         quality: 0.9,
       });
 
@@ -1319,24 +2035,26 @@ export async function renderNotebookView(container, params = {}) {
       form.coverImageUrl = uploaded.url;
       form.coverImageKey = uploaded.key;
       form.coverImageSha256 = uploaded.sha256;
-      form.coverImageMetaText = `تصميم «${getSelectedTemplate().name}» • ${formatBytesAr(
-        uploaded.size
-      )}`;
-      templateDirtySinceLastUpload = false;
+      form.coverImageMetaText = `تصميم الاستوديو • ${formatBytesAr(uploaded.size)}`;
+      studioDirtySinceCoverSync = false;
       scheduleLocalAutosave();
+      updateStudioToolbarUI();
 
       if (!silent) {
-        showToast('تم اعتماد صورة القالب وربطها بالخبر بنجاح.', { type: 'success' });
+        showToast('تم اعتماد التصميم وربطه كغلاف للخبر بنجاح.', { type: 'success' });
       }
-      renderCoverReadyNoticeUI();
       return true;
     } catch (err) {
       if (!disposed) {
-        showToast(err?.message || 'تعذّر رفع صورة القالب.', { type: 'error', duration: 5500 });
+        showToast(err?.message || 'تعذّر اعتماد الصورة ورفعها.', { type: 'error', duration: 5200 });
       }
       return false;
     } finally {
-      isExportingTemplate = false;
+      if (exportCanvas) {
+        exportCanvas.width = 0;
+        exportCanvas.height = 0;
+      }
+      isExportingStudio = false;
       if (!disposed) {
         if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
         syncAdaptiveDockForStep();
@@ -1344,11 +2062,122 @@ export async function renderNotebookView(container, params = {}) {
     }
   };
 
-  const handleCoverUploadFile = async (file) => {
+  const handleDirectDownloadStudio = async (triggerBtn = null) => {
+    if (isExportingStudio) return;
+    isExportingStudio = true;
+    if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, true);
+
+    let exportCanvas = null;
+    try {
+      exportCanvas = await renderCleanExportCanvas();
+      await downloadCanvasImage(
+        exportCanvas,
+        form.title || activeTemplateName || 'hujariyapress-design',
+        { mimeType: 'image/png', quality: 0.96 }
+      );
+      showToast('تم تحميل الصورة مباشرة إلى جهازك بجودة عالية.', { type: 'success' });
+    } catch (err) {
+      showToast(err?.message || 'تعذّر تحميل الصورة مباشرة.', { type: 'error' });
+    } finally {
+      if (exportCanvas) {
+        exportCanvas.width = 0;
+        exportCanvas.height = 0;
+      }
+      isExportingStudio = false;
+      if (!disposed && triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
+    }
+  };
+
+  const handleShareStudio = async (triggerBtn = null) => {
+    if (isExportingStudio) return;
+    isExportingStudio = true;
+    if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, true);
+
+    let exportCanvas = null;
+    try {
+      exportCanvas = await renderCleanExportCanvas();
+      const res = await shareCanvasImage(exportCanvas, {
+        title: form.title || ORG_INFO.defaultAuthorName,
+        text: form.title || '',
+        baseName: activeTemplateName || 'hujariyapress',
+      });
+      if (res.downloaded) {
+        showToast('تم تحميل الصورة لمشاركتها من جهازك.', { type: 'info' });
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        showToast(err?.message || 'تعذّرت مشاركة الصورة.', { type: 'error' });
+      }
+    } finally {
+      if (exportCanvas) {
+        exportCanvas.width = 0;
+        exportCanvas.height = 0;
+      }
+      isExportingStudio = false;
+      if (!disposed && triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
+    }
+  };
+
+  const handlePublishTemplateFlow = async (triggerBtn = null) => {
+    if (isPublishingTemplate) return;
+    if (!hasStudioDesignContent()) {
+      showToast('أضف خلفية أو صورة أو نصاً أولاً قبل حفظ التصميم كقالب.', { type: 'warning' });
+      return;
+    }
+
+    const meta = await openPublishTemplateSheet({
+      defaultName: activeTemplateName || form.title.slice(0, 42),
+      isAdminUser,
+    });
+    if (!meta || disposed) return;
+
+    isPublishingTemplate = true;
+    if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, true, 'نشر...');
+    syncAdaptiveDockForStep();
+
+    let exportCanvas = null;
+    try {
+      exportCanvas = await renderCleanExportCanvas();
+      const saved = await saveNotebookStudioTemplate({
+        name: meta.name,
+        category: meta.category,
+        tags: meta.tags,
+        isPinned: meta.isPinned,
+        scene: studioScene,
+        canvas: exportCanvas,
+      });
+
+      if (disposed) return;
+
+      activeTemplateId = saved.id;
+      activeTemplateName = saved.name;
+      await refreshCloudTemplates();
+      showToast(`تم نشر القالب «${saved.name}» للجميع بنجاح.`, {
+        type: 'success',
+        duration: 4200,
+      });
+    } catch (err) {
+      if (!disposed) {
+        showToast(err?.message || 'تعذّر نشر القالب سحابياً.', { type: 'error', duration: 5500 });
+      }
+    } finally {
+      if (exportCanvas) {
+        exportCanvas.width = 0;
+        exportCanvas.height = 0;
+      }
+      isPublishingTemplate = false;
+      if (!disposed) {
+        if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, false);
+        syncAdaptiveDockForStep();
+      }
+    }
+  };
+
+  const handleDirectCoverUploadFile = async (file) => {
     if (!file || isUploadingCover) return;
     isUploadingCover = true;
-    renderDirectUploadAreaUI('جارٍ ضغط الصورة إلى WebP ورفعها...');
     syncAdaptiveDockForStep();
+    showToast('جارٍ ضغط الصورة ورفعها مباشرة كغلاف للخبر...', { type: 'info', duration: 2400 });
 
     try {
       const uploaded = await uploadImageSmart(file, {
@@ -1356,9 +2185,6 @@ export async function renderNotebookView(container, params = {}) {
         maxWidth: 1600,
         maxHeight: 1600,
         quality: 0.84,
-        onStage: (_st, label) => {
-          if (!disposed) renderDirectUploadAreaUI(label);
-        },
       });
 
       if (disposed) return;
@@ -1366,32 +2192,25 @@ export async function renderNotebookView(container, params = {}) {
       form.coverImageUrl = uploaded.url;
       form.coverImageKey = uploaded.key;
       form.coverImageSha256 = uploaded.sha256;
-      templatePhotoSrc = uploaded.url;
-      templateDirtySinceLastUpload = false;
-
       const dims = uploaded.width && uploaded.height ? `${uploaded.width}×${uploaded.height}` : '';
       const sz = uploaded.size ? formatBytesAr(uploaded.size) : '';
-      form.coverImageMetaText = [dims, sz, uploaded.deduplicated ? 'دون تكرار' : 'WebP']
-        .filter(Boolean)
-        .join(' • ');
+      form.coverImageMetaText = [dims, sz, 'WebP'].filter(Boolean).join(' • ');
 
-      showToast(
-        uploaded.deduplicated
-          ? 'تم ربط الصورة من المخزن فوراً دون استهلاك مساحة إضافية.'
-          : 'تم ضغط الصورة ورفعها بنجاح.',
-        { type: 'success' }
-      );
+      studioScene.background.imageUrl = uploaded.url;
+      studioDirtySinceCoverSync = false;
+      studioHistory.push(studioScene);
+      scheduleStudioCanvasRedraw();
+      updateStudioToolbarUI();
       scheduleLocalAutosave();
+
+      showToast('تم رفع الصورة واعتمادها مباشرة كغلاف للخبر.', { type: 'success' });
     } catch (err) {
       if (!disposed) {
         showToast(err?.message || 'تعذّر رفع الصورة.', { type: 'error', duration: 5500 });
       }
     } finally {
       isUploadingCover = false;
-      if (!disposed) {
-        renderDirectUploadAreaUI();
-        syncAdaptiveDockForStep();
-      }
+      if (!disposed) syncAdaptiveDockForStep();
     }
   };
 
@@ -1442,12 +2261,11 @@ export async function renderNotebookView(container, params = {}) {
 
   const handleSubmitPost = async (requestedStatus, triggerBtn = null) => {
     if (isSubmittingPost) return;
-    if (isUploadingCover || isUploadingInline || isExportingTemplate) {
+    if (isUploadingCover || isUploadingInline || isExportingStudio || isPublishingTemplate) {
       showToast('انتظر لحظة حتى يكتمل تجهيز الصورة أولاً.', { type: 'warning' });
       return;
     }
 
-    // مزامنة نص الدفتر إذا كان الصحفي لا يزال في الخطوة 1
     if (currentStep === 1) {
       const ed = container.querySelector('#nb-paper-editor');
       if (ed) {
@@ -1456,18 +2274,16 @@ export async function renderNotebookView(container, params = {}) {
       }
     }
 
-    // إذا كان الصحفي في وضع القوالب بالخطوة 3 وعدّل تصميماً ولم يضغط "اعتماد" بعد، نرفعه تلقائياً عند النشر
-    const needsAutoExportTemplate =
+    // تصدير ورفع تصميم اللوحة تلقائياً عند النشر إذا كان هناك محتوى تصميم غير متزامن
+    const needsAutoExportStudio =
       requestedStatus !== POST_STATUSES.DRAFT &&
-      currentStep === 3 &&
-      mediaMode === 'template' &&
-      (templateDirtySinceLastUpload || !form.coverImageUrl) &&
-      Boolean(templateEditorState.headlineText.trim() || templatePhotoSrc);
+      hasStudioDesignContent() &&
+      (studioDirtySinceCoverSync || !form.coverImageUrl);
 
-    if (needsAutoExportTemplate) {
-      const exported = await handleExportTemplateToPost(null, { silent: true });
+    if (needsAutoExportStudio) {
+      const exported = await handleExportStudioToCover(null, { silent: true });
       if (!exported && !form.coverImageUrl) {
-        showToast('تعذّر تصدير صورة القالب؛ يمكنك إعادة المحاولة أو الحفظ كمسودة.', {
+        showToast('تعذّر تصدير الصورة؛ يمكنك إعادة المحاولة أو الحفظ كمسودة.', {
           type: 'warning',
         });
         return;
@@ -1497,7 +2313,6 @@ export async function renderNotebookView(container, params = {}) {
           coverImageCaption: form.coverImageCaption,
           authorVisibility: form.authorVisibility,
           isBreaking: form.isBreaking,
-          // الإعلانات والرعاية محصورة بلوحة الإدارة العليا فقط ولا تُدار من الدفتر
           isSponsored: false,
           sponsorName: '',
           scheduledFor: form.scheduledForIso ? new Date(form.scheduledForIso) : null,
@@ -1536,10 +2351,10 @@ export async function renderNotebookView(container, params = {}) {
         });
       } else if (result.status === POST_STATUSES.SCHEDULED) {
         saveStateLabel = 'مجدول للنشر';
-        showToast(
-          `تمت جدولة الخبر ليُنشر في: ${formatSmartDateTimeAr(form.scheduledForIso)}`,
-          { type: 'success', duration: 5000 }
-        );
+        showToast(`تمت جدولة الخبر ليُنشر في: ${formatSmartDateTimeAr(form.scheduledForIso)}`, {
+          type: 'success',
+          duration: 5000,
+        });
       } else if (result.status === POST_STATUSES.REVIEW) {
         saveStateLabel = 'بانتظار المراجعة';
         showToast('تم إرسال المادة إلى غرفة المراجعة بنجاح.', {
@@ -1565,33 +2380,22 @@ export async function renderNotebookView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 9. دوال رسم الأجزاء التفاعلية داخل الخطوات 2 و 3
+  // 10. دوال رسم الأجزاء التفاعلية للخطوة 2 والخطوة 3 (درج PixelLab + الطبقات)
   // ===========================================================================
 
-  const renderSubcategoriesOptions = () => {
-    const subSelect = container.querySelector('#nb-subcategory');
-    if (!(subSelect instanceof HTMLSelectElement)) return;
+  const renderStep2PickersUI = () => {
     const activeSec = sections.find((s) => s.id === form.sectionId) || sections[0];
-    const subs = Array.isArray(activeSec?.subcategories) ? activeSec.subcategories : [];
+    const activeGov = YEMEN_GOVERNORATES.find((g) => g.id === form.governorateId);
 
-    if (subs.length === 0) {
-      form.subcategory = '';
-      subSelect.innerHTML = '<option value="">عام</option>';
-      return;
-    }
+    const secValEl = container.querySelector('[data-nb-val-section]');
+    const subValEl = container.querySelector('[data-nb-val-sub]');
+    const govValEl = container.querySelector('[data-nb-val-gov]');
+    const govSubEl = container.querySelector('[data-nb-sub-gov]');
 
-    if (!subs.includes(form.subcategory)) {
-      form.subcategory = subs[0];
-    }
-
-    subSelect.innerHTML = subs
-      .map(
-        (sub) =>
-          `<option value="${escapeAttr(sub)}" ${sub === form.subcategory ? 'selected' : ''}>${escapeHtml(
-            sub
-          )}</option>`
-      )
-      .join('');
+    if (secValEl) secValEl.textContent = activeSec?.name || 'اختر القسم';
+    if (subValEl) subValEl.textContent = form.subcategory || 'عام';
+    if (govValEl) govValEl.textContent = activeGov?.name || 'اختر المحافظة';
+    if (govSubEl) govSubEl.textContent = activeGov?.region ? `المنطقة ${activeGov.region}` : 'الميدان الجغرافي';
   };
 
   const renderTagsUI = () => {
@@ -1599,7 +2403,7 @@ export async function renderNotebookView(container, params = {}) {
     if (!wrap) return;
     if (form.tags.length === 0) {
       wrap.innerHTML =
-        '<span style="font-size:0.75rem;color:var(--hp-ink-muted);">لا توجد وسوم مضافة بعد.</span>';
+        '<span style="font-size:0.74rem;color:var(--hp-ink-muted);">لا توجد وسوم مضافة بعد.</span>';
       return;
     }
     wrap.innerHTML = form.tags
@@ -1607,9 +2411,7 @@ export async function renderNotebookView(container, params = {}) {
         (tag, idx) => `
           <span class="nb-tag-pill">
             <span>#${escapeHtml(tag)}</span>
-            <button type="button" class="nb-tag-remove" data-nb-remove-tag="${idx}" aria-label="حذف الوسم ${escapeAttr(
-          tag
-        )}">
+            <button type="button" class="nb-tag-remove" data-nb-remove-tag="${idx}" aria-label="حذف الوسم ${escapeAttr(tag)}">
               ${iconHtml('x', 'hp-icon hp-icon-sm')}
             </button>
           </span>
@@ -1634,389 +2436,817 @@ export async function renderNotebookView(container, params = {}) {
     if (subEl) {
       subEl.textContent = hasSched
         ? 'اضغط لتعديل الموعد أو إزالة الجدولة'
-        : 'اختصارات ذكية وتحديد دقيق لليوم والساعة';
+        : 'تحديد دقيق لليوم والساعة بالتقويم العربي';
     }
   };
 
-  const renderTemplateRailUI = () => {
-    const rail = container.querySelector('[data-nb-tpl-rail]');
-    if (!rail) return;
-
-    const results = templateSearchIndex.search(templateQuery);
-    if (results.length === 0) {
-      rail.innerHTML = `
-        <div style="width:100%;padding:18px 12px;text-align:center;color:var(--hp-ink-muted);font-size:0.84rem;">
-          لا توجد قوالب مطابقة لعبارة «${escapeHtml(templateQuery)}». جرّب كلمة أخرى مثل «عاجل» أو «تصريح».
-        </div>
-      `;
-      return;
-    }
-
-    rail.innerHTML = results
-      .map((tpl) => {
-        const isSelected = tpl.id === selectedTemplateId;
-        const gradA = tpl.thumbGradient?.[0] || tpl.theme?.accent || '#e11d48';
-        const gradB = tpl.thumbGradient?.[1] || tpl.theme?.backgroundEnd || '#881337';
-        const isPinned = Boolean(tpl.adminPinned || tpl.userPinned || tpl.isPinned);
-
-        return `
-          <button
-            type="button"
-            class="nb-tpl-card ${isSelected ? 'is-selected' : ''}"
-            data-nb-select-tpl="${escapeAttr(tpl.id)}"
-            aria-pressed="${isSelected ? 'true' : 'false'}"
-          >
-            <span
-              class="nb-tpl-thumb"
-              style="background:linear-gradient(145deg, ${escapeAttr(gradA)} 0%, ${escapeAttr(gradB)} 100%);"
-            >
-              ${
-                isPinned
-                  ? `<span class="nb-tpl-pin-badge" title="${
-                      tpl.adminPinned ? 'مثبّت من الإدارة' : 'مثبّت من قِبلك'
-                    }">${iconHtml('pin', 'hp-icon hp-icon-sm')}</span>`
-                  : ''
-              }
-              <span class="nb-tpl-thumb-tag">${escapeHtml(tpl.category || 'قالب')}</span>
-              <span class="nb-tpl-thumb-lines" aria-hidden="true"><span></span><span></span></span>
-            </span>
-            <span class="nb-tpl-name">${escapeHtml(tpl.name)}</span>
-          </button>
-        `;
-      })
-      .join('');
-
-    renderIcons(rail);
+  const renderStudioNavActiveState = () => {
+    container.querySelectorAll('[data-nb-studio-nav]').forEach((btn) => {
+      btn.classList.toggle(
+        'is-active',
+        btn.getAttribute('data-nb-studio-nav') === activeStudioTab
+      );
+    });
   };
 
-  const renderCoverReadyNoticeUI = () => {
-    const badgeHost = container.querySelector('[data-nb-cover-status-pill]');
-    if (!badgeHost) return;
-    if (form.coverImageUrl) {
-      badgeHost.innerHTML = `
-        <span class="hp-badge hp-badge-success">
-          ${iconHtml('check-circle-2', 'hp-icon hp-icon-sm')}
-          <span>صورة الخبر معتمدة وجاهزة للنشر</span>
-        </span>
-      `;
-      renderIcons(badgeHost);
-    } else {
-      badgeHost.innerHTML = '';
-    }
+  const buildSubtabsForStudioTab = () => {
+    const map = {
+      bg: [
+        { id: 'gradient', label: 'تدرج ولون', icon: 'palette' },
+        { id: 'photo', label: 'صورة خلفية', icon: 'image' },
+        { id: 'overlay', label: 'تعتيم', icon: 'sun-dim' },
+        { id: 'size', label: 'المقاس', icon: 'maximize-2' },
+      ],
+      text: [
+        { id: 'content', label: 'النص والمحاذاة', icon: 'type' },
+        { id: 'font', label: 'الخط والحجم', icon: 'case-sensitive' },
+        { id: 'style', label: 'اللون والتقويس', icon: 'sparkles' },
+        { id: 'bg', label: 'خلفية وزجاج', icon: 'square' },
+      ],
+      image: [
+        { id: 'glass', label: 'إطار زجاجي', icon: 'frame' },
+        { id: 'shape', label: 'الشكل والحواف', icon: 'shapes' },
+        { id: 'transform', label: 'الحجم والتدوير', icon: 'sliders-horizontal' },
+      ],
+      resources: [
+        { id: 'social', label: 'التواصل الاجتماعي', icon: 'share-2' },
+        { id: 'editorial', label: 'عناصر عصرية', icon: 'sparkles' },
+        { id: 'external', label: 'استيراد وتخصيص', icon: 'folder-plus' },
+      ],
+    };
+
+    const items = map[activeStudioTab];
+    if (!items) return '';
+    const currentSub = activeStudioSubTab[activeStudioTab] || items[0].id;
+
+    return `
+      <div class="nb-tray-subtabs" role="tablist">
+        ${items
+          .map(
+            (st) => `
+              <button
+                type="button"
+                role="tab"
+                class="nb-subtab-btn ${currentSub === st.id ? 'is-active' : ''}"
+                data-nb-studio-subtab="${st.id}"
+                aria-selected="${currentSub === st.id ? 'true' : 'false'}"
+              >
+                ${iconHtml(st.icon, 'hp-icon hp-icon-sm')}
+                <span>${st.label}</span>
+              </button>
+            `
+          )
+          .join('')}
+      </div>
+    `;
   };
 
-  const renderTemplateControlsUI = () => {
-    const controlsHost = container.querySelector('[data-nb-tpl-controls]');
-    if (!controlsHost) return;
+  const renderStudioTrayBodyUI = () => {
+    const bodyEl = container.querySelector('[data-nb-tray-body]');
+    if (!bodyEl) return;
 
-    const tpl = getSelectedTemplate();
-    const fonts = getAvailableTemplateFonts();
-    const st = templateEditorState;
-    const isUserPinned = Boolean(tpl.userPinned);
+    const layer = getSelectedLayer();
+    let html = '';
 
-    let panelHtml = '';
+    // -------------------------------------------------------------------------
+    // تبويب 1: القوالب السحابية التشاركية (بلا أي قالب افتراضي إجباري)
+    // -------------------------------------------------------------------------
+    if (activeStudioTab === 'templates') {
+      const results = templateSearchIndex.search(templateQuery);
+      const hiddenCount = getUserHiddenTemplateIds().length;
 
-    if (templateStudioTab === 'text') {
-      panelHtml = `
-        <div class="nb-field">
-          <label class="nb-label" for="nb-tpl-headline">
-            ${iconHtml('type', 'hp-icon hp-icon-sm')}
-            <span>النص الظاهر على الصورة</span>
-          </label>
-          <textarea
-            id="nb-tpl-headline"
-            class="nb-textarea"
-            rows="2"
-            placeholder="اكتب نص الخبر الذي سيظهر على القالب..."
-          >${escapeHtml(st.headlineText)}</textarea>
-        </div>
-
-        <div class="nb-two-cols">
-          <div class="nb-field">
-            <label class="nb-label" for="nb-tpl-badge">شارة القالب (مثل: عاجل)</label>
-            <input
-              id="nb-tpl-badge"
-              type="text"
-              class="nb-input"
-              maxlength="40"
-              value="${escapeAttr(st.badgeText)}"
-              placeholder="عاجل / تصريح خاص"
-            >
-          </div>
-
-          <div class="nb-field">
-            <label class="nb-label" for="nb-tpl-sub">السطر الثانوي / المصدر</label>
-            <input
-              id="nb-tpl-sub"
-              type="text"
-              class="nb-input"
-              maxlength="90"
-              value="${escapeAttr(st.subtitleText)}"
-              placeholder="حجرية برس — خاص"
-            >
-          </div>
-        </div>
-
-        <div class="nb-chips-wrap">
-          <button type="button" class="nb-chip-btn" data-nb-tpl-toggle="showBadge">
-            ${st.showBadge ? 'إخفاء الشارة' : 'إظهار الشارة'}
+      html = `
+        <div class="nb-h-strip">
+          <button type="button" class="nb-chip-btn" data-nb-studio-act="new-blank-canvas">
+            ${iconHtml('file-plus-2', 'hp-icon hp-icon-sm')}
+            <span>مساحة فارغة</span>
           </button>
-          <button type="button" class="nb-chip-btn" data-nb-tpl-toggle="showBrandBar">
-            ${st.showBrandBar ? 'إخفاء شريط الهوية' : 'إظهار شريط الهوية'}
-          </button>
-          <button type="button" class="nb-chip-btn" data-nb-tpl-pin="${escapeAttr(tpl.id)}">
-            ${isUserPinned ? 'إلغاء تثبيت القالب عندي' : 'تثبيت هذا القالب عندي'}
-          </button>
-        </div>
-      `;
-    } else if (templateStudioTab === 'style') {
-      panelHtml = `
-        <div class="nb-two-cols">
-          <div class="nb-field">
-            <label class="nb-label" for="nb-tpl-font">نوع الخط العربي</label>
-            <select id="nb-tpl-font" class="nb-select">
-              ${fonts
-                .map(
-                  (f) =>
-                    `<option value="${escapeAttr(f.id)}" ${
-                      f.id === st.fontFamily ? 'selected' : ''
-                    }>${escapeHtml(f.label)}</option>`
-                )
-                .join('')}
-            </select>
-          </div>
-
-          <div class="nb-field">
-            <span class="nb-label">محاذاة النص</span>
-            <div class="nb-pop-row">
-              ${[
-                { id: 'right', icon: 'align-right', label: 'يمين' },
-                { id: 'center', icon: 'align-center', label: 'وسط' },
-                { id: 'left', icon: 'align-left', label: 'يسار' },
-              ]
-                .map(
-                  (a) => `
-                    <button
-                      type="button"
-                      class="nb-pop-btn ${st.textAlign === a.id ? 'is-active' : ''}"
-                      data-nb-tpl-align="${a.id}"
-                      style="flex:1;"
-                    >
-                      ${iconHtml(a.icon, 'hp-icon hp-icon-sm')}
-                    </button>
-                  `
-                )
-                .join('')}
-            </div>
-          </div>
-        </div>
-
-        <div class="nb-range-row">
-          <div class="nb-range-head">
-            <span>حجم خط العنوان</span>
-            <span data-nb-val="fontSize">${st.fontSize} px</span>
-          </div>
-          <input type="range" class="nb-range" data-nb-range="fontSize" min="28" max="90" value="${st.fontSize}">
-        </div>
-
-        <div class="nb-range-row">
-          <div class="nb-range-head">
-            <span>موضع النص عمودياً (أعلى / أسفل)</span>
-            <span data-nb-val="textYPercent">${st.textYPercent}%</span>
-          </div>
-          <input type="range" class="nb-range" data-nb-range="textYPercent" min="14" max="82" value="${st.textYPercent}">
-        </div>
-
-        <div class="nb-two-cols">
-          <div class="nb-field">
-            <span class="nb-label">لون النص</span>
-            <div class="nb-pop-swatches">
-              ${TEMPLATE_TEXT_SWATCHES.map(
-                (hex) => `
-                  <button
-                    type="button"
-                    class="nb-swatch"
-                    style="background:${hex};${
-                      st.textColor === hex ? 'border-color:var(--hp-crimson);transform:scale(1.1);' : ''
-                    }"
-                    data-nb-tpl-tcolor="${hex}"
-                  ></button>
-                `
-              ).join('')}
-            </div>
-          </div>
-
-          <div class="nb-field">
-            <span class="nb-label">اللون البارز والشارة</span>
-            <div class="nb-pop-swatches">
-              ${TEMPLATE_ACCENT_SWATCHES.map(
-                (hex) => `
-                  <button
-                    type="button"
-                    class="nb-swatch"
-                    style="background:${hex};${
-                      st.accentColor === hex ? 'border-color:var(--hp-ink);transform:scale(1.1);' : ''
-                    }"
-                    data-nb-tpl-acolor="${hex}"
-                  ></button>
-                `
-              ).join('')}
-            </div>
-          </div>
-        </div>
-      `;
-    } else {
-      panelHtml = `
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" style="flex:1;" data-nb-action="pick-tpl-photo">
+          <button type="button" class="nb-chip-btn" data-nb-studio-act="import-template-image">
             ${iconHtml('image-plus', 'hp-icon hp-icon-sm')}
-            <span>${templatePhotoSrc ? 'تغيير صورة الخلفية' : 'إضافة صورة داخل القالب'}</span>
+            <span>استيراد قالب كصورة</span>
+          </button>
+          <button type="button" class="nb-chip-btn is-active" data-nb-studio-act="publish-template">
+            ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
+            <span>نشر كقالب للفريق</span>
           </button>
           ${
-            templatePhotoSrc
+            hiddenCount > 0
               ? `
-                <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="clear-tpl-photo">
-                  ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
-                  <span>إزالة</span>
+                <button type="button" class="nb-chip-btn" data-nb-studio-act="restore-hidden-tpls">
+                  ${iconHtml('rotate-ccw', 'hp-icon hp-icon-sm')}
+                  <span>استعادة المخفية (${hiddenCount})</span>
                 </button>
               `
               : ''
           }
         </div>
 
-        <div class="nb-field">
-          <span class="nb-label">شكل إطار الصورة</span>
-          <div class="nb-chips-wrap">
+        <div class="nb-sheet-search-box">
+          <span class="nb-sheet-search-ico">${iconHtml('search', 'hp-icon hp-icon-sm')}</span>
+          <input
+            id="nb-studio-tpl-search"
+            type="search"
+            class="nb-sheet-search"
+            style="height:36px;font-size:0.82rem;"
+            value="${escapeAttr(templateQuery)}"
+            placeholder="ابحث باسم القالب أو التصنيف..."
+            autocomplete="off"
+          >
+        </div>
+
+        ${
+          !templatesLoaded
+            ? '<div style="text-align:center;padding:12px;font-size:0.78rem;color:var(--hp-ink-muted);">جارٍ تحميل القوالب السحابية...</div>'
+            : results.length === 0
+            ? `
+              <div class="nb-tpl-empty" style="padding:14px;">
+                <span>${
+                  templateQuery
+                    ? `لا توجد قوالب مطابقة لعبارة «${escapeHtml(templateQuery)}».`
+                    : 'لا توجد قوالب محفوظة بعد. ابدأ بمساحة فارغة أو استورد صورة ثم انشرها كقالب للفريق.'
+                }</span>
+              </div>
+            `
+            : `
+              <div class="nb-tpl-grid">
+                ${results
+                  .map((tpl) => {
+                    const isCurrent = tpl.id === activeTemplateId;
+                    const gradA = tpl.thumbGradient?.[0] || '#e11d48';
+                    const gradB = tpl.thumbGradient?.[1] || '#4c0519';
+                    const thumbSrc = tpl.thumbImageUrl || tpl.imageUrl || '';
+                    const isPinned = Boolean(tpl.userPinned || tpl.adminPinned);
+                    const delTitle = tpl.canDeletePermanently
+                      ? 'حذف القالب نهائياً'
+                      : 'إخفاء القالب من قائمتي فقط';
+                    return `
+                      <div class="nb-tpl-tile ${isCurrent ? 'is-active' : ''}">
+                        <button
+                          type="button"
+                          class="nb-tpl-tile-thumb"
+                          data-nb-apply-tpl="${escapeAttr(tpl.id)}"
+                          style="${
+                            thumbSrc
+                              ? ''
+                              : `background:linear-gradient(145deg,${escapeAttr(gradA)},${escapeAttr(gradB)});`
+                          }"
+                        >
+                          ${
+                            thumbSrc
+                              ? `<img src="${escapeAttr(thumbSrc)}" alt="${escapeAttr(tpl.name)}" loading="lazy">`
+                              : `<span style="color:#ffffff;font-weight:800;font-size:0.78rem;padding:8px;">${escapeHtml(tpl.name)}</span>`
+                          }
+                          <span class="nb-tpl-tile-tag">${escapeHtml(
+                            tpl.templateMode === 'scene' ? 'قالب طبقات' : tpl.category || 'صورة'
+                          )}</span>
+                        </button>
+                        <div class="nb-tpl-tile-foot">
+                          <div class="nb-tpl-tile-name">${escapeHtml(tpl.name)}</div>
+                          <div class="nb-tpl-tile-meta">
+                            <span class="nb-tpl-tile-author">${escapeHtml(
+                              tpl.createdByName || ORG_INFO.defaultAuthorName
+                            )}</span>
+                            <div style="display:flex;gap:3px;">
+                              <button
+                                type="button"
+                                class="nb-layer-btn ${isPinned ? 'is-locked' : ''}"
+                                style="width:26px;height:26px;"
+                                data-nb-pin-tpl="${escapeAttr(tpl.id)}"
+                                title="${isPinned ? 'إلغاء التثبيت' : 'تثبيت عندي'}"
+                              >${iconHtml('pin', 'hp-icon hp-icon-sm')}</button>
+                              <button
+                                type="button"
+                                class="nb-layer-btn is-danger"
+                                style="width:26px;height:26px;"
+                                data-nb-remove-tpl="${escapeAttr(tpl.id)}"
+                                title="${escapeAttr(delTitle)}"
+                              >${iconHtml(tpl.canDeletePermanently ? 'trash-2' : 'eye-off', 'hp-icon hp-icon-sm')}</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            `
+        }
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // تبويب 2: الخلفية (شفافة / لون / تدرج عصري / صورة خلفية خلف القالب المفرغ / المقاس)
+    // -------------------------------------------------------------------------
+    else if (activeStudioTab === 'bg') {
+      const sub = activeStudioSubTab.bg || 'gradient';
+      const bg = studioScene.background;
+
+      if (sub === 'gradient') {
+        html = `
+          <div class="nb-h-strip">
+            <button type="button" class="nb-chip-btn ${bg.mode === 'transparent' ? 'is-active' : ''}" data-nb-bg-mode="transparent">مفرغ (PNG)</button>
+            <button type="button" class="nb-chip-btn ${bg.mode === 'solid' ? 'is-active' : ''}" data-nb-bg-mode="solid">لون ثابت</button>
+            <button type="button" class="nb-chip-btn ${bg.mode === 'gradient' ? 'is-active' : ''}" data-nb-bg-mode="gradient">تدرج عصري</button>
+            <input type="color" class="nb-color-input" data-nb-bg-color="colorStart" value="${escapeAttr(bg.colorStart || '#ffffff')}" title="اللون الأول">
+            ${
+              bg.mode === 'gradient'
+                ? `<input type="color" class="nb-color-input" data-nb-bg-color="colorEnd" value="${escapeAttr(bg.colorEnd || '#ffe4e6')}" title="اللون الثاني">`
+                : ''
+            }
+          </div>
+
+          <div class="nb-h-strip">
+            ${MODERN_GRADIENT_PRESETS.map(
+              (g) => `
+                <button
+                  type="button"
+                  class="nb-grad-chip"
+                  data-nb-grad-preset="${escapeAttr(g.id)}"
+                  title="${escapeAttr(g.label)}"
+                  style="background:linear-gradient(${g.angle}deg,${g.start},${g.end});"
+                ></button>
+              `
+            ).join('')}
+          </div>
+
+          ${
+            bg.mode === 'gradient'
+              ? `
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">زاوية التدرج</span>
+                  <input type="range" class="nb-range" data-nb-bg-range="angle" min="0" max="360" value="${Number(bg.angle ?? 145)}">
+                  <span class="nb-slider-val" data-nb-sval="bg-angle">${Number(bg.angle ?? 145)}°</span>
+                </div>
+              `
+              : ''
+          }
+        `;
+      } else if (sub === 'photo') {
+        html = `
+          <div class="nb-h-strip">
+            <button type="button" class="nb-chip-btn is-active" data-nb-studio-act="pick-bg-photo">
+              ${iconHtml('image-plus', 'hp-icon hp-icon-sm')}
+              <span>${bg.imageUrl ? 'تغيير صورة الخلفية' : 'استيراد صورة خلفية (خلف القالب)'}</span>
+            </button>
+            ${
+              bg.imageUrl
+                ? `
+                  <button type="button" class="nb-chip-btn" data-nb-studio-act="clear-bg-photo">
+                    ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
+                    <span>إزالة الخلفية</span>
+                  </button>
+                `
+                : ''
+            }
+          </div>
+          ${
+            bg.imageUrl
+              ? `
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">التكبير</span>
+                  <input type="range" class="nb-range" data-nb-bg-range="imageScale" min="60" max="240" value="${Number(bg.imageScale ?? 100)}">
+                  <span class="nb-slider-val" data-nb-sval="bg-imageScale">${Number(bg.imageScale ?? 100)}%</span>
+                </div>
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">إزاحة أفقية</span>
+                  <input type="range" class="nb-range" data-nb-bg-range="imageOffsetX" min="-70" max="70" value="${Number(bg.imageOffsetX ?? 0)}">
+                  <span class="nb-slider-val" data-nb-sval="bg-imageOffsetX">${Number(bg.imageOffsetX ?? 0)}</span>
+                </div>
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">إزاحة عمودية</span>
+                  <input type="range" class="nb-range" data-nb-bg-range="imageOffsetY" min="-70" max="70" value="${Number(bg.imageOffsetY ?? 0)}">
+                  <span class="nb-slider-val" data-nb-sval="bg-imageOffsetY">${Number(bg.imageOffsetY ?? 0)}</span>
+                </div>
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">تمويه الخلفية</span>
+                  <input type="range" class="nb-range" data-nb-bg-range="imageBlur" min="0" max="20" value="${Number(bg.imageBlur ?? 0)}">
+                  <span class="nb-slider-val" data-nb-sval="bg-imageBlur">${Number(bg.imageBlur ?? 0)}px</span>
+                </div>
+              `
+              : '<div style="font-size:0.76rem;color:var(--hp-ink-muted);">تظهر صورة الخلفية تلقائياً خلف أي قالب PNG مفرغ أو صور تراكبية تضيفها.</div>'
+          }
+        `;
+      } else if (sub === 'overlay') {
+        html = `
+          <div class="nb-h-strip">
             ${[
-              { id: 'full', label: 'ملء التصميم' },
-              { id: 'top-card', label: 'بطاقة علوية' },
-              { id: 'framed', label: 'إطار منحني' },
-              { id: 'circle', label: 'دائري للشخصيات' },
-              { id: 'none', label: 'نص بدون صورة' },
+              { id: 'none', label: 'بدون تعتيم' },
+              { id: 'bottom', label: 'تدرج سفلي' },
+              { id: 'top-bottom', label: 'علوي وسفلي' },
+              { id: 'full', label: 'تعتيم كامل' },
             ]
               .map(
-                (fr) => `
-                  <button
-                    type="button"
-                    class="nb-pop-btn ${st.photoFrame === fr.id ? 'is-active' : ''}"
-                    data-nb-tpl-frame="${fr.id}"
-                    style="height:34px;font-size:0.75rem;"
-                  >
-                    ${escapeHtml(fr.label)}
+                (ov) => `
+                  <button type="button" class="nb-chip-btn ${bg.overlayStyle === ov.id ? 'is-active' : ''}" data-nb-bg-ovstyle="${ov.id}">${ov.label}</button>
+                `
+              )
+              .join('')}
+            <input type="color" class="nb-color-input" data-nb-bg-color="overlayColor" value="${escapeAttr(bg.overlayColor || '#120810')}" title="لون التعتيم">
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">قوة التعتيم</span>
+            <input type="range" class="nb-range" data-nb-bg-range="overlayOpacity" min="0" max="95" value="${Number(bg.overlayOpacity ?? 0)}">
+            <span class="nb-slider-val" data-nb-sval="bg-overlayOpacity">${Number(bg.overlayOpacity ?? 0)}%</span>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="nb-h-strip">
+            ${STUDIO_SIZE_PRESETS.map(
+              (sz) => `
+                <button
+                  type="button"
+                  class="nb-tool-tile ${studioScene.width === sz.width && studioScene.height === sz.height ? 'is-active' : ''}"
+                  data-nb-canvas-size="${sz.width}x${sz.height}"
+                >
+                  ${iconHtml('maximize-2', 'hp-icon hp-icon-sm')}
+                  <span>${escapeHtml(sz.label)}</span>
+                </button>
+              `
+            ).join('')}
+          </div>
+        `;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // تبويب 3: النصوص الحرة المتعددة + ذاكرة الخط الذكية + التقويس والزجاج
+    // -------------------------------------------------------------------------
+    else if (activeStudioTab === 'text') {
+      const sub = activeStudioSubTab.text || 'content';
+      const isTextSel = layer && layer.type === 'text';
+
+      const quickAddRow = `
+        <div class="nb-h-strip">
+          <button type="button" class="nb-chip-btn is-active" data-nb-studio-act="add-text">
+            ${iconHtml('plus', 'hp-icon hp-icon-sm')}
+            <span>إضافة نص حر</span>
+          </button>
+          ${
+            form.title.trim()
+              ? `
+                <button type="button" class="nb-chip-btn" data-nb-studio-act="add-title-text">
+                  ${iconHtml('file-text', 'hp-icon hp-icon-sm')}
+                  <span>سحب عنوان الخبر</span>
+                </button>
+              `
+              : ''
+          }
+          ${
+            isTextSel && !layer.locked
+              ? `
+                <button type="button" class="nb-chip-btn" data-nb-studio-act="edit-text">
+                  ${iconHtml('pencil', 'hp-icon hp-icon-sm')}
+                  <span>تعديل النص</span>
+                </button>
+              `
+              : ''
+          }
+        </div>
+      `;
+
+      if (!isTextSel) {
+        html = `
+          ${quickAddRow}
+          <div style="font-size:0.76rem;color:var(--hp-ink-muted);">
+            لا يوجد نص افتراضي مفروض؛ اضغط «إضافة نص حر» لإنشاء العدد الذي تريده من النصوص وتحريكها بحرية.
+          </div>
+        `;
+      } else if (layer.locked) {
+        html = `
+          ${quickAddRow}
+          <div style="font-size:0.78rem;color:#b45309;font-weight:700;">
+            طبقة النص المحددة مقفلة حالياً؛ افتح قفلها من الشريط العلوي للوحة لتعديلها.
+          </div>
+        `;
+      } else if (sub === 'content') {
+        html = `
+          ${quickAddRow}
+          <div class="nb-h-strip">
+            ${[
+              { id: 'right', icon: 'align-right', label: 'يمين' },
+              { id: 'center', icon: 'align-center', label: 'وسط' },
+              { id: 'left', icon: 'align-left', label: 'يسار' },
+            ]
+              .map(
+                (a) => `
+                  <button type="button" class="nb-pop-btn ${layer.align === a.id ? 'is-active' : ''}" data-nb-layer-prop="align:${a.id}">
+                    ${iconHtml(a.icon, 'hp-icon hp-icon-sm')}
+                    <span>${a.label}</span>
                   </button>
                 `
               )
               .join('')}
           </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">عرض السطر</span>
+            <input type="range" class="nb-range" data-nb-layer-range="maxWidthPct" min="24" max="96" value="${Number(layer.maxWidthPct ?? 84)}">
+            <span class="nb-slider-val" data-nb-sval="maxWidthPct">${Number(layer.maxWidthPct ?? 84)}%</span>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">تباعد الأسطر</span>
+            <input type="range" class="nb-range" data-nb-layer-range="lineHeight" min="100" max="210" value="${Math.round((Number(layer.lineHeight) || 1.38) * 100)}">
+            <span class="nb-slider-val" data-nb-sval="lineHeight">${(Number(layer.lineHeight) || 1.38).toFixed(2)}</span>
+          </div>
+        `;
+      } else if (sub === 'font') {
+        const fonts = getAvailableTemplateFonts();
+        const curFont = fonts.find((f) => f.id === layer.fontFamily) || fonts[0];
+        html = `
+          <div class="nb-h-strip">
+            <button type="button" class="nb-picker-trigger" style="min-height:38px;padding:5px 10px;flex:1;" data-nb-studio-act="pick-font">
+              <span class="nb-picker-main">
+                <span class="nb-picker-val" style="font-size:0.82rem;font-family:${escapeAttr(curFont?.family || 'inherit')};">${escapeHtml(curFont?.label || layer.fontFamily)}</span>
+              </span>
+              ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
+            </button>
+            <button type="button" class="nb-pop-btn ${layer.fontWeight === '800' ? 'is-active' : ''}" data-nb-layer-toggle="bold" title="غامق">${iconHtml('bold', 'hp-icon hp-icon-sm')}</button>
+            <button type="button" class="nb-pop-btn ${layer.italic ? 'is-active' : ''}" data-nb-layer-toggle="italic" title="مائل">${iconHtml('italic', 'hp-icon hp-icon-sm')}</button>
+            <button type="button" class="nb-pop-btn ${layer.underline ? 'is-active' : ''}" data-nb-layer-toggle="underline" title="تسطير">${iconHtml('underline', 'hp-icon hp-icon-sm')}</button>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">حجم الخط</span>
+            <input type="range" class="nb-range" data-nb-layer-range="fontSize" min="16" max="200" value="${Number(layer.fontSize ?? 56)}">
+            <span class="nb-slider-val" data-nb-sval="fontSize">${Number(layer.fontSize ?? 56)}px</span>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">الشفافية</span>
+            <input type="range" class="nb-range" data-nb-layer-range="opacity" min="10" max="100" value="${Number(layer.opacity ?? 100)}">
+            <span class="nb-slider-val" data-nb-sval="opacity">${Number(layer.opacity ?? 100)}%</span>
+          </div>
+        `;
+      } else if (sub === 'style') {
+        html = `
+          <div class="nb-h-strip">
+            ${STUDIO_SWATCHES.map(
+              (hex) => `
+                <button type="button" class="nb-swatch ${layer.color === hex ? 'is-active' : ''}" style="background:${hex};" data-nb-layer-prop="color:${hex}"></button>
+              `
+            ).join('')}
+            <input type="color" class="nb-color-input" data-nb-layer-color="color" value="${escapeAttr(layer.color || '#ffffff')}" title="لون مخصّص">
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">التقويس</span>
+            <input type="range" class="nb-range" data-nb-layer-range="curve" min="-90" max="90" value="${Number(layer.curve ?? 0)}">
+            <span class="nb-slider-val" data-nb-sval="curve">${Number(layer.curve ?? 0)}</span>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">التدوير</span>
+            <input type="range" class="nb-range" data-nb-layer-range="rotation" min="-180" max="180" value="${Number(layer.rotation ?? 0)}">
+            <span class="nb-slider-val" data-nb-sval="rotation">${Number(layer.rotation ?? 0)}°</span>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">الحد والظل</span>
+            <input type="range" class="nb-range" data-nb-layer-range="strokeWidth" min="0" max="12" value="${Number(layer.strokeWidth ?? 0)}" title="سمك الحد">
+            <span class="nb-slider-val" data-nb-sval="strokeWidth">${Number(layer.strokeWidth ?? 0)}px</span>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="nb-h-strip">
+            <button type="button" class="nb-chip-btn ${layer.bgMode === 'none' ? 'is-active' : ''}" data-nb-layer-prop="bgMode:none">بدون خلفية</button>
+            <button type="button" class="nb-chip-btn ${layer.bgMode === 'glass' ? 'is-active' : ''}" data-nb-layer-prop="bgMode:glass">خلفية زجاجية</button>
+            <button type="button" class="nb-chip-btn ${layer.bgMode === 'solid' ? 'is-active' : ''}" data-nb-layer-prop="bgMode:solid">لون صلب</button>
+            ${
+              layer.bgMode === 'solid'
+                ? `<input type="color" class="nb-color-input" data-nb-layer-color="bgColor" value="${escapeAttr(layer.bgColor || '#e11d48')}" title="لون الخلفية">`
+                : ''
+            }
+          </div>
+          ${
+            layer.bgMode === 'glass'
+              ? `
+                <div class="nb-h-strip">
+                  ${GLASS_FRAME_TINTS.map(
+                    (gt) => `
+                      <button type="button" class="nb-chip-btn ${layer.glassTint === gt.id ? 'is-active' : ''}" data-nb-layer-prop="glassTint:${gt.id}">${escapeHtml(gt.label)}</button>
+                    `
+                  ).join('')}
+                </div>
+              `
+              : ''
+          }
+          ${
+            layer.bgMode !== 'none'
+              ? `
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">انحناء الخلفية</span>
+                  <input type="range" class="nb-range" data-nb-layer-range="bgRadius" min="0" max="48" value="${Number(layer.bgRadius ?? 18)}">
+                  <span class="nb-slider-val" data-nb-sval="bgRadius">${Number(layer.bgRadius ?? 18)}px</span>
+                </div>
+              `
+              : ''
+          }
+        `;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // تبويب 4: الصور التراكبية + الإطار الزجاجي الشفاف + الأشكال الهندسية والحواف
+    // -------------------------------------------------------------------------
+    else if (activeStudioTab === 'image') {
+      const sub = activeStudioSubTab.image || 'glass';
+      const isImgSel = layer && layer.type === 'image';
+
+      const imgQuickRow = `
+        <div class="nb-h-strip">
+          <button type="button" class="nb-chip-btn is-active" data-nb-studio-act="add-overlay-image">
+            ${iconHtml('image-plus', 'hp-icon hp-icon-sm')}
+            <span>صورة تراكبية</span>
+          </button>
+          <button type="button" class="nb-chip-btn" data-nb-studio-act="import-template-image">
+            ${iconHtml('layers', 'hp-icon hp-icon-sm')}
+            <span>قالب كصورة</span>
+          </button>
+          <button type="button" class="nb-chip-btn" data-nb-studio-act="upload-cover-direct">
+            ${iconHtml('upload', 'hp-icon hp-icon-sm')}
+            <span>رفع غلاف مباشر</span>
+          </button>
+        </div>
+      `;
+
+      if (!isImgSel) {
+        html = `
+          ${imgQuickRow}
+          <div style="font-size:0.76rem;color:var(--hp-ink-muted);">
+            أضف صورة تراكبية أو حدّد صورة على اللوحة للتحكم بإطارها الزجاجي الشفاف وانحناء حوافها وشكلها الهندسي.
+          </div>
+        `;
+      } else if (layer.locked) {
+        html = `
+          ${imgQuickRow}
+          <div style="font-size:0.78rem;color:#b45309;font-weight:700;">
+            هذه الصورة مقفلة حالياً؛ افتح قفلها من الشريط العلوي للوحة لتعديل خصائصها.
+          </div>
+        `;
+      } else if (sub === 'glass') {
+        const gf = layer.glassFrame || {};
+        html = `
+          <div class="nb-h-strip">
+            <button type="button" class="nb-chip-btn ${gf.enabled ? 'is-active' : ''}" data-nb-studio-act="toggle-glass-frame">
+              ${iconHtml('frame', 'hp-icon hp-icon-sm')}
+              <span>${gf.enabled ? 'الإطار الزجاجي: مفعّل' : 'تفعيل الإطار الزجاجي'}</span>
+            </button>
+            ${
+              gf.enabled
+                ? GLASS_FRAME_TINTS.map(
+                    (gt) => `
+                      <button type="button" class="nb-chip-btn ${gf.tint === gt.id ? 'is-active' : ''}" data-nb-glass-prop="tint:${gt.id}">${escapeHtml(gt.label)}</button>
+                    `
+                  ).join('')
+                : ''
+            }
+          </div>
+          ${
+            gf.enabled
+              ? `
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">سمك الإطار</span>
+                  <input type="range" class="nb-range" data-nb-glass-range="padding" min="4" max="42" value="${Number(gf.padding ?? 16)}">
+                  <span class="nb-slider-val" data-nb-sval="gf-padding">${Number(gf.padding ?? 16)}px</span>
+                </div>
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">شفافية الزجاج</span>
+                  <input type="range" class="nb-range" data-nb-glass-range="opacity" min="15" max="100" value="${Number(gf.opacity ?? 82)}">
+                  <span class="nb-slider-val" data-nb-sval="gf-opacity">${Number(gf.opacity ?? 82)}%</span>
+                </div>
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">ضبابية الزجاج</span>
+                  <input type="range" class="nb-range" data-nb-glass-range="blur" min="0" max="26" value="${Number(gf.blur ?? 14)}">
+                  <span class="nb-slider-val" data-nb-sval="gf-blur">${Number(gf.blur ?? 14)}px</span>
+                </div>
+              `
+              : `${imgQuickRow}`
+          }
+        `;
+      } else if (sub === 'shape') {
+        html = `
+          <div class="nb-h-strip">
+            ${OVERLAY_MASK_SHAPES.map(
+              (m) => `
+                <button type="button" class="nb-chip-btn ${layer.maskShape === m.id ? 'is-active' : ''}" data-nb-layer-prop="maskShape:${m.id}">
+                  ${iconHtml(m.icon, 'hp-icon hp-icon-sm')}
+                  <span>${escapeHtml(m.label)}</span>
+                </button>
+              `
+            ).join('')}
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">انحناء الحواف</span>
+            <input type="range" class="nb-range" data-nb-layer-range="borderRadius" min="0" max="50" value="${Number(layer.borderRadius ?? 8)}">
+            <span class="nb-slider-val" data-nb-sval="borderRadius">${Number(layer.borderRadius ?? 8)}%</span>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">حد خارجي</span>
+            <input type="range" class="nb-range" data-nb-layer-range="borderWidth" min="0" max="22" value="${Number(layer.borderWidth ?? 0)}">
+            <span class="nb-slider-val" data-nb-sval="borderWidth">${Number(layer.borderWidth ?? 0)}px</span>
+            <input type="color" class="nb-color-input" style="width:26px;height:26px;" data-nb-layer-color="borderColor" value="${escapeAttr(layer.borderColor || '#ffffff')}" title="لون الحد">
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">الظل</span>
+            <input type="range" class="nb-range" data-nb-layer-range="shadowBlur" min="0" max="54" value="${Number(layer.shadowBlur ?? 18)}">
+            <span class="nb-slider-val" data-nb-sval="shadowBlur">${Number(layer.shadowBlur ?? 18)}px</span>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="nb-h-strip">
+            <button type="button" class="nb-chip-btn ${layer.fitMode === 'cover' ? 'is-active' : ''}" data-nb-layer-prop="fitMode:cover">ملء الإطار</button>
+            <button type="button" class="nb-chip-btn ${layer.fitMode === 'contain' ? 'is-active' : ''}" data-nb-layer-prop="fitMode:contain">احتواء كامل</button>
+            <button type="button" class="nb-chip-btn ${layer.flipX ? 'is-active' : ''}" data-nb-layer-toggle="flipX">قلب أفقي</button>
+            <button type="button" class="nb-chip-btn ${layer.flipY ? 'is-active' : ''}" data-nb-layer-toggle="flipY">قلب عمودي</button>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">الحجم</span>
+            <input type="range" class="nb-range" data-nb-layer-range="widthPct" min="10" max="135" value="${Number(layer.widthPct ?? 56)}">
+            <span class="nb-slider-val" data-nb-sval="widthPct">${Number(layer.widthPct ?? 56)}%</span>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">التدوير</span>
+            <input type="range" class="nb-range" data-nb-layer-range="rotation" min="-180" max="180" value="${Number(layer.rotation ?? 0)}">
+            <span class="nb-slider-val" data-nb-sval="rotation">${Number(layer.rotation ?? 0)}°</span>
+          </div>
+          <div class="nb-slider-row">
+            <span class="nb-slider-label">الشفافية</span>
+            <input type="range" class="nb-range" data-nb-layer-range="opacity" min="10" max="100" value="${Number(layer.opacity ?? 100)}">
+            <span class="nb-slider-val" data-nb-sval="opacity">${Number(layer.opacity ?? 100)}%</span>
+          </div>
+        `;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // تبويب 5: الموارد المتجهة العصرية (أيقونات التواصل الاجتماعي + عناصر + استيراد خارجي)
+    // -------------------------------------------------------------------------
+    else if (activeStudioTab === 'resources') {
+      const sub = activeStudioSubTab.resources || 'social';
+      const isVecSel = layer && layer.type === 'vector' && !layer.locked;
+
+      if (sub === 'social' || sub === 'editorial') {
+        const pack = MODERN_VECTOR_PACK.filter((v) => v.group === sub);
+        html = `
+          <div class="nb-h-strip">
+            ${pack
+              .map(
+                (v) => `
+                  <button
+                    type="button"
+                    class="nb-resource-btn"
+                    data-nb-add-vector="${escapeAttr(v.id)}"
+                    title="${escapeAttr(v.label)}"
+                  >
+                    ${buildVectorPreviewSvg(v, v.defaultBg && v.defaultBg !== 'none' ? v.defaultBg : v.defaultColor)}
+                    <span>${escapeHtml(v.label)}</span>
+                  </button>
+                `
+              )
+              .join('')}
+          </div>
+          ${
+            isVecSel
+              ? `
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">حجم العنصر</span>
+                  <input type="range" class="nb-range" data-nb-layer-range="sizePct" min="4" max="80" value="${Number(layer.sizePct ?? 12)}">
+                  <span class="nb-slider-val" data-nb-sval="sizePct">${Number(layer.sizePct ?? 12)}%</span>
+                </div>
+                <div class="nb-h-strip">
+                  <button type="button" class="nb-chip-btn ${layer.badgeStyle === 'none' ? 'is-active' : ''}" data-nb-layer-prop="badgeStyle:none">بدون خلفية</button>
+                  <button type="button" class="nb-chip-btn ${layer.badgeStyle === 'glass-circle' ? 'is-active' : ''}" data-nb-layer-prop="badgeStyle:glass-circle">زجاجي دائري</button>
+                  <button type="button" class="nb-chip-btn ${layer.badgeStyle === 'glass-rounded' ? 'is-active' : ''}" data-nb-layer-prop="badgeStyle:glass-rounded">زجاجي مربع</button>
+                  <button type="button" class="nb-chip-btn ${layer.badgeStyle === 'solid-circle' ? 'is-active' : ''}" data-nb-layer-prop="badgeStyle:solid-circle">ملوّن دائري</button>
+                  <input type="color" class="nb-color-input" data-nb-layer-color="color" value="${escapeAttr(layer.color || '#ffffff')}" title="لون الأيقونة">
+                  <input type="color" class="nb-color-input" data-nb-layer-color="badgeColor" value="${escapeAttr(layer.badgeColor || '#e11d48')}" title="لون الخلفية">
+                </div>
+              `
+              : '<div style="font-size:0.74rem;color:var(--hp-ink-muted);">اضغط على أي أيقونة لإضافتها للوحة وتخصيص لونها وخلفيتها الزجاجية.</div>'
+          }
+        `;
+      } else {
+        html = `
+          <div class="nb-h-strip">
+            <button type="button" class="nb-chip-btn is-active" data-nb-studio-act="add-overlay-image">
+              ${iconHtml('folder-plus', 'hp-icon hp-icon-sm')}
+              <span>استيراد ملصق أو أيقونة PNG/SVG من جهازك</span>
+            </button>
+          </div>
+          ${
+            isVecSel
+              ? `
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">التدوير</span>
+                  <input type="range" class="nb-range" data-nb-layer-range="rotation" min="-180" max="180" value="${Number(layer.rotation ?? 0)}">
+                  <span class="nb-slider-val" data-nb-sval="rotation">${Number(layer.rotation ?? 0)}°</span>
+                </div>
+                <div class="nb-slider-row">
+                  <span class="nb-slider-label">الشفافية</span>
+                  <input type="range" class="nb-range" data-nb-layer-range="opacity" min="10" max="100" value="${Number(layer.opacity ?? 100)}">
+                  <span class="nb-slider-val" data-nb-sval="opacity">${Number(layer.opacity ?? 100)}%</span>
+                </div>
+              `
+              : '<div style="font-size:0.74rem;color:var(--hp-ink-muted);">يمكنك استيراد أي شعار أو أيقونة أو ملصق شفاف من هاتفك وإدارته كطبقة مستقلة.</div>'
+          }
+        `;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // تبويب 6: لوحة الطبقات (الترتيب + القفل + الإخفاء + الحذف)
+    // -------------------------------------------------------------------------
+    else if (activeStudioTab === 'layers') {
+      const reversed = [...studioScene.layers].reverse();
+      html = `
+        <div class="nb-h-strip">
+          <button type="button" class="nb-chip-btn is-active" data-nb-studio-act="add-text">
+            ${iconHtml('type', 'hp-icon hp-icon-sm')}
+            <span>+ نص</span>
+          </button>
+          <button type="button" class="nb-chip-btn" data-nb-studio-act="add-overlay-image">
+            ${iconHtml('image-plus', 'hp-icon hp-icon-sm')}
+            <span>+ صورة</span>
+          </button>
+          <button type="button" class="nb-chip-btn" data-nb-studio-act="publish-template">
+            ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
+            <span>نشر كقالب</span>
+          </button>
         </div>
 
-        <div class="nb-range-row">
-          <div class="nb-range-head">
-            <span>حجم وتكبير الصورة</span>
-            <span data-nb-val="photoScale">${st.photoScale}%</span>
-          </div>
-          <input type="range" class="nb-range" data-nb-range="photoScale" min="80" max="220" value="${st.photoScale}">
-        </div>
+        ${
+          reversed.length === 0
+            ? '<div style="font-size:0.78rem;color:var(--hp-ink-muted);padding:10px 4px;">لا توجد طبقات فوق الخلفية بعد.</div>'
+            : `
+              <div class="nb-layers-list">
+                ${reversed
+                  .map((l) => {
+                    const isSel = l.id === selectedLayerId;
+                    const typeLabel =
+                      l.type === 'text'
+                        ? 'طبقة نص'
+                        : l.type === 'vector'
+                        ? 'أيقونة متجهة'
+                        : l.isTemplateImage
+                        ? 'قالب صورة'
+                        : 'صورة تراكبية';
+                    const thumbInner =
+                      l.type === 'image' && l.src
+                        ? `<img src="${escapeAttr(l.src)}" alt="">`
+                        : l.type === 'vector'
+                        ? buildVectorPreviewSvg(getVectorSpecById(l.vectorId), 'currentColor')
+                        : iconHtml('type', 'hp-icon hp-icon-sm');
 
-        <div class="nb-two-cols">
-          <div class="nb-range-row">
-            <div class="nb-range-head">
-              <span>إزاحة أفقية</span>
-              <span data-nb-val="photoOffsetX">${st.photoOffsetX}</span>
-            </div>
-            <input type="range" class="nb-range" data-nb-range="photoOffsetX" min="-60" max="60" value="${st.photoOffsetX}">
-          </div>
-
-          <div class="nb-range-row">
-            <div class="nb-range-head">
-              <span>إزاحة عمودية</span>
-              <span data-nb-val="photoOffsetY">${st.photoOffsetY}</span>
-            </div>
-            <input type="range" class="nb-range" data-nb-range="photoOffsetY" min="-60" max="60" value="${st.photoOffsetY}">
-          </div>
-        </div>
-
-        <div class="nb-range-row">
-          <div class="nb-range-head">
-            <span>تعتيم الخلفية لوضوح النص</span>
-            <span data-nb-val="overlayOpacity">${st.overlayOpacity}%</span>
-          </div>
-          <input type="range" class="nb-range" data-nb-range="overlayOpacity" min="0" max="95" value="${st.overlayOpacity}">
-        </div>
+                    return `
+                      <div
+                        class="nb-layer-row ${isSel ? 'is-selected' : ''} ${l.locked ? 'is-locked' : ''} ${
+                          l.visible === false ? 'is-hidden' : ''
+                        }"
+                        data-nb-layer-select="${escapeAttr(l.id)}"
+                      >
+                        <span class="nb-layer-thumb">${thumbInner}</span>
+                        <div class="nb-layer-meta">
+                          <span class="nb-layer-name">${escapeHtml(l.name || typeLabel)}</span>
+                          <span class="nb-layer-sub">${typeLabel}${l.locked ? ' • مقفلة' : ''}</span>
+                        </div>
+                        <div class="nb-layer-actions">
+                          <button type="button" class="nb-layer-btn" data-nb-layer-up="${escapeAttr(l.id)}" title="للأمام">${iconHtml('chevron-up', 'hp-icon hp-icon-sm')}</button>
+                          <button type="button" class="nb-layer-btn" data-nb-layer-down="${escapeAttr(l.id)}" title="للخلف">${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}</button>
+                          <button type="button" class="nb-layer-btn ${l.locked ? 'is-locked' : ''}" data-nb-layer-lock="${escapeAttr(l.id)}" title="${l.locked ? 'فتح القفل' : 'قفل الطبقة'}">${iconHtml(l.locked ? 'lock' : 'unlock', 'hp-icon hp-icon-sm')}</button>
+                          <button type="button" class="nb-layer-btn" data-nb-layer-vis="${escapeAttr(l.id)}" title="${l.visible === false ? 'إظهار' : 'إخفاء'}">${iconHtml(l.visible === false ? 'eye-off' : 'eye', 'hp-icon hp-icon-sm')}</button>
+                          <button type="button" class="nb-layer-btn is-danger" data-nb-layer-del="${escapeAttr(l.id)}" title="حذف">${iconHtml('trash-2', 'hp-icon hp-icon-sm')}</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            `
+        }
       `;
     }
 
-    controlsHost.innerHTML = panelHtml;
-    renderIcons(controlsHost);
+    bodyEl.innerHTML = html;
+    renderIcons(bodyEl);
   };
 
-  const renderDirectUploadAreaUI = (busyText = '') => {
-    const host = container.querySelector('[data-nb-direct-upload-host]');
-    if (!host) return;
-
-    if (isUploadingCover) {
-      host.innerHTML = `
-        <div class="nb-upload-drop" style="pointer-events:none;opacity:0.85;">
-          <span class="hp-spinner" aria-hidden="true"></span>
-          <strong style="font-size:0.9rem;">${escapeHtml(busyText || 'جارٍ رفع الصورة...')}</strong>
-          <span style="font-size:0.76rem;color:var(--hp-ink-muted);">ضغط ذكي WebP + منع التكرار تلقائياً</span>
-        </div>
-      `;
-      return;
-    }
-
-    if (form.coverImageUrl) {
-      host.innerHTML = `
-        <div class="nb-cover-ready">
-          <img src="${escapeAttr(form.coverImageUrl)}" alt="الصورة البارزة للخبر">
-          <div class="nb-cover-ready-foot">
-            <span>${escapeHtml(form.coverImageMetaText || 'صورة جاهزة للنشر')}</span>
-            <div style="display:flex;gap:6px;">
-              <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-nb-action="pick-cover">
-                ${iconHtml('refresh-cw', 'hp-icon hp-icon-sm')}
-                <span>تغيير</span>
-              </button>
-              <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="remove-cover" aria-label="حذف الصورة">
-                ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="nb-field">
-          <label class="nb-label" for="nb-cover-caption">وصف الصورة (اختياري)</label>
-          <input
-            id="nb-cover-caption"
-            type="text"
-            class="nb-input"
-            maxlength="220"
-            value="${escapeAttr(form.coverImageCaption)}"
-            placeholder="تعليق قصير أسفل الصورة البارزة"
-          >
-        </div>
-      `;
-      renderIcons(host);
-      return;
-    }
-
-    host.innerHTML = `
-      <button type="button" class="nb-upload-drop" data-nb-action="pick-cover">
-        <span class="nb-upload-icon">${iconHtml('image-plus', 'hp-icon hp-icon-lg')}</span>
-        <strong style="font-size:0.92rem;">اختر صورة جاهزة من الهاتف</strong>
-        <span style="font-size:0.76rem;color:var(--hp-ink-muted);">تُضغط تلقائياً إلى WebP وتُرفع فوراً إلى R2</span>
-      </button>
+  const renderStudioTrayUI = () => {
+    const trayEl = container.querySelector('[data-nb-studio-tray]');
+    if (!trayEl) return;
+    trayEl.innerHTML = `
+      ${buildSubtabsForStudioTab()}
+      <div class="nb-tray-body" data-nb-tray-body></div>
     `;
-    renderIcons(host);
+    renderIcons(trayEl);
+    renderStudioTrayBodyUI();
   };
 
   // ===========================================================================
-  // 10. رسم الشاشة الكاملة حسب الخطوة النشطة (1 / 2 / 3)
+  // 11. رسم الشاشة الكاملة حسب الخطوة النشطة (1 / 2 / 3)
   // ===========================================================================
 
   const buildStepStripHtml = () => {
     const steps = [
       { n: 1, label: 'الكتابة' },
       { n: 2, label: 'التفاصيل' },
-      { n: 3, label: 'الصورة' },
+      { n: 3, label: 'التصميم' },
     ];
     return `
       <div class="nb-step-strip" role="tablist" aria-label="خطوات النشر">
@@ -2048,14 +3278,14 @@ export async function renderNotebookView(container, params = {}) {
     const stepClass =
       currentStep === 2 ? 'is-step-details' : currentStep === 3 ? 'is-step-media' : '';
 
-    let topBarHtml = '';
-    let mainContentHtml = '';
+    let contentHtml = '';
 
     // -------------------------------------------------------------------------
-    // الخطوة 1: الدفتر الأبيض بملء الشاشة على أسلوب Samsung Notes
+    // الخطوة 1: الدفتر الأبيض السريع للكتابة الحرة
     // -------------------------------------------------------------------------
     if (currentStep === 1) {
-      topBarHtml = `
+      const initialHtml = buildInitialEditorHtml(form);
+      contentHtml = `
         <header class="nb-top">
           <button type="button" class="nb-top-icon-btn" data-nb-action="exit-notebook" aria-label="رجوع">
             ${iconHtml('chevron-right', 'hp-icon')}
@@ -2095,11 +3325,7 @@ export async function renderNotebookView(container, params = {}) {
             </button>
           </div>
         </header>
-      `;
 
-      const initialHtml = buildInitialEditorHtml(form);
-
-      mainContentHtml = `
         <div class="nb-micro-meta">
           <span class="nb-micro-status">
             <span class="nb-micro-dot" data-nb-micro-dot></span>
@@ -2114,7 +3340,7 @@ export async function renderNotebookView(container, params = {}) {
             class="nb-paper-title-area"
             rows="1"
             maxlength="180"
-            placeholder="العنوان"
+            placeholder="العنوان الصحفي"
           >${escapeHtml(form.title)}</textarea>
 
           <div class="nb-paper-divider" aria-hidden="true"></div>
@@ -2145,37 +3371,21 @@ export async function renderNotebookView(container, params = {}) {
     }
 
     // -------------------------------------------------------------------------
-    // الخطوة 2: التفاصيل المبسّطة + التقويم الذكي + سرية الكاتب (بلا إعلانات)
+    // الخطوة 2: التفاصيل المرتّبة بأولوية الصحفي (قوائم زجاجية مخصّصة 100%)
     // -------------------------------------------------------------------------
     else if (currentStep === 2) {
-      const sectionOptionsHtml = sections
-        .map(
-          (sec) =>
-            `<option value="${escapeAttr(sec.id)}" ${
-              sec.id === form.sectionId ? 'selected' : ''
-            }>${escapeHtml(sec.name)}</option>`
-        )
-        .join('');
-
-      const govOptionsHtml = YEMEN_GOVERNORATES.map(
-        (gov) =>
-          `<option value="${escapeAttr(gov.id)}" ${
-            gov.id === form.governorateId ? 'selected' : ''
-          }>${escapeHtml(gov.name)}</option>`
-      ).join('');
-
       const sourceChipsHtml = suggestedSources
         .map(
           (src) =>
-            `<button type="button" class="nb-chip-btn" data-nb-source-chip="${escapeAttr(
-              src
-            )}">${escapeHtml(src)}</button>`
+            `<button type="button" class="nb-chip-btn ${
+              form.sourceLabel === src ? 'is-active' : ''
+            }" data-nb-source-chip="${escapeAttr(src)}">${escapeHtml(src)}</button>`
         )
         .join('');
 
       const isPersonalAuthor = form.authorVisibility === AUTHOR_VISIBILITY.PERSONAL;
 
-      topBarHtml = `
+      contentHtml = `
         <header class="nb-top">
           <button type="button" class="nb-top-icon-btn" data-nb-goto-step="1" aria-label="العودة للكتابة">
             ${iconHtml('chevron-right', 'hp-icon')}
@@ -2189,9 +3399,7 @@ export async function renderNotebookView(container, params = {}) {
             </button>
           </div>
         </header>
-      `;
 
-      mainContentHtml = `
         <div class="nb-step-body">
           ${
             !canPublishDirect
@@ -2213,27 +3421,128 @@ export async function renderNotebookView(container, params = {}) {
           <section class="nb-card">
             <h2 class="nb-card-title">
               ${iconHtml('layers', 'hp-icon hp-icon-sm')}
-              <span>القسم والميدان</span>
+              <span>التصنيف والميدان</span>
             </h2>
 
             <div class="nb-two-cols">
               <div class="nb-field">
-                <label class="nb-label" for="nb-section">القسم الرئيسي</label>
-                <select id="nb-section" class="nb-select">${sectionOptionsHtml}</select>
+                <span class="nb-label">القسم الرئيسي</span>
+                <button type="button" class="nb-picker-trigger" data-nb-open-picker="section">
+                  <span class="nb-picker-main">
+                    <span class="nb-picker-ico">${iconHtml('folder', 'hp-icon hp-icon-sm')}</span>
+                    <span class="nb-picker-text">
+                      <span class="nb-picker-val" data-nb-val-section></span>
+                      <span class="nb-picker-sub">اضغط للتغيير</span>
+                    </span>
+                  </span>
+                  ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+                </button>
               </div>
+
               <div class="nb-field">
-                <label class="nb-label" for="nb-subcategory">التصنيف الفرعي</label>
-                <select id="nb-subcategory" class="nb-select"></select>
+                <span class="nb-label">التصنيف الفرعي</span>
+                <button type="button" class="nb-picker-trigger" data-nb-open-picker="subcategory">
+                  <span class="nb-picker-main">
+                    <span class="nb-picker-ico">${iconHtml('tag', 'hp-icon hp-icon-sm')}</span>
+                    <span class="nb-picker-text">
+                      <span class="nb-picker-val" data-nb-val-sub></span>
+                      <span class="nb-picker-sub">ضمن القسم المختار</span>
+                    </span>
+                  </span>
+                  ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+                </button>
               </div>
             </div>
 
             <div class="nb-field">
-              <label class="nb-label" for="nb-governorate">
-                ${iconHtml('map-pin', 'hp-icon hp-icon-sm')}
-                <span>المحافظة اليمنية</span>
-              </label>
-              <select id="nb-governorate" class="nb-select">${govOptionsHtml}</select>
+              <span class="nb-label">المحافظة اليمنية</span>
+              <button type="button" class="nb-picker-trigger" data-nb-open-picker="governorate">
+                <span class="nb-picker-main">
+                  <span class="nb-picker-ico">${iconHtml('map-pin', 'hp-icon hp-icon-sm')}</span>
+                  <span class="nb-picker-text">
+                    <span class="nb-picker-val" data-nb-val-gov></span>
+                    <span class="nb-picker-sub" data-nb-sub-gov></span>
+                  </span>
+                </span>
+                ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+              </button>
             </div>
+          </section>
+
+          <section class="nb-card">
+            <h2 class="nb-card-title">
+              ${iconHtml('shield-check', 'hp-icon hp-icon-sm')}
+              <span>خيارات النشر والسرية</span>
+            </h2>
+
+            ${
+              allowBreaking
+                ? `
+                  <div class="nb-switch-row ${form.isBreaking ? 'is-highlighted' : ''}" data-nb-breaking-row>
+                    <div>
+                      <div class="nb-switch-title">
+                        ${iconHtml('zap', 'hp-icon hp-icon-sm')}
+                        <span>خبر عاجل</span>
+                      </div>
+                      <div class="nb-switch-desc">يُبرز الخبر في شريط الأخبار العاجلة بالموقع.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      class="nb-switch"
+                      data-nb-switch="breaking"
+                      aria-checked="${form.isBreaking ? 'true' : 'false'}"
+                      aria-label="تفعيل حالة الخبر العاجل"
+                    ></button>
+                  </div>
+                `
+                : ''
+            }
+
+            <div class="nb-switch-row ${isPersonalAuthor ? 'is-highlighted' : ''}" data-nb-author-row>
+              <div>
+                <div class="nb-switch-title">
+                  ${iconHtml(isPersonalAuthor ? 'eye' : 'eye-off', 'hp-icon hp-icon-sm')}
+                  <span>إظهار اسمي الشخصي على المنشور</span>
+                </div>
+                <div class="nb-switch-desc" data-nb-author-desc>
+                  ${
+                    isPersonalAuthor
+                      ? `سيُنشر باسمك الشخصي: ${escapeHtml(displayName)}`
+                      : `الافتراضي النشط: يُنشر باسم «${escapeHtml(ORG_INFO.defaultAuthorName)}»`
+                  }
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="nb-switch"
+                data-nb-switch="author-visibility"
+                aria-checked="${isPersonalAuthor ? 'true' : 'false'}"
+                aria-label="إظهار الاسم الشخصي"
+              ></button>
+            </div>
+
+            ${
+              canPublishDirect
+                ? `
+                  <button
+                    type="button"
+                    class="nb-cal-trigger ${form.scheduledForIso ? 'is-scheduled' : ''}"
+                    data-nb-action="open-calendar"
+                  >
+                    <span class="nb-cal-trigger-main">
+                      ${iconHtml('calendar-clock', 'hp-icon')}
+                      <span style="min-width:0;">
+                        <span class="nb-cal-trigger-label" data-nb-cal-label></span>
+                        <span class="nb-cal-trigger-sub" data-nb-cal-sub style="display:block;"></span>
+                      </span>
+                    </span>
+                    ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+                  </button>
+                `
+                : ''
+            }
           </section>
 
           <section class="nb-card">
@@ -2272,86 +3581,10 @@ export async function renderNotebookView(container, params = {}) {
               </div>
               <div class="nb-chips-wrap" data-nb-tags-list></div>
             </div>
-          </section>
 
-          <section class="nb-card">
-            <h2 class="nb-card-title">
-              ${iconHtml('shield-check', 'hp-icon hp-icon-sm')}
-              <span>السرية والجدولة</span>
-            </h2>
-
-            <div class="nb-switch-row ${isPersonalAuthor ? 'is-highlighted' : ''}" data-nb-author-row>
-              <div>
-                <div class="nb-switch-title">
-                  ${iconHtml(isPersonalAuthor ? 'eye' : 'eye-off', 'hp-icon hp-icon-sm')}
-                  <span>إظهار اسمي الشخصي على المنشور</span>
-                </div>
-                <div class="nb-switch-desc" data-nb-author-desc>
-                  ${
-                    isPersonalAuthor
-                      ? `سيُنشر باسمك الشخصي: ${escapeHtml(displayName)}`
-                      : `الافتراضي النشط: يُنشر باسم «${escapeHtml(ORG_INFO.defaultAuthorName)}»`
-                  }
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                class="nb-switch"
-                data-nb-switch="author-visibility"
-                aria-checked="${isPersonalAuthor ? 'true' : 'false'}"
-                aria-label="إظهار الاسم الشخصي"
-              ></button>
-            </div>
-
-            ${
-              allowBreaking
-                ? `
-                  <div class="nb-switch-row ${form.isBreaking ? 'is-highlighted' : ''}" data-nb-breaking-row>
-                    <div>
-                      <div class="nb-switch-title">
-                        ${iconHtml('zap', 'hp-icon hp-icon-sm')}
-                        <span>خبر عاجل</span>
-                      </div>
-                      <div class="nb-switch-desc">يُبرز الخبر في شريط الأخبار العاجلة بالموقع.</div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      class="nb-switch"
-                      data-nb-switch="breaking"
-                      aria-checked="${form.isBreaking ? 'true' : 'false'}"
-                      aria-label="تفعيل حالة الخبر العاجل"
-                    ></button>
-                  </div>
-                `
-                : ''
-            }
-
-            ${
-              canPublishDirect
-                ? `
-                  <button
-                    type="button"
-                    class="nb-cal-trigger ${form.scheduledForIso ? 'is-scheduled' : ''}"
-                    data-nb-action="open-calendar"
-                  >
-                    <span class="nb-cal-trigger-main">
-                      ${iconHtml('calendar-clock', 'hp-icon')}
-                      <span style="min-width:0;">
-                        <span class="nb-cal-trigger-label" data-nb-cal-label></span>
-                        <span class="nb-cal-trigger-sub" data-nb-cal-sub style="display:block;"></span>
-                      </span>
-                    </span>
-                    ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
-                  </button>
-                `
-                : ''
-            }
-
-            <details class="nb-details-fold" ${form.lead || form.reviewNote ? 'open' : ''}>
+            <details class="nb-details-fold" ${form.lead || form.reviewNote || form.coverImageCaption ? 'open' : ''}>
               <summary>
-                <span>خيارات إضافية (مقدمة مخصصة / ملاحظة المراجعة)</span>
+                <span>خيارات إضافية (مقدمة / تعليق صورة / ملاحظة المراجعة)</span>
                 ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
               </summary>
               <div class="nb-details-fold-body">
@@ -2363,6 +3596,18 @@ export async function renderNotebookView(container, params = {}) {
                     maxlength="420"
                     placeholder="إذا تركته فارغاً سيُستخلص الملخص تلقائياً من أول فقرة..."
                   >${escapeHtml(form.lead)}</textarea>
+                </div>
+
+                <div class="nb-field">
+                  <label class="nb-label" for="nb-cover-caption">وصف الصورة البارزة (اختياري)</label>
+                  <input
+                    id="nb-cover-caption"
+                    type="text"
+                    class="nb-input"
+                    maxlength="220"
+                    value="${escapeAttr(form.coverImageCaption)}"
+                    placeholder="تعليق يظهر أسفل غلاف الخبر"
+                  >
                 </div>
 
                 <div class="nb-field">
@@ -2384,138 +3629,92 @@ export async function renderNotebookView(container, params = {}) {
     }
 
     // -------------------------------------------------------------------------
-    // الخطوة 3: الصورة، البحث الذكي، بطاقات القوالب المربعة، المونتاج، والنشر
+    // الخطوة 3: شاشة التصميم الثابتة بلا تمرير (روح Canva في جسد PixelLab)
     // -------------------------------------------------------------------------
     else {
-      topBarHtml = `
-        <header class="nb-top">
-          <button type="button" class="nb-top-icon-btn" data-nb-goto-step="2" aria-label="العودة للتفاصيل">
-            ${iconHtml('chevron-right', 'hp-icon')}
-          </button>
-          <div class="nb-top-title-wrap">
-            ${buildStepStripHtml()}
+      contentHtml = `
+        <div class="nb-studio-shell">
+          <header class="nb-studio-toolbar">
+            <div class="nb-studio-tb-group">
+              <button type="button" class="nb-top-icon-btn" data-nb-goto-step="2" aria-label="العودة للتفاصيل" title="التفاصيل">
+                ${iconHtml('chevron-right', 'hp-icon')}
+              </button>
+              <button type="button" class="nb-top-icon-btn" data-nb-studio-act="undo" aria-label="تراجع" title="تراجع">
+                ${iconHtml('undo-2', 'hp-icon hp-icon-sm')}
+              </button>
+              <button type="button" class="nb-top-icon-btn" data-nb-studio-act="redo" aria-label="إعادة" title="إعادة">
+                ${iconHtml('redo-2', 'hp-icon hp-icon-sm')}
+              </button>
+              <button type="button" class="nb-top-icon-btn" data-nb-studio-nav="layers" aria-label="الطبقات" title="لوحة الطبقات">
+                ${iconHtml('layers', 'hp-icon hp-icon-sm')}
+                <span class="nb-top-badge-count" data-nb-layers-count hidden>0</span>
+              </button>
+            </div>
+
+            <div class="nb-studio-tb-group">
+              <button type="button" class="nb-studio-pill-btn" data-nb-studio-act="publish-template" title="حفظ ونشر كقالب للفريق">
+                ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
+                <span>قالب للفريق</span>
+              </button>
+              <button type="button" class="nb-studio-pill-btn is-solid" data-nb-studio-act="apply-cover" title="اعتماد التصميم كغلاف للخبر">
+                ${iconHtml('check', 'hp-icon hp-icon-sm')}
+                <span>اعتماد الغلاف</span>
+              </button>
+              <button type="button" class="nb-top-icon-btn" data-nb-action="exit-notebook" aria-label="إغلاق الدفتر" title="إغلاق">
+                ${iconHtml('x', 'hp-icon hp-icon-sm')}
+              </button>
+            </div>
+          </header>
+
+          <div class="nb-studio-stage-wrap">
+            <div data-nb-stage-hud-host></div>
+
+            <div class="nb-canvas-frame">
+              <canvas id="nb-studio-canvas" width="${studioScene.width}" height="${studioScene.height}"></canvas>
+            </div>
+
+            <div class="nb-stage-status-chip" data-nb-stage-status hidden>
+              ${iconHtml('check-circle-2', 'hp-icon hp-icon-sm')}
+              <span data-nb-stage-status-txt>غلاف الخبر معتمد</span>
+            </div>
+
+            <div data-nb-nudge-host></div>
           </div>
-          <div class="nb-top-actions">
-            <button type="button" class="nb-top-icon-btn" data-nb-action="exit-notebook" aria-label="إغلاق الدفتر">
-              ${iconHtml('x', 'hp-icon hp-icon-sm')}
-            </button>
-          </div>
-        </header>
-      `;
 
-      mainContentHtml = `
-        <div class="nb-step-body">
-          <div class="nb-mode-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              class="nb-mode-tab ${mediaMode === 'template' ? 'is-active' : ''}"
-              data-nb-media-mode="template"
-              aria-selected="${mediaMode === 'template' ? 'true' : 'false'}"
-            >
-              ${iconHtml('sparkles', 'hp-icon hp-icon-sm')}
-              <span>تصميم بقالب جاهز</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="nb-mode-tab ${mediaMode === 'upload' ? 'is-active' : ''}"
-              data-nb-media-mode="upload"
-              aria-selected="${mediaMode === 'upload' ? 'true' : 'false'}"
-            >
-              ${iconHtml('upload', 'hp-icon hp-icon-sm')}
-              <span>رفع صورة جاهزة</span>
-            </button>
-          </div>
+          <section class="nb-studio-tray" data-nb-studio-tray></section>
 
-          <div data-nb-cover-status-pill></div>
-
-          ${
-            mediaMode === 'template'
-              ? `
-                <section class="nb-card">
-                  <div class="nb-search-wrap">
-                    <span class="nb-search-icon">${iconHtml('search', 'hp-icon hp-icon-sm')}</span>
-                    <input
-                      id="nb-tpl-search"
-                      type="search"
-                      class="nb-search-input"
-                      value="${escapeAttr(templateQuery)}"
-                      placeholder="ابحث بذكاء عن قالب (عاجل، تصريح، تقرير، ميداني...)"
-                      autocomplete="off"
-                    >
-                    ${
-                      templateQuery
-                        ? `<button type="button" class="nb-search-clear" data-nb-action="clear-tpl-search" aria-label="مسح البحث">${iconHtml(
-                            'x',
-                            'hp-icon hp-icon-sm'
-                          )}</button>`
-                        : ''
-                    }
-                  </div>
-
-                  <div class="nb-tpl-rail" data-nb-tpl-rail aria-label="قائمة القوالب المتاحة"></div>
-                </section>
-
-                <section class="nb-card">
-                  <div class="nb-canvas-stage">
-                    <canvas id="nb-tpl-canvas" width="1080" height="1080"></canvas>
-                  </div>
-
-                  <div class="nb-studio-tabs" role="tablist">
-                    <button type="button" class="nb-studio-tab ${templateStudioTab === 'text' ? 'is-active' : ''}" data-nb-studio-tab="text">
-                      ${iconHtml('type', 'hp-icon hp-icon-sm')}
-                      <span>النص والشارة</span>
-                    </button>
-                    <button type="button" class="nb-studio-tab ${templateStudioTab === 'style' ? 'is-active' : ''}" data-nb-studio-tab="style">
-                      ${iconHtml('sliders-horizontal', 'hp-icon hp-icon-sm')}
-                      <span>الخط والموضع</span>
-                    </button>
-                    <button type="button" class="nb-studio-tab ${templateStudioTab === 'photo' ? 'is-active' : ''}" data-nb-studio-tab="photo">
-                      ${iconHtml('image', 'hp-icon hp-icon-sm')}
-                      <span>الصورة والإطار</span>
-                    </button>
-                  </div>
-
-                  <div data-nb-tpl-controls style="display:flex;flex-direction:column;gap:12px;"></div>
-
-                  <div class="nb-export-bar">
-                    <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-nb-action="apply-template-cover">
-                      ${iconHtml('check', 'hp-icon hp-icon-sm')}
-                      <span>اعتماد للخبر</span>
-                    </button>
-                    <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-nb-action="download-template">
-                      ${iconHtml('download', 'hp-icon hp-icon-sm')}
-                      <span>تحميل</span>
-                    </button>
-                    <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-nb-action="share-template">
-                      ${iconHtml('share-2', 'hp-icon hp-icon-sm')}
-                      <span>مشاركة</span>
-                    </button>
-                  </div>
-                </section>
-              `
-              : `
-                <section class="nb-card">
-                  <h2 class="nb-card-title">
-                    ${iconHtml('image', 'hp-icon hp-icon-sm')}
-                    <span>الصورة البارزة المباشرة</span>
-                  </h2>
-                  <div data-nb-direct-upload-host style="display:flex;flex-direction:column;gap:12px;"></div>
-                </section>
-              `
-          }
+          <nav class="nb-studio-nav" aria-label="أدوات محرر التصميم">
+            ${[
+              { id: 'templates', label: 'قوالب', icon: 'layout-grid' },
+              { id: 'bg', label: 'خلفية', icon: 'palette' },
+              { id: 'text', label: 'نص', icon: 'type' },
+              { id: 'image', label: 'صورة', icon: 'image' },
+              { id: 'resources', label: 'موارد', icon: 'sparkles' },
+              { id: 'layers', label: 'طبقات', icon: 'layers' },
+            ]
+              .map(
+                (tab) => `
+                  <button
+                    type="button"
+                    class="nb-studio-nav-btn ${activeStudioTab === tab.id ? 'is-active' : ''}"
+                    data-nb-studio-nav="${tab.id}"
+                  >
+                    ${iconHtml(tab.icon, 'hp-icon hp-icon-sm')}
+                    <span>${tab.label}</span>
+                  </button>
+                `
+              )
+              .join('')}
+          </nav>
         </div>
       `;
     }
 
     container.innerHTML = `
       <div class="nb-app ${stepClass}">
-        ${topBarHtml}
-        ${mainContentHtml}
-        <input type="file" id="nb-cover-file" accept="image/*" hidden>
+        ${contentHtml}
         <input type="file" id="nb-inline-file" accept="image/*" hidden>
-        <input type="file" id="nb-tpl-photo-file" accept="image/*" hidden>
+        <input type="file" id="nb-studio-file" accept="image/*,.svg" hidden>
       </div>
     `;
 
@@ -2526,27 +3725,141 @@ export async function renderNotebookView(container, params = {}) {
       autoResizeTextarea(titleEl);
       updateMicroMetaUI();
     } else if (currentStep === 2) {
-      renderSubcategoriesOptions();
+      renderStep2PickersUI();
       renderTagsUI();
       renderScheduleButtonUI();
     } else if (currentStep === 3) {
-      renderCoverReadyNoticeUI();
-      if (mediaMode === 'template') {
-        renderTemplateRailUI();
-        renderTemplateControlsUI();
-        scheduleCanvasRedraw();
-      } else {
-        renderDirectUploadAreaUI();
-      }
+      renderStudioTrayUI();
+      renderStudioStageOverlaysUI();
+      updateStudioToolbarUI();
+      scheduleStudioCanvasRedraw();
+      bindCanvasPointerEvents();
     }
 
     syncAdaptiveDockForStep();
   };
 
+  // ===========================================================================
+  // 12. التفاعل المباشر باللمس والسحب على لوحة Canvas (الخطوة 3)
+  // ===========================================================================
+
+  let dragSession = null;
+  let lastTapMeta = { id: '', time: 0 };
+
+  const clientToCanvasCoords = (canvas, clientX, clientY) => {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return { x: 0, y: 0 };
+    return {
+      x: ((clientX - rect.left) / rect.width) * canvas.width,
+      y: ((clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const bindCanvasPointerEvents = () => {
+    const canvas = container.querySelector('#nb-studio-canvas');
+    if (!(canvas instanceof HTMLCanvasElement)) return;
+
+    canvas.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const pt = clientToCanvasCoords(canvas, ev.clientX, ev.clientY);
+      const hit = hitTestStudioHitBoxes(lastHitBoxes, pt.x, pt.y);
+
+      if (!hit) {
+        if (selectedLayerId) {
+          selectStudioLayer('');
+        }
+        return;
+      }
+
+      const now = Date.now();
+      const isDoubleTap = lastTapMeta.id === hit.id && now - lastTapMeta.time < 340;
+      lastTapMeta = { id: hit.id, time: now };
+
+      const targetLayer = studioScene.layers.find((l) => l.id === hit.id);
+      if (!targetLayer) return;
+
+      if (selectedLayerId !== hit.id) {
+        selectStudioLayer(hit.id, { autoSwitchTab: true });
+      }
+
+      if (isDoubleTap && targetLayer.type === 'text') {
+        editSelectedTextLayerFlow();
+        return;
+      }
+
+      if (targetLayer.locked) {
+        showToast('الطبقة مقفلة — اضغط أيقونة القفل لفتحها وتعديلها.', {
+          type: 'info',
+          duration: 2100,
+        });
+        return;
+      }
+
+      try {
+        canvas.setPointerCapture(ev.pointerId);
+      } catch {
+        // تجاهل
+      }
+
+      dragSession = {
+        pointerId: ev.pointerId,
+        layerId: targetLayer.id,
+        startCanvasX: pt.x,
+        startCanvasY: pt.y,
+        origX: Number(targetLayer.x) || 50,
+        origY: Number(targetLayer.y) || 50,
+        moved: false,
+      };
+    });
+
+    canvas.addEventListener('pointermove', (ev) => {
+      if (!dragSession || dragSession.pointerId !== ev.pointerId) return;
+      const layer = studioScene.layers.find((l) => l.id === dragSession.layerId);
+      if (!layer || layer.locked) return;
+
+      const pt = clientToCanvasCoords(canvas, ev.clientX, ev.clientY);
+      const dxPct = ((pt.x - dragSession.startCanvasX) / canvas.width) * 100;
+      const dyPct = ((pt.y - dragSession.startCanvasY) / canvas.height) * 100;
+
+      if (Math.abs(dxPct) > 0.2 || Math.abs(dyPct) > 0.2) {
+        dragSession.moved = true;
+      }
+
+      const rawX = Math.max(-10, Math.min(110, dragSession.origX + dxPct));
+      const rawY = Math.max(-10, Math.min(110, dragSession.origY + dyPct));
+      const snapped = computeMagneticSnap(rawX, rawY, 1.8);
+
+      layer.x = Number(snapped.x.toFixed(2));
+      layer.y = Number(snapped.y.toFixed(2));
+      activeSnapGuides = snapped.guides;
+      scheduleStudioCanvasRedraw();
+    });
+
+    const endDrag = (ev) => {
+      if (!dragSession || dragSession.pointerId !== ev.pointerId) return;
+      const wasMoved = dragSession.moved;
+      dragSession = null;
+      activeSnapGuides = null;
+      try {
+        canvas.releasePointerCapture(ev.pointerId);
+      } catch {
+        // تجاهل
+      }
+      if (wasMoved) {
+        commitStudioChange({ recordHistory: true, updateTray: false, updateHud: false });
+      } else {
+        scheduleStudioCanvasRedraw();
+      }
+    };
+
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+  };
+
   renderCurrentStep();
 
   // ===========================================================================
-  // 11. معالجة كافة أحداث التفاعل في الخطوات الثلاث
+  // 13. معالجة كافة أحداث التفاعل في الخطوات الثلاث
   // ===========================================================================
 
   const handleTagAdd = () => {
@@ -2560,11 +3873,16 @@ export async function renderNotebookView(container, params = {}) {
     scheduleLocalAutosave();
   };
 
+  const setValLabelText = (key, text) => {
+    const el = container.querySelector(`[data-nb-sval="${key}"]`);
+    if (el) el.textContent = text;
+  };
+
   const onInput = (event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
 
-    // الخطوة 1: العنوان والمتن
+    // --- الخطوة 1 ---
     if (target.id === 'nb-paper-title' && target instanceof HTMLTextAreaElement) {
       form.title = target.value;
       autoResizeTextarea(target);
@@ -2575,8 +3893,6 @@ export async function renderNotebookView(container, params = {}) {
     if (target.id === 'nb-paper-editor') {
       captureEditorSelection();
       syncEditorToForm();
-
-      // إغلاق الدرج الفرعي تلقائياً عند الكتابة المسترسلة وتفعيل وضع التركيز بهدوء
       if (activePopoverName) {
         activePopoverName = '';
         setAdaptiveDockPopover('');
@@ -2590,74 +3906,108 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // الخطوة 2: التفاصيل
+    // --- الخطوة 2 ---
     if (target.id === 'nb-source' && target instanceof HTMLInputElement) {
       form.sourceLabel = target.value;
       scheduleLocalAutosave();
       return;
     }
-
     if (target.id === 'nb-lead' && target instanceof HTMLTextAreaElement) {
       form.lead = target.value;
       scheduleLocalAutosave();
       return;
     }
-
     if (target.id === 'nb-review-note' && target instanceof HTMLInputElement) {
       form.reviewNote = target.value;
       scheduleLocalAutosave();
       return;
     }
-
     if (target.id === 'nb-cover-caption' && target instanceof HTMLInputElement) {
       form.coverImageCaption = target.value;
       scheduleLocalAutosave();
       return;
     }
 
-    // الخطوة 3: البحث الذكي الفوري في القوالب وتحديث المونتاج الحي
-    if (target.id === 'nb-tpl-search' && target instanceof HTMLInputElement) {
+    // --- الخطوة 3: البحث الحي والمنزلقات والألوان ---
+    if (target.id === 'nb-studio-tpl-search' && target instanceof HTMLInputElement) {
       templateQuery = target.value;
-      renderTemplateRailUI();
-      return;
-    }
-
-    if (target.id === 'nb-tpl-headline' && target instanceof HTMLTextAreaElement) {
-      templateEditorState.headlineText = target.value;
-      templateDirtySinceLastUpload = true;
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    if (target.id === 'nb-tpl-badge' && target instanceof HTMLInputElement) {
-      templateEditorState.badgeText = target.value;
-      templateDirtySinceLastUpload = true;
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    if (target.id === 'nb-tpl-sub' && target instanceof HTMLInputElement) {
-      templateEditorState.subtitleText = target.value;
-      templateDirtySinceLastUpload = true;
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    const rangeKey = target.getAttribute('data-nb-range');
-    if (rangeKey && target instanceof HTMLInputElement) {
-      const val = Number(target.value);
-      templateEditorState[rangeKey] = val;
-      templateDirtySinceLastUpload = true;
-      const valLabel = container.querySelector(`[data-nb-val="${rangeKey}"]`);
-      if (valLabel) {
-        valLabel.textContent =
-          rangeKey === 'fontSize'
-            ? `${val} px`
-            : rangeKey === 'photoOffsetX' || rangeKey === 'photoOffsetY'
-            ? String(val)
-            : `${val}%`;
+      renderStudioTrayBodyUI();
+      const reopened = container.querySelector('#nb-studio-tpl-search');
+      if (reopened instanceof HTMLInputElement) {
+        reopened.focus();
+        reopened.setSelectionRange(reopened.value.length, reopened.value.length);
       }
-      scheduleCanvasRedraw();
+      return;
+    }
+
+    if (target instanceof HTMLInputElement) {
+      const bgRange = target.getAttribute('data-nb-bg-range');
+      if (bgRange) {
+        const val = Number(target.value);
+        studioScene.background[bgRange] = val;
+        const unit =
+          bgRange === 'angle' ? '°' : bgRange === 'imageBlur' ? 'px' : bgRange.includes('Offset') ? '' : '%';
+        setValLabelText(`bg-${bgRange}`, `${val}${unit}`);
+        studioDirtySinceCoverSync = true;
+        scheduleStudioCanvasRedraw();
+        return;
+      }
+
+      const bgCol = target.getAttribute('data-nb-bg-color');
+      if (bgCol) {
+        studioScene.background[bgCol] = target.value;
+        studioDirtySinceCoverSync = true;
+        scheduleStudioCanvasRedraw();
+        return;
+      }
+
+      const layerRange = target.getAttribute('data-nb-layer-range');
+      if (layerRange) {
+        const layer = getSelectedLayer();
+        if (!layer || layer.locked) return;
+        const val = Number(target.value);
+        if (layerRange === 'lineHeight') {
+          layer.lineHeight = val / 100;
+          setValLabelText('lineHeight', layer.lineHeight.toFixed(2));
+        } else {
+          layer[layerRange] = val;
+          const unit =
+            layerRange === 'rotation'
+              ? '°'
+              : ['fontSize', 'strokeWidth', 'bgRadius', 'borderWidth', 'shadowBlur'].includes(layerRange)
+              ? 'px'
+              : layerRange === 'curve'
+              ? ''
+              : '%';
+          setValLabelText(layerRange, `${val}${unit}`);
+        }
+        studioDirtySinceCoverSync = true;
+        scheduleStudioCanvasRedraw();
+        return;
+      }
+
+      const layerCol = target.getAttribute('data-nb-layer-color');
+      if (layerCol) {
+        const layer = getSelectedLayer();
+        if (!layer || layer.locked) return;
+        layer[layerCol] = target.value;
+        studioDirtySinceCoverSync = true;
+        scheduleStudioCanvasRedraw();
+        return;
+      }
+
+      const gfRange = target.getAttribute('data-nb-glass-range');
+      if (gfRange) {
+        const layer = getSelectedLayer();
+        if (!layer || layer.type !== 'image' || layer.locked) return;
+        const val = Number(target.value);
+        layer.glassFrame = layer.glassFrame || { enabled: true };
+        layer.glassFrame[gfRange] = val;
+        const unit = gfRange === 'opacity' ? '%' : 'px';
+        setValLabelText(`gf-${gfRange}`, `${val}${unit}`);
+        studioDirtySinceCoverSync = true;
+        scheduleStudioCanvasRedraw();
+      }
     }
   };
 
@@ -2665,46 +4015,12 @@ export async function renderNotebookView(container, params = {}) {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
 
-    // مربعات الاختيار داخل قائمة المهام في الدفتر
     if (target instanceof HTMLInputElement && target.type === 'checkbox') {
       const checkRow = target.closest('.nb-check-item');
       if (checkRow) {
         checkRow.classList.toggle('is-checked', target.checked);
         syncEditorToForm();
       }
-      return;
-    }
-
-    if (target.id === 'nb-section' && target instanceof HTMLSelectElement) {
-      form.sectionId = target.value;
-      renderSubcategoriesOptions();
-      scheduleLocalAutosave();
-      return;
-    }
-
-    if (target.id === 'nb-subcategory' && target instanceof HTMLSelectElement) {
-      form.subcategory = target.value;
-      scheduleLocalAutosave();
-      return;
-    }
-
-    if (target.id === 'nb-governorate' && target instanceof HTMLSelectElement) {
-      form.governorateId = target.value;
-      scheduleLocalAutosave();
-      return;
-    }
-
-    if (target.id === 'nb-tpl-font' && target instanceof HTMLSelectElement) {
-      templateEditorState.fontFamily = target.value;
-      templateDirtySinceLastUpload = true;
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    if (target.id === 'nb-cover-file' && target instanceof HTMLInputElement) {
-      const picked = target.files?.[0];
-      target.value = '';
-      if (picked) handleCoverUploadFile(picked);
       return;
     }
 
@@ -2715,22 +4031,23 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    if (target.id === 'nb-tpl-photo-file' && target instanceof HTMLInputElement) {
+    if (target.id === 'nb-studio-file' && target instanceof HTMLInputElement) {
       const picked = target.files?.[0];
       target.value = '';
-      if (picked) {
-        if (templatePhotoObjectUrl) {
-          URL.revokeObjectURL(templatePhotoObjectUrl);
-        }
-        templatePhotoObjectUrl = URL.createObjectURL(picked);
-        templatePhotoSrc = templatePhotoObjectUrl;
-        templateDirtySinceLastUpload = true;
-        if (templateEditorState.photoFrame === 'none') {
-          templateEditorState.photoFrame = 'full';
-        }
-        renderTemplateControlsUI();
-        scheduleCanvasRedraw();
-      }
+      if (picked) handleStudioImagePicked(picked);
+      return;
+    }
+
+    // حفظ لقطة التراجع (History) بعد إفلات المنزلق أو منتقي اللون في الخطوة 3
+    if (
+      target instanceof HTMLInputElement &&
+      (target.hasAttribute('data-nb-bg-range') ||
+        target.hasAttribute('data-nb-bg-color') ||
+        target.hasAttribute('data-nb-layer-range') ||
+        target.hasAttribute('data-nb-layer-color') ||
+        target.hasAttribute('data-nb-glass-range'))
+    ) {
+      commitStudioChange({ recordHistory: true, updateTray: false, updateHud: false });
     }
   };
 
@@ -2759,127 +4076,514 @@ export async function renderNotebookView(container, params = {}) {
     const targetEl = event.target instanceof Element ? event.target : null;
     if (!targetEl) return;
 
-    // 1) التنقل بين الخطوات عبر مؤشر الخطوات العلوي
+    // 1) التنقل بين الخطوات الثلاث
     const stepBtn = targetEl.closest('[data-nb-goto-step]');
     if (stepBtn instanceof HTMLButtonElement) {
-      const targetStep = Number.parseInt(stepBtn.getAttribute('data-nb-goto-step') || '1', 10);
-      goToStep(targetStep);
+      goToStep(Number.parseInt(stepBtn.getAttribute('data-nb-goto-step') || '1', 10));
       return;
     }
 
-    // 2) تبديل وضع الخطوة 3 (قالب جاهز / رفع مباشر)
-    const modeBtn = targetEl.closest('[data-nb-media-mode]');
-    if (modeBtn instanceof HTMLButtonElement) {
-      const nextMode = modeBtn.getAttribute('data-nb-media-mode');
-      if (nextMode && nextMode !== mediaMode) {
-        mediaMode = nextMode;
-        renderCurrentStep();
-      }
-      return;
-    }
+    // 2) القوائم الزجاجية المخصّصة في الخطوة 2 (صفر قوائم متصفح)
+    const pickerBtn = targetEl.closest('[data-nb-open-picker]');
+    if (pickerBtn instanceof HTMLButtonElement) {
+      const kind = pickerBtn.getAttribute('data-nb-open-picker');
 
-    // 3) اختيار قالب من صف البطاقات المربعة
-    const tplCard = targetEl.closest('[data-nb-select-tpl]');
-    if (tplCard instanceof HTMLButtonElement) {
-      const tplId = tplCard.getAttribute('data-nb-select-tpl');
-      if (tplId) applyTemplateSelection(tplId);
-      return;
-    }
-
-    // 4) تبويبات استوديو المونتاج داخل الخطوة 3
-    const studioTabBtn = targetEl.closest('[data-nb-studio-tab]');
-    if (studioTabBtn instanceof HTMLButtonElement) {
-      const tab = studioTabBtn.getAttribute('data-nb-studio-tab');
-      if (tab && tab !== templateStudioTab) {
-        templateStudioTab = tab;
-        container.querySelectorAll('[data-nb-studio-tab]').forEach((el) => {
-          el.classList.toggle('is-active', el.getAttribute('data-nb-studio-tab') === tab);
+      if (kind === 'section') {
+        const picked = await openGlassPickerSheet({
+          title: 'اختر القسم الرئيسي',
+          icon: 'folder',
+          selectedValue: form.sectionId,
+          options: sections.map((s) => ({
+            value: s.id,
+            label: s.name,
+            sub:
+              Array.isArray(s.subcategories) && s.subcategories.length > 0
+                ? `${s.subcategories.length} تصنيفات فرعية`
+                : 'قسم عام',
+          })),
         });
-        renderTemplateControlsUI();
+        if (picked && !disposed) {
+          form.sectionId = picked;
+          ensureValidSubcategory();
+          renderStep2PickersUI();
+          scheduleLocalAutosave();
+        }
+        return;
+      }
+
+      if (kind === 'subcategory') {
+        const activeSec = sections.find((s) => s.id === form.sectionId) || sections[0];
+        const subs = Array.isArray(activeSec?.subcategories) ? activeSec.subcategories : [];
+        const options =
+          subs.length > 0
+            ? subs.map((sub) => ({ value: sub, label: sub }))
+            : [{ value: '', label: 'عام' }];
+        const picked = await openGlassPickerSheet({
+          title: `التصنيف الفرعي — ${activeSec?.name || ''}`,
+          icon: 'tag',
+          selectedValue: form.subcategory,
+          options,
+        });
+        if (picked !== null && !disposed) {
+          form.subcategory = picked;
+          renderStep2PickersUI();
+          scheduleLocalAutosave();
+        }
+        return;
+      }
+
+      if (kind === 'governorate') {
+        const picked = await openGlassPickerSheet({
+          title: 'اختر المحافظة اليمنية',
+          icon: 'map-pin',
+          selectedValue: form.governorateId,
+          searchable: true,
+          searchPlaceholder: 'ابحث باسم المحافظة...',
+          options: YEMEN_GOVERNORATES.map((g) => ({
+            value: g.id,
+            label: g.name,
+            sub: `المنطقة ${g.region}`,
+            badge: g.featured ? 'رئيسية' : '',
+          })),
+        });
+        if (picked && !disposed) {
+          form.governorateId = picked;
+          renderStep2PickersUI();
+          scheduleLocalAutosave();
+        }
+        return;
+      }
+    }
+
+    // 3) تبويبات الاستوديو السفلية والفرعية في الخطوة 3
+    const studioNavBtn = targetEl.closest('[data-nb-studio-nav]');
+    if (studioNavBtn instanceof HTMLButtonElement) {
+      const nextTab = studioNavBtn.getAttribute('data-nb-studio-nav');
+      if (nextTab) {
+        activeStudioTab = nextTab;
+        renderStudioNavActiveState();
+        renderStudioTrayUI();
       }
       return;
     }
 
-    // 5) أزرار تخصيص القالب (المحاذاة، الألوان، الإطار، الإظهار، التثبيت)
-    const alignBtn = targetEl.closest('[data-nb-tpl-align]');
-    if (alignBtn instanceof HTMLButtonElement) {
-      templateEditorState.textAlign = alignBtn.getAttribute('data-nb-tpl-align') || 'right';
-      templateDirtySinceLastUpload = true;
-      renderTemplateControlsUI();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    const tColorBtn = targetEl.closest('[data-nb-tpl-tcolor]');
-    if (tColorBtn instanceof HTMLButtonElement) {
-      templateEditorState.textColor = tColorBtn.getAttribute('data-nb-tpl-tcolor') || '#ffffff';
-      templateDirtySinceLastUpload = true;
-      renderTemplateControlsUI();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    const aColorBtn = targetEl.closest('[data-nb-tpl-acolor]');
-    if (aColorBtn instanceof HTMLButtonElement) {
-      templateEditorState.accentColor = aColorBtn.getAttribute('data-nb-tpl-acolor') || '#e11d48';
-      templateDirtySinceLastUpload = true;
-      renderTemplateControlsUI();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    const frameBtn = targetEl.closest('[data-nb-tpl-frame]');
-    if (frameBtn instanceof HTMLButtonElement) {
-      templateEditorState.photoFrame = frameBtn.getAttribute('data-nb-tpl-frame') || 'full';
-      templateDirtySinceLastUpload = true;
-      renderTemplateControlsUI();
-      scheduleCanvasRedraw();
-      return;
-    }
-
-    const tplToggleBtn = targetEl.closest('[data-nb-tpl-toggle]');
-    if (tplToggleBtn instanceof HTMLButtonElement) {
-      const key = tplToggleBtn.getAttribute('data-nb-tpl-toggle');
-      if (key === 'showBadge' || key === 'showBrandBar') {
-        templateEditorState[key] = !templateEditorState[key];
-        templateDirtySinceLastUpload = true;
-        renderTemplateControlsUI();
-        scheduleCanvasRedraw();
+    const studioSubBtn = targetEl.closest('[data-nb-studio-subtab]');
+    if (studioSubBtn instanceof HTMLButtonElement) {
+      const nextSub = studioSubBtn.getAttribute('data-nb-studio-subtab');
+      if (nextSub) {
+        activeStudioSubTab[activeStudioTab] = nextSub;
+        renderStudioTrayUI();
       }
       return;
     }
 
-    const pinBtn = targetEl.closest('[data-nb-tpl-pin]');
-    if (pinBtn instanceof HTMLButtonElement) {
-      const tplId = pinBtn.getAttribute('data-nb-tpl-pin') || '';
-      const nowPinned = toggleUserPinnedTemplate(tplId);
-      allTemplates = allTemplates.map((t) =>
-        t.id === tplId
-          ? { ...t, userPinned: nowPinned, isPinned: Boolean(t.adminPinned || nowPinned) }
-          : t
-      );
-      allTemplates.sort((a, b) => {
-        const sA = (a.adminPinned ? 2 : 0) + (a.userPinned ? 1 : 0);
-        const sB = (b.adminPinned ? 2 : 0) + (b.userPinned ? 1 : 0);
-        return sB - sA;
-      });
-      templateSearchIndex.updateItems(allTemplates);
-      renderTemplateRailUI();
-      renderTemplateControlsUI();
+    // 4) أسهم التحريك الدقيق (Nudge)
+    const nudgeBtn = targetEl.closest('[data-nb-nudge]');
+    if (nudgeBtn instanceof HTMLButtonElement) {
+      const layer = getSelectedLayer();
+      if (!layer || layer.locked) return;
+      const [dx, dy] = (nudgeBtn.getAttribute('data-nb-nudge') || '0,0').split(',').map(Number);
+      layer.x = Math.max(-10, Math.min(110, Number(layer.x || 50) + (dx || 0)));
+      layer.y = Math.max(-10, Math.min(110, Number(layer.y || 50) + (dy || 0)));
+      commitStudioChange({ recordHistory: true, updateTray: false, updateHud: false });
+      return;
+    }
+
+    // 5) القوالب السحابية: تطبيق، تثبيت، حذف/إخفاء ذكي
+    const applyTplBtn = targetEl.closest('[data-nb-apply-tpl]');
+    if (applyTplBtn instanceof HTMLButtonElement) {
+      const tpl = cloudTemplates.find((t) => t.id === applyTplBtn.getAttribute('data-nb-apply-tpl'));
+      if (tpl) applyCloudTemplateToStudio(tpl);
+      return;
+    }
+
+    const pinTplBtn = targetEl.closest('[data-nb-pin-tpl]');
+    if (pinTplBtn instanceof HTMLButtonElement) {
+      const id = pinTplBtn.getAttribute('data-nb-pin-tpl') || '';
+      const nowPinned = toggleUserPinnedTemplate(id);
+      await refreshCloudTemplates();
       showToast(nowPinned ? 'تم تثبيت القالب في قائمتك.' : 'تم إلغاء تثبيت القالب.', {
         type: 'info',
-        duration: 2400,
+        duration: 2200,
       });
       return;
     }
 
-    // 6) رقائق المصادر وحذف الوسوم
+    const removeTplBtn = targetEl.closest('[data-nb-remove-tpl]');
+    if (removeTplBtn instanceof HTMLButtonElement) {
+      const id = removeTplBtn.getAttribute('data-nb-remove-tpl') || '';
+      const tpl = cloudTemplates.find((t) => t.id === id);
+      if (!tpl) return;
+
+      const isPerm = Boolean(tpl.canDeletePermanently);
+      const ok = await confirmModal({
+        title: isPerm ? 'حذف القالب نهائياً' : 'إخفاء القالب من قائمتك',
+        icon: isPerm ? 'trash-2' : 'eye-off',
+        tone: isPerm ? 'danger' : 'warning',
+        message: isPerm
+          ? `سيُحذف القالب «${tpl.name}» نهائياً من السحابة لدى الجميع. هل تريد المتابعة؟`
+          : `سيتم إخفاء القالب «${tpl.name}» من جهازك وقائمتك فقط، ولن يتأثر لدى صاحبه أو بقية الفريق.`,
+        confirmText: isPerm ? 'حذف نهائي' : 'إخفاء من عندي',
+        cancelText: 'إلغاء',
+      });
+      if (!ok || disposed) return;
+
+      try {
+        const res = await removeTemplateSmart(tpl);
+        if (activeTemplateId === tpl.id) {
+          activeTemplateId = '';
+          activeTemplateName = '';
+        }
+        await refreshCloudTemplates();
+        showToast(
+          res.mode === 'deleted'
+            ? 'تم حذف القالب نهائياً بنجاح.'
+            : 'تم إخفاء القالب من قائمتك فقط.',
+          { type: 'success', duration: 2800 }
+        );
+      } catch (err) {
+        showToast(err?.message || 'تعذّرت إزالة القالب.', { type: 'error' });
+      }
+      return;
+    }
+
+    // 6) إجراءات لوحة الطبقات (تحديد، تحريك، قفل، إخفاء، حذف)
+    const lUp = targetEl.closest('[data-nb-layer-up]');
+    if (lUp instanceof HTMLButtonElement) {
+      moveLayerInStack(lUp.getAttribute('data-nb-layer-up') || '', 'up');
+      return;
+    }
+    const lDown = targetEl.closest('[data-nb-layer-down]');
+    if (lDown instanceof HTMLButtonElement) {
+      moveLayerInStack(lDown.getAttribute('data-nb-layer-down') || '', 'down');
+      return;
+    }
+    const lLock = targetEl.closest('[data-nb-layer-lock]');
+    if (lLock instanceof HTMLButtonElement) {
+      const targetLayer = studioScene.layers.find((l) => l.id === lLock.getAttribute('data-nb-layer-lock'));
+      if (targetLayer) {
+        targetLayer.locked = !targetLayer.locked;
+        if (targetLayer.locked && targetLayer.id === selectedLayerId) showNudgePad = false;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+      }
+      return;
+    }
+    const lVis = targetEl.closest('[data-nb-layer-vis]');
+    if (lVis instanceof HTMLButtonElement) {
+      const targetLayer = studioScene.layers.find((l) => l.id === lVis.getAttribute('data-nb-layer-vis'));
+      if (targetLayer) {
+        targetLayer.visible = targetLayer.visible === false;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+      }
+      return;
+    }
+    const lDel = targetEl.closest('[data-nb-layer-del]');
+    if (lDel instanceof HTMLButtonElement) {
+      const id = lDel.getAttribute('data-nb-layer-del') || '';
+      studioScene.layers = studioScene.layers.filter((l) => l.id !== id);
+      if (selectedLayerId === id) {
+        selectedLayerId = '';
+        showNudgePad = false;
+      }
+      commitStudioChange({ recordHistory: true, updateTray: true });
+      return;
+    }
+    const lSelect = targetEl.closest('[data-nb-layer-select]');
+    if (lSelect instanceof HTMLElement) {
+      selectStudioLayer(lSelect.getAttribute('data-nb-layer-select') || '');
+      return;
+    }
+
+    // 7) خصائص الخلفية والطبقات والأقنعة والإطار الزجاجي والموارد
+    const bgModeBtn = targetEl.closest('[data-nb-bg-mode]');
+    if (bgModeBtn instanceof HTMLButtonElement) {
+      studioScene.background.mode = bgModeBtn.getAttribute('data-nb-bg-mode') || 'gradient';
+      commitStudioChange({ recordHistory: true, updateTray: true });
+      return;
+    }
+
+    const gradBtn = targetEl.closest('[data-nb-grad-preset]');
+    if (gradBtn instanceof HTMLButtonElement) {
+      const preset = MODERN_GRADIENT_PRESETS.find(
+        (g) => g.id === gradBtn.getAttribute('data-nb-grad-preset')
+      );
+      if (preset) {
+        studioScene.background.mode = 'gradient';
+        studioScene.background.colorStart = preset.start;
+        studioScene.background.colorEnd = preset.end;
+        studioScene.background.angle = preset.angle;
+        studioScene.background.orbColor = preset.orb || '';
+        commitStudioChange({ recordHistory: true, updateTray: true });
+      }
+      return;
+    }
+
+    const ovStyleBtn = targetEl.closest('[data-nb-bg-ovstyle]');
+    if (ovStyleBtn instanceof HTMLButtonElement) {
+      const style = ovStyleBtn.getAttribute('data-nb-bg-ovstyle') || 'none';
+      studioScene.background.overlayStyle = style;
+      if (style !== 'none' && Number(studioScene.background.overlayOpacity || 0) === 0) {
+        studioScene.background.overlayOpacity = 62;
+      }
+      commitStudioChange({ recordHistory: true, updateTray: true });
+      return;
+    }
+
+    const sizeBtn = targetEl.closest('[data-nb-canvas-size]');
+    if (sizeBtn instanceof HTMLButtonElement) {
+      const [w, h] = (sizeBtn.getAttribute('data-nb-canvas-size') || '1080x1080').split('x').map(Number);
+      if (w >= 320 && h >= 320) {
+        studioScene.width = w;
+        studioScene.height = h;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+      }
+      return;
+    }
+
+    const addVecBtn = targetEl.closest('[data-nb-add-vector]');
+    if (addVecBtn instanceof HTMLButtonElement) {
+      const vecId = addVecBtn.getAttribute('data-nb-add-vector') || '';
+      const vecLayer = createVectorLayer(vecId);
+      studioScene.layers.push(vecLayer);
+      selectedLayerId = vecLayer.id;
+      commitStudioChange({ recordHistory: true, updateTray: true });
+      return;
+    }
+
+    const layerPropBtn = targetEl.closest('[data-nb-layer-prop]');
+    if (layerPropBtn instanceof HTMLButtonElement) {
+      const layer = getSelectedLayer();
+      if (!layer || layer.locked) return;
+      const raw = layerPropBtn.getAttribute('data-nb-layer-prop') || '';
+      const sep = raw.indexOf(':');
+      if (sep > 0) {
+        const key = raw.slice(0, sep);
+        const val = raw.slice(sep + 1);
+        layer[key] = val;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+      }
+      return;
+    }
+
+    const layerToggleBtn = targetEl.closest('[data-nb-layer-toggle]');
+    if (layerToggleBtn instanceof HTMLButtonElement) {
+      const layer = getSelectedLayer();
+      if (!layer || layer.locked) return;
+      const key = layerToggleBtn.getAttribute('data-nb-layer-toggle');
+      if (key === 'bold') {
+        layer.fontWeight = layer.fontWeight === '800' ? '500' : '800';
+      } else if (key) {
+        layer[key] = !layer[key];
+      }
+      commitStudioChange({ recordHistory: true, updateTray: true });
+      return;
+    }
+
+    const glassPropBtn = targetEl.closest('[data-nb-glass-prop]');
+    if (glassPropBtn instanceof HTMLButtonElement) {
+      const layer = getSelectedLayer();
+      if (!layer || layer.type !== 'image' || layer.locked) return;
+      const raw = glassPropBtn.getAttribute('data-nb-glass-prop') || '';
+      const sep = raw.indexOf(':');
+      if (sep > 0) {
+        const key = raw.slice(0, sep);
+        const val = raw.slice(sep + 1);
+        layer.glassFrame = layer.glassFrame || { enabled: true };
+        layer.glassFrame[key] = val;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+      }
+      return;
+    }
+
+    // 8) إجراءات استوديو الخطوة 3 المركزية
+    const stActBtn = targetEl.closest('[data-nb-studio-act]');
+    if (stActBtn instanceof HTMLButtonElement) {
+      const act = stActBtn.getAttribute('data-nb-studio-act');
+
+      if (act === 'undo') {
+        const prev = studioHistory.undo();
+        if (prev) {
+          studioScene = normalizeStudioScene(prev);
+          if (!studioScene.layers.some((l) => l.id === selectedLayerId)) selectedLayerId = '';
+          commitStudioChange({ recordHistory: false, updateTray: true });
+        }
+        return;
+      }
+
+      if (act === 'redo') {
+        const next = studioHistory.redo();
+        if (next) {
+          studioScene = normalizeStudioScene(next);
+          if (!studioScene.layers.some((l) => l.id === selectedLayerId)) selectedLayerId = '';
+          commitStudioChange({ recordHistory: false, updateTray: true });
+        }
+        return;
+      }
+
+      if (act === 'apply-cover') {
+        await handleExportStudioToCover(stActBtn, { silent: false });
+        return;
+      }
+
+      if (act === 'publish-template') {
+        await handlePublishTemplateFlow(stActBtn);
+        return;
+      }
+
+      if (act === 'new-blank-canvas') {
+        studioScene = createEmptyStudioScene({ width: 1080, height: 1080 });
+        selectedLayerId = '';
+        activeTemplateId = '';
+        activeTemplateName = '';
+        showNudgePad = false;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+        showToast('تم إنشاء مساحة تصميم فارغة.', { type: 'info', duration: 2200 });
+        return;
+      }
+
+      if (act === 'restore-hidden-tpls') {
+        restoreUserHiddenTemplates();
+        await refreshCloudTemplates();
+        showToast('تمت استعادة القوالب المخفية في قائمتك.', { type: 'success', duration: 2400 });
+        return;
+      }
+
+      if (act === 'add-text') {
+        await addNewTextLayerFlow('');
+        return;
+      }
+
+      if (act === 'add-title-text') {
+        await addNewTextLayerFlow(form.title);
+        return;
+      }
+
+      if (act === 'edit-text') {
+        await editSelectedTextLayerFlow();
+        return;
+      }
+
+      if (act === 'pick-font') {
+        const layer = getSelectedLayer();
+        if (!layer || layer.type !== 'text' || layer.locked) return;
+        const fonts = getAvailableTemplateFonts();
+        const picked = await openGlassPickerSheet({
+          title: 'اختر الخط العربي (يُحفظ تلقائياً)',
+          icon: 'case-sensitive',
+          selectedValue: layer.fontFamily,
+          searchable: fonts.length > 5,
+          searchPlaceholder: 'ابحث باسم الخط...',
+          options: fonts.map((f) => ({
+            value: f.id,
+            label: f.label,
+            sub: f.isCustom ? 'خط مرفوع في الاستوديو' : 'خط النظام المعتمد',
+            badge: f.isCustom ? 'مخصّص' : '',
+            previewFont: f.family,
+          })),
+        });
+        if (picked && !disposed) {
+          layer.fontFamily = picked;
+          setPreferredStudioFont(picked);
+          await ensureStudioFontReady(picked);
+          commitStudioChange({ recordHistory: true, updateTray: true });
+        }
+        return;
+      }
+
+      if (act === 'add-overlay-image' || act === 'pick-bg-photo' || act === 'import-template-image' || act === 'upload-cover-direct') {
+        filePickMode =
+          act === 'pick-bg-photo'
+            ? 'bg'
+            : act === 'import-template-image'
+            ? 'template-image'
+            : act === 'upload-cover-direct'
+            ? 'cover-direct'
+            : 'overlay';
+        const inp = container.querySelector('#nb-studio-file');
+        if (inp instanceof HTMLInputElement) inp.click();
+        return;
+      }
+
+      if (act === 'clear-bg-photo') {
+        studioScene.background.imageUrl = '';
+        commitStudioChange({ recordHistory: true, updateTray: true });
+        return;
+      }
+
+      if (act === 'toggle-glass-frame') {
+        const layer = getSelectedLayer();
+        if (!layer || layer.type !== 'image' || layer.locked) return;
+        layer.glassFrame = layer.glassFrame || {
+          enabled: false,
+          padding: 16,
+          tint: 'frost',
+          opacity: 82,
+          blur: 14,
+          borderWidth: 2,
+        };
+        layer.glassFrame.enabled = !layer.glassFrame.enabled;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+        return;
+      }
+
+      if (act === 'toggle-lock-selected') {
+        const layer = getSelectedLayer();
+        if (!layer) return;
+        layer.locked = !layer.locked;
+        if (layer.locked) showNudgePad = false;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+        return;
+      }
+
+      if (act === 'center-selected') {
+        const layer = getSelectedLayer();
+        if (!layer || layer.locked) return;
+        layer.x = 50;
+        layer.y = 50;
+        commitStudioChange({ recordHistory: true, updateTray: false, updateHud: false });
+        return;
+      }
+
+      if (act === 'toggle-nudge') {
+        showNudgePad = !showNudgePad;
+        renderStudioStageOverlaysUI();
+        return;
+      }
+
+      if (act === 'duplicate-selected') {
+        const layer = getSelectedLayer();
+        if (!layer || layer.locked) return;
+        const copy = JSON.parse(JSON.stringify(layer));
+        copy.id = `${layer.type.slice(0, 3)}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        copy.x = Math.min(92, Number(copy.x || 50) + 4);
+        copy.y = Math.min(92, Number(copy.y || 50) + 4);
+        copy.name = `${copy.name || 'طبقة'} (نسخة)`;
+        studioScene.layers.push(copy);
+        selectedLayerId = copy.id;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+        return;
+      }
+
+      if (act === 'delete-selected') {
+        if (!selectedLayerId) return;
+        studioScene.layers = studioScene.layers.filter((l) => l.id !== selectedLayerId);
+        selectedLayerId = '';
+        showNudgePad = false;
+        commitStudioChange({ recordHistory: true, updateTray: true });
+        return;
+      }
+    }
+
+    // 9) رقائق المصادر وحذف الوسوم ومفاتيح التبديل في الخطوة 2
     const sourceChip = targetEl.closest('[data-nb-source-chip]');
     if (sourceChip instanceof HTMLButtonElement) {
       const val = sourceChip.getAttribute('data-nb-source-chip') || '';
       form.sourceLabel = val;
       const inp = container.querySelector('#nb-source');
       if (inp instanceof HTMLInputElement) inp.value = val;
+      container.querySelectorAll('[data-nb-source-chip]').forEach((el) => {
+        el.classList.toggle('is-active', el.getAttribute('data-nb-source-chip') === val);
+      });
       scheduleLocalAutosave();
       return;
     }
@@ -2895,7 +4599,6 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 7) مفاتيح التبديل (سرية اسم الكاتب + عاجل)
     const switchBtn = targetEl.closest('[data-nb-switch]');
     if (switchBtn instanceof HTMLButtonElement) {
       const kind = switchBtn.getAttribute('data-nb-switch');
@@ -2933,7 +4636,7 @@ export async function renderNotebookView(container, params = {}) {
       }
     }
 
-    // 8) الإجراءات العامة للدفتر والتقويم الذكي والتصدير
+    // 10) الإجراءات العامة للدفتر والتقويم الذكي
     const actionBtn = targetEl.closest('[data-nb-action]');
     if (actionBtn instanceof HTMLButtonElement) {
       const action = actionBtn.getAttribute('data-nb-action');
@@ -2988,115 +4691,13 @@ export async function renderNotebookView(container, params = {}) {
         return;
       }
 
-      if (action === 'clear-tpl-search') {
-        templateQuery = '';
-        const inp = container.querySelector('#nb-tpl-search');
-        if (inp instanceof HTMLInputElement) {
-          inp.value = '';
-          inp.focus();
-        }
-        renderTemplateRailUI();
-        return;
-      }
-
-      if (action === 'pick-tpl-photo') {
-        const inp = container.querySelector('#nb-tpl-photo-file');
-        if (inp instanceof HTMLInputElement) inp.click();
-        return;
-      }
-
-      if (action === 'clear-tpl-photo') {
-        if (templatePhotoObjectUrl) {
-          URL.revokeObjectURL(templatePhotoObjectUrl);
-          templatePhotoObjectUrl = '';
-        }
-        templatePhotoSrc = '';
-        templateDirtySinceLastUpload = true;
-        renderTemplateControlsUI();
-        scheduleCanvasRedraw();
-        return;
-      }
-
-      if (action === 'apply-template-cover') {
-        await handleExportTemplateToPost(actionBtn, { silent: false });
-        return;
-      }
-
-      if (action === 'download-template') {
-        const canvas = container.querySelector('#nb-tpl-canvas');
-        if (!(canvas instanceof HTMLCanvasElement)) return;
-        setButtonBusy(actionBtn, true, 'جارٍ الحفظ...');
-        try {
-          await renderTemplateToCanvas(
-            canvas,
-            getSelectedTemplate(),
-            templateEditorState,
-            templatePhotoSrc
-          );
-          await downloadCanvasImage(canvas, form.title || getSelectedTemplate().name);
-          showToast('تم تحميل الصورة إلى جهازك بجودة عالية.', { type: 'success' });
-        } catch (err) {
-          showToast(err?.message || 'تعذّر تحميل الصورة.', { type: 'error' });
-        } finally {
-          if (!disposed) setButtonBusy(actionBtn, false);
-        }
-        return;
-      }
-
-      if (action === 'share-template') {
-        const canvas = container.querySelector('#nb-tpl-canvas');
-        if (!(canvas instanceof HTMLCanvasElement)) return;
-        setButtonBusy(actionBtn, true, 'تجهيز...');
-        try {
-          await renderTemplateToCanvas(
-            canvas,
-            getSelectedTemplate(),
-            templateEditorState,
-            templatePhotoSrc
-          );
-          const res = await shareCanvasImage(canvas, {
-            title: form.title || ORG_INFO.defaultAuthorName,
-            text: form.title || '',
-            baseName: getSelectedTemplate().name,
-          });
-          if (res.downloaded) {
-            showToast('تم تحميل الصورة لمشاركتها من جهازك.', { type: 'info' });
-          }
-        } catch (err) {
-          if (err?.name !== 'AbortError') {
-            showToast(err?.message || 'تعذّرت مشاركة الصورة.', { type: 'error' });
-          }
-        } finally {
-          if (!disposed) setButtonBusy(actionBtn, false);
-        }
-        return;
-      }
-
-      if (action === 'pick-cover') {
-        const inp = container.querySelector('#nb-cover-file');
-        if (inp instanceof HTMLInputElement) inp.click();
-        return;
-      }
-
-      if (action === 'remove-cover') {
-        form.coverImageUrl = '';
-        form.coverImageKey = '';
-        form.coverImageSha256 = '';
-        form.coverImageCaption = '';
-        form.coverImageMetaText = '';
-        renderDirectUploadAreaUI();
-        renderCoverReadyNoticeUI();
-        scheduleLocalAutosave();
-        return;
-      }
-
       if (action === 'new-blank') {
-        if (hasAnyContent(form)) {
+        if (hasAnyContent(form) || hasStudioDesignContent()) {
           const ok = await confirmModal({
             title: 'بدء منشور جديد فارغ',
             icon: 'file-plus-2',
             tone: 'warning',
-            message: 'سيتم تفريغ الدفتر وحذف المسودة المحلية الحالية على هذا الجهاز. هل تريد المتابعة؟',
+            message: 'سيتم تفريغ الدفتر والتصميم الحالي وحذف المسودة المحلية على هذا الجهاز. هل تريد المتابعة؟',
             confirmText: 'البدء من جديد',
             cancelText: 'إلغاء',
           });
@@ -3105,14 +4706,15 @@ export async function renderNotebookView(container, params = {}) {
 
         removeLocalDraft(localDraftKey);
         Object.assign(form, createEmptyFormState(sections));
+        ensureValidSubcategory();
         localDraftKey = getLocalDraftKey(currentUid, '');
-        if (templatePhotoObjectUrl) {
-          URL.revokeObjectURL(templatePhotoObjectUrl);
-          templatePhotoObjectUrl = '';
-        }
-        templatePhotoSrc = '';
-        templateEditorState = buildDefaultEditorStateForTemplate(getSelectedTemplate());
-        templateDirtySinceLastUpload = false;
+        studioScene = createEmptyStudioScene({ width: 1080, height: 1080 });
+        studioHistory.reset(studioScene);
+        selectedLayerId = '';
+        activeTemplateId = '';
+        activeTemplateName = '';
+        studioDirtySinceCoverSync = false;
+        showNudgePad = false;
         currentStep = 1;
         readPreviewMode = false;
         isDirty = false;
@@ -3120,12 +4722,12 @@ export async function renderNotebookView(container, params = {}) {
         saveStateTone = 'idle';
         saveStateLabel = 'دفتر جديد';
         renderCurrentStep();
-        showToast('تم فتح دفتر أبيض جديد.', { type: 'info' });
+        showToast('تم فتح دفتر جديد فارغ.', { type: 'info' });
       }
       return;
     }
 
-    // 9) النقر داخل الورقة البيضاء يعيد إظهار شريط الأدوات إذا كان مطوياً للتركيز
+    // 11) النقر داخل الورقة البيضاء يعيد إظهار شريط الأدوات إذا كان مطوياً للتركيز
     if (
       currentStep === 1 &&
       dockCollapsedForTyping &&
@@ -3148,10 +4750,14 @@ export async function renderNotebookView(container, params = {}) {
     disposed = true;
     if (autosaveTimer) window.clearTimeout(autosaveTimer);
     if (canvasRenderRaf) window.cancelAnimationFrame(canvasRenderRaf);
-    if (templatePhotoObjectUrl) {
-      URL.revokeObjectURL(templatePhotoObjectUrl);
-      templatePhotoObjectUrl = '';
+    for (const url of objectUrlsToRevoke) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // تجاهل
+      }
     }
+    objectUrlsToRevoke.clear();
     clearAdaptiveDock(DOCK_ID);
     setFullscreenMode(false);
     container.removeEventListener('input', onInput);
