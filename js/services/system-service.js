@@ -3,6 +3,7 @@
 // استوديو حجرية برس (Hujariya Press) — متوافقة تماماً مع قواعد Firestore
 // system_settings/* + staff/{uid} + staff/{uid}/notes + support_tickets + analytics_daily
 // تشفير رمز PIN عبر Web Crypto (SHA-256 + Salt) + رفع الشعارات والصور والخطوط إلى R2
+// + توحيد الأقسام والتصنيفات الفرعية وتحميل فوري للخطوط العربية على Canvas
 // =============================================================================
 
 import * as constants from '../config/constants.js';
@@ -63,6 +64,51 @@ function getActorInfo(state = appState.getState()) {
       constants.ORG_INFO?.defaultAuthorName ||
       'عضو كادر',
     role: staff.role || 'correspondent',
+  };
+}
+
+function normalizeSectionItem(item, index = 0) {
+  const raw = item && typeof item === 'object' ? item : {};
+  const name = String(raw.name || '').trim().slice(0, 48);
+  if (!name) return null;
+
+  const rawId = String(raw.id || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '');
+  const id = rawId || `sec_${Date.now().toString(36)}_${index}`;
+
+  const defaultMatch = (constants.DEFAULT_SECTIONS || []).find((s) => s.id === id);
+  let subcategories = [];
+
+  if (Array.isArray(raw.subcategories)) {
+    subcategories = Array.from(
+      new Set(
+        raw.subcategories
+          .map((sub) => String(sub || '').trim().slice(0, 48))
+          .filter(Boolean)
+      )
+    );
+  } else if (typeof raw.subcategories === 'string' && raw.subcategories.trim()) {
+    subcategories = Array.from(
+      new Set(
+        raw.subcategories
+          .split(/[,،\n]+/)
+          .map((sub) => sub.trim().slice(0, 48))
+          .filter(Boolean)
+      )
+    );
+  } else if (defaultMatch && Array.isArray(defaultMatch.subcategories)) {
+    subcategories = [...defaultMatch.subcategories];
+  }
+
+  return {
+    id,
+    name,
+    icon: String(raw.icon || 'folder').trim(),
+    visible: raw.visible !== false,
+    order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : index,
+    subcategories,
   };
 }
 
@@ -173,7 +219,6 @@ export async function uploadSystemFontFile(file, { label = '' } = {}) {
     throw new Error('صيغة الملف غير مدعومة؛ اختر ملف خط بصيغة TTF أو OTF أو WOFF2 أو WOFF.');
   }
 
-  // ضبط نوع MIME القياسي لتفادي فراغ file.type في بعض متصفحات أندرويد
   const preparedFile =
     file.type && /^font\//i.test(file.type)
       ? file
@@ -259,10 +304,22 @@ export async function loadAllSystemSettings() {
     readSettingDocSafe('emergency'),
   ]);
 
-  const sections =
+  const rawSections =
     Array.isArray(sectionsDoc.items) && sectionsDoc.items.length > 0
       ? sectionsDoc.items
+      : Array.isArray(sectionsDoc.sections) && sectionsDoc.sections.length > 0
+      ? sectionsDoc.sections
       : constants.DEFAULT_SECTIONS || [];
+
+  const sections = rawSections
+    .map((sec, idx) => normalizeSectionItem(sec, idx))
+    .filter(Boolean)
+    .sort((a, b) => a.order - b.order);
+
+  const suggestedSources =
+    Array.isArray(sectionsDoc.suggestedSources) && sectionsDoc.suggestedSources.length > 0
+      ? sectionsDoc.suggestedSources
+      : constants.DEFAULT_SUGGESTED_SOURCES || [];
 
   const fonts = Array.isArray(fontsDoc.items) ? fontsDoc.items : [];
 
@@ -285,7 +342,8 @@ export async function loadAllSystemSettings() {
       ),
       templateBrandTagline: String(branding.templateBrandTagline || ''),
     },
-    sections,
+    sections: sections.length > 0 ? sections : constants.DEFAULT_SECTIONS || [],
+    suggestedSources,
     fonts,
     emergency: {
       active: Boolean(emergency.active),
@@ -374,34 +432,36 @@ export async function saveSectionsSettings(sectionsList = []) {
     throw new Error('لا تملك صلاحية تعديل أقسام الموقع.');
   }
 
+  const existingSections = Array.isArray(st.settings?.sections) ? st.settings.sections : [];
+  const existingById = new Map(existingSections.map((s) => [s.id, s]));
+
   const cleaned = [];
   const seen = new Set();
   for (let i = 0; i < sectionsList.length; i += 1) {
-    const item = sectionsList[i] || {};
-    const name = String(item.name || '').trim().slice(0, 48);
-    if (!name) continue;
-    const rawId = String(item.id || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '');
-    const id = rawId || `sec_${Date.now().toString(36)}_${i}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-
-    cleaned.push({
-      id,
-      name,
-      icon: String(item.icon || 'folder').trim(),
-      visible: item.visible !== false,
-      order: i,
-    });
+    const raw = sectionsList[i] || {};
+    const prev = raw.id ? existingById.get(raw.id) : null;
+    const normalized = normalizeSectionItem(
+      {
+        ...raw,
+        subcategories:
+          raw.subcategories !== undefined
+            ? raw.subcategories
+            : prev?.subcategories,
+        order: i,
+      },
+      i
+    );
+    if (!normalized || seen.has(normalized.id)) continue;
+    seen.add(normalized.id);
+    cleaned.push(normalized);
   }
 
   if (cleaned.length === 0) {
     throw new Error('يجب الإبقاء على قسم واحد نشط على الأقل.');
   }
 
-  await writeSettingDoc('sections', { items: cleaned });
+  // الحفظ في الحقلين (items + sections) لضمان التوافق التام بين auth.js والموقع العام
+  await writeSettingDoc('sections', { items: cleaned, sections: cleaned });
   mergeSettingsIntoState({ sections: cleaned });
   return { ok: true, sections: cleaned };
 }
@@ -453,29 +513,61 @@ export function injectCustomFontsIntoDocument(fontsList = []) {
     if (!family) continue;
 
     const linkId = buildFontElementId({ id: f.id, name: family, url: f.url });
-    if (document.getElementById(linkId)) continue;
-
-    if (/\.css($|\?)|fonts\.googleapis\.com/i.test(f.url)) {
-      const link = document.createElement('link');
-      link.id = linkId;
-      link.rel = 'stylesheet';
-      link.href = f.url;
-      document.head.appendChild(link);
-    } else {
-      const fmt = f.format || detectFontFormatInfo(f.url).format;
-      const srcRule = fmt
-        ? `url("${f.url}") format("${fmt}")`
-        : `url("${f.url}")`;
-      const style = document.createElement('style');
-      style.id = linkId;
-      style.textContent = `@font-face { font-family: "${family}"; src: ${srcRule}; font-weight: 100 900; font-style: normal; font-display: swap; }`;
-      document.head.appendChild(style);
+    if (!document.getElementById(linkId)) {
+      if (/\.css($|\?)|fonts\.googleapis\.com/i.test(f.url)) {
+        const link = document.createElement('link');
+        link.id = linkId;
+        link.rel = 'stylesheet';
+        link.href = f.url;
+        document.head.appendChild(link);
+      } else {
+        const fmt = f.format || detectFontFormatInfo(f.url).format;
+        const srcRule = fmt
+          ? `url("${f.url}") format("${fmt}")`
+          : `url("${f.url}")`;
+        const style = document.createElement('style');
+        style.id = linkId;
+        style.textContent = `@font-face { font-family: "${family}"; src: ${srcRule}; font-weight: 100 900; font-style: normal; font-display: swap; }`;
+        document.head.appendChild(style);
+      }
     }
 
     if (document.fonts && typeof document.fonts.load === 'function') {
-      document.fonts.load(`700 22px "${family}"`).catch(() => {});
+      document.fonts.load(`700 28px "${family}"`, 'حجرية برس').catch(() => {});
     }
   }
+}
+
+/**
+ * التأكد من جاهزية خط معيّن في ذاكرة المتصفح قبل الرسم الفعلي على Canvas.
+ */
+export async function ensureFontLoaded(familyName = '') {
+  const clean = String(familyName || '').replace(/["'`;\\{}]/g, '').trim();
+  if (!clean || clean === 'system-arabic') return true;
+
+  const fontsList = appState.getState().settings?.fonts || [];
+  if (fontsList.length > 0) {
+    injectCustomFontsIntoDocument(fontsList);
+  }
+
+  if (typeof document === 'undefined' || !document.fonts || typeof document.fonts.load !== 'function') {
+    return true;
+  }
+
+  try {
+    await Promise.race([
+      Promise.all([
+        document.fonts.load(`400 28px "${clean}"`, 'حجرية برس'),
+        document.fonts.load(`700 28px "${clean}"`, 'حجرية برس'),
+        document.fonts.load(`800 28px "${clean}"`, 'حجرية برس'),
+      ]),
+      new Promise((resolve) => window.setTimeout(resolve, 1800)),
+    ]);
+  } catch {
+    // عدم تعطيل الرسم عند تأخر خط خارجي
+  }
+
+  return true;
 }
 
 export async function saveEmergencySettings(input = {}) {
@@ -510,7 +602,7 @@ export async function saveAdsSettings(input = {}) {
     headerSlotEnabled: Boolean(input.headerSlotEnabled),
     articleSlotEnabled: Boolean(input.articleSlotEnabled),
     sponsorBadgeText: String(input.sponsorBadgeText || 'محتوى إعلاني').trim().slice(0, 48),
-    contactWhatsApp: String(input.contactWhatsApp || '').trim().slice(0, 32),
+    contactWhatsApp: String(input.contactWhatsApp || '').trim().slice(0, 120),
   };
 
   await writeSettingDoc('ads', clean);
@@ -656,7 +748,6 @@ export async function updateMyPersonalProfile(patch = {}) {
 
   await fb.updateDoc(fb.doc(fb.db, STAFF_COLLECTION, actor.uid), updateData);
 
-  // مزامنة بطاقة «أقلام حجرية برس» إذا كانت مفعّلة لهذا العضو
   if (currentStaff.publicWriterEnabled) {
     try {
       await fb.updateDoc(fb.doc(fb.db, PUBLIC_WRITERS_COLLECTION, actor.uid), {
@@ -1043,7 +1134,6 @@ export async function addSupportTicketReply(ticketId, bodyText) {
     createdAt: fb.serverTimestamp(),
   });
 
-  // يتوافق تماماً مع hasOnly(['status', 'lastReplyAt', 'updatedAt']) في قواعد Firestore
   await fb.updateDoc(fb.doc(fb.db, SUPPORT_COLLECTION, tid), {
     status: isDev ? 'in_progress' : 'open',
     lastReplyAt: fb.serverTimestamp(),
