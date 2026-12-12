@@ -1,39 +1,31 @@
 // =============================================================================
-// محرك القوالب والمونتاج الاحترافي (نمط PixelLab) — استوديو حجرية برس
-// دعم كامل للشفافية الحقيقية للشعارات والصور المفرغة (PNG) + خلفية شفافة
-// طبقات حرة: نصوص متعددة + ملصقات/صور مفرغة إضافية + أشكال هندسية + فلاتر احترافية
-// إطار تحديد تفاعلي (Selection Box) + حساب دقيق لمناطق اللمس (HitBoxes)
+// المحرك المركزي السحابي للقوالب ومونتاج الصور (نمط PixelLab Pro) — استوديو حجرية برس
+// حفظ سحابي كامل للمشاريع والقوالب في Firestore + رفع تلقائي لصور R2 قبل الحفظ
+// تضمين صورة الخلفية ومعاينة القالب داخل قوالب الفريق + دعم كامل للشفافية PNG
+// حدود موسّعة للتكبير والخطوط + تقويس النص العربي المتصل + أشكال احترافية + ظلال X/Y
 // متوافق بالكامل مع الخطوة 3 في «الدفتر الأبيض» وعقد JSON لقوالب Gemini
 // =============================================================================
 
 import { COLLECTIONS, ORG_INFO } from '../config/constants.js';
-import {
-  addDoc,
-  collection,
-  db,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-} from '../config/firebase-config.js';
-import { getState } from '../core/state.js';
+import * as fb from '../config/firebase-config.js';
+import { getState, isAdmin, isDeveloper } from '../core/state.js';
+import { normalizeToDate } from '../core/ui.js';
+import * as mediaService from './media-service.js';
 
 const TEMPLATES_COLLECTION = COLLECTIONS?.TEMPLATES || 'templates';
+const DESIGNER_PROJECTS_COLLECTION = COLLECTIONS?.DESIGNER_PROJECTS || 'designerProjects';
 const USER_PINNED_TPL_KEY = 'hp_user_pinned_templates_v1';
+const LOCAL_PROJECTS_BACKUP_KEY = 'hp_designer_projects_v1';
 
-// ذاكرة مؤقتة للصور والشعارات المفكوكة لضمان سلاسة 60 إطار/ثانية عند السحب والتدوير باللمس
+// ذاكرة مؤقتة للصور والشعارات المفكوكة لسلاسة 60 إطار/ثانية عند السحب والتدوير باللمس
 const decodedImageCache = new Map();
-const MAX_IMAGE_CACHE_SIZE = 32;
+const MAX_IMAGE_CACHE_SIZE = 40;
 
 // =============================================================================
 // 1. المقاسات القياسية، فلاتر الصور، وعقد JSON الخارجي لقوالب Gemini
 // =============================================================================
 
-export const TEMPLATE_SCHEMA_VERSION = '2.0';
+export const TEMPLATE_SCHEMA_VERSION = '2.2';
 
 export const CANVAS_SIZE_PRESETS = Object.freeze([
   { id: 'square', label: 'مربع 1:1', width: 1080, height: 1080 },
@@ -41,6 +33,7 @@ export const CANVAS_SIZE_PRESETS = Object.freeze([
   { id: 'story', label: 'ستوري 9:16', width: 1080, height: 1920 },
   { id: 'wide', label: 'عريض 16:9', width: 1600, height: 900 },
   { id: 'yt-thumb', label: 'غلاف 1280×720', width: 1280, height: 720 },
+  { id: 'banner', label: 'بانر 1500×500', width: 1500, height: 500 },
 ]);
 
 export const PHOTO_FILTER_PRESETS = Object.freeze([
@@ -152,7 +145,7 @@ export const PHOTO_FILTER_PRESETS = Object.freeze([
 
 export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب إخباري لاستوديو «حجرية برس» بصيغة JSON صالحة فقط (بدون أي شرح خارج كود JSON) وفق هذا العقد القياسي تماماً:
 {
-  "schemaVersion": "2.0",
+  "schemaVersion": "2.2",
   "name": "اسم القالب المختصر بالعربية",
   "category": "عاجل | بطاقة | تقرير | ميداني | بيان | إنفوجرافيك",
   "tags": ["عاجل", "الحجرية", "تصميم"],
@@ -173,6 +166,7 @@ export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب 
   },
   "photo": {
     "mode": "full | top-card | circle | framed | none",
+    "defaultImageUrl": "",
     "x": 0.0,
     "y": 0.0,
     "w": 1.0,
@@ -258,7 +252,7 @@ export function getAvailableTemplateFonts() {
 export const BUILTIN_TEMPLATES = Object.freeze([
   {
     id: 'tpl-breaking-crimson',
-    schemaVersion: '2.0',
+    schemaVersion: '2.2',
     source: 'builtin',
     name: 'عاجل — قرمزي',
     category: 'عاجل',
@@ -269,6 +263,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     width: 1080,
     height: 1080,
     thumbGradient: ['#d91b3e', '#7a0920'],
+    thumbImageUrl: '',
     theme: {
       background: '#16080f',
       backgroundEnd: '#470618',
@@ -281,6 +276,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     photo: {
       mode: 'full',
+      defaultImageUrl: '',
       x: 0,
       y: 0,
       w: 1,
@@ -330,7 +326,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-quote-portrait',
-    schemaVersion: '2.0',
+    schemaVersion: '2.2',
     source: 'builtin',
     name: 'بطاقة تصريح',
     category: 'بطاقة',
@@ -341,6 +337,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     width: 1080,
     height: 1080,
     thumbGradient: ['#e11d48', '#9f1239'],
+    thumbImageUrl: '',
     theme: {
       background: '#fff1f2',
       backgroundEnd: '#ffe4e6',
@@ -353,6 +350,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     photo: {
       mode: 'circle',
+      defaultImageUrl: '',
       x: 0.5,
       y: 0.22,
       w: 0.32,
@@ -402,7 +400,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-report-feature',
-    schemaVersion: '2.0',
+    schemaVersion: '2.2',
     source: 'builtin',
     name: 'غلاف تقرير خاص',
     category: 'تقرير',
@@ -413,6 +411,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     width: 1080,
     height: 1080,
     thumbGradient: ['#334155', '#0f172a'],
+    thumbImageUrl: '',
     theme: {
       background: '#ffffff',
       backgroundEnd: '#fff1f2',
@@ -425,6 +424,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     photo: {
       mode: 'top-card',
+      defaultImageUrl: '',
       x: 0.05,
       y: 0.045,
       w: 0.9,
@@ -474,7 +474,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-field-pulse',
-    schemaVersion: '2.0',
+    schemaVersion: '2.2',
     source: 'builtin',
     name: 'نبض الميدان',
     category: 'ميداني',
@@ -485,6 +485,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     width: 1080,
     height: 1080,
     thumbGradient: ['#0f766e', '#115e59'],
+    thumbImageUrl: '',
     theme: {
       background: '#0f172a',
       backgroundEnd: '#1e293b',
@@ -497,6 +498,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     photo: {
       mode: 'framed',
+      defaultImageUrl: '',
       x: 0.05,
       y: 0.05,
       w: 0.9,
@@ -546,7 +548,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-official-statement',
-    schemaVersion: '2.0',
+    schemaVersion: '2.2',
     source: 'builtin',
     name: 'بيان وتنويه',
     category: 'بيان',
@@ -557,6 +559,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     width: 1080,
     height: 1080,
     thumbGradient: ['#e11d48', '#881337'],
+    thumbImageUrl: '',
     theme: {
       background: '#ffffff',
       backgroundEnd: '#ffe4e6',
@@ -569,6 +572,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     photo: {
       mode: 'none',
+      defaultImageUrl: '',
       x: 0,
       y: 0,
       w: 1,
@@ -618,7 +622,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-blank-canvas',
-    schemaVersion: '2.0',
+    schemaVersion: '2.2',
     source: 'builtin',
     name: 'لوحة حرة (PixelLab)',
     category: 'تصميم حر',
@@ -629,6 +633,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     width: 1080,
     height: 1080,
     thumbGradient: ['#1e161d', '#4c0519'],
+    thumbImageUrl: '',
     theme: {
       background: '#ffffff',
       backgroundEnd: '#f8fafc',
@@ -641,6 +646,7 @@ export const BUILTIN_TEMPLATES = Object.freeze([
     },
     photo: {
       mode: 'full',
+      defaultImageUrl: '',
       x: 0,
       y: 0,
       w: 1,
@@ -691,7 +697,144 @@ export const BUILTIN_TEMPLATES = Object.freeze([
 ]);
 
 // =============================================================================
-// 4. إدارة التثبيت والقوالب السحابية وتطبيع عقد JSON
+// 4. محرك الترقية السحابية للوسائط (رفع تلقائي لـ blob:/data: إلى Cloudflare R2)
+// =============================================================================
+
+function isLocalVolatileSrc(src) {
+  const s = String(src || '').trim();
+  return s.startsWith('blob:') || s.startsWith('data:');
+}
+
+function isRemoteOrStaticSrc(src) {
+  const s = String(src || '').trim();
+  return /^https?:\/\//i.test(s) || s.startsWith('./') || s.startsWith('/');
+}
+
+async function uploadLocalImageUrlToR2(
+  src,
+  { folder = 'designer/assets', preserveAlpha = false, maxSide = 2000 } = {}
+) {
+  const clean = String(src || '').trim();
+  if (!clean) return '';
+  if (isRemoteOrStaticSrc(clean)) return clean;
+  if (!isLocalVolatileSrc(clean)) return clean;
+
+  if (typeof mediaService.uploadCanvasImage !== 'function') {
+    throw new Error('خدمة رفع الوسائط السحابية (R2) غير متاحة حالياً.');
+  }
+
+  const img = await loadImageCached(clean);
+  if (!img) {
+    throw new Error('تعذّرت قراءة إحدى الصور المحلية قبل رفعها للسحابة.');
+  }
+
+  const iw = img.naturalWidth || img.width || 1080;
+  const ih = img.naturalHeight || img.height || 1080;
+  const ratio = Math.min(1, maxSide / Math.max(iw, ih));
+  const w = Math.max(1, Math.round(iw * ratio));
+  const h = Math.max(1, Math.round(ih * ratio));
+
+  const offscreen = document.createElement('canvas');
+  offscreen.width = w;
+  offscreen.height = h;
+  const ctx = offscreen.getContext('2d');
+  if (!ctx) throw new Error('تعذّر تجهيز الصورة للرفع السحابي.');
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const ext = preserveAlpha ? 'png' : 'webp';
+  const uploaded = await mediaService.uploadCanvasImage(offscreen, {
+    folder,
+    fileName: `asset-${Date.now().toString(36)}.${ext}`,
+    mimeType: preserveAlpha ? 'image/png' : 'image/webp',
+    quality: 0.92,
+  });
+
+  if (!uploaded?.url) {
+    throw new Error('لم يُرجع الجسر السحابي رابطاً دائماً للصورة المرفوعة.');
+  }
+  return uploaded.url;
+}
+
+/**
+ * توليد ورفع صورة معاينة مصغّرة (480px) للتصميم إلى R2 لعرضها في المشاريع والقوالب.
+ */
+export async function uploadDesignerThumbnail(canvas, { folder = 'designer/thumbs' } = {}) {
+  if (!(canvas instanceof HTMLCanvasElement)) return '';
+  if (typeof mediaService.uploadCanvasImage !== 'function') return '';
+
+  try {
+    const maxSide = 480;
+    const scale = Math.min(1, maxSide / Math.max(canvas.width || 1, canvas.height || 1));
+    const tw = Math.max(60, Math.round((canvas.width || 480) * scale));
+    const th = Math.max(60, Math.round((canvas.height || 480) * scale));
+
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = tw;
+    thumbCanvas.height = th;
+    const tctx = thumbCanvas.getContext('2d');
+    if (!tctx) return '';
+    tctx.drawImage(canvas, 0, 0, tw, th);
+
+    const up = await mediaService.uploadCanvasImage(thumbCanvas, {
+      folder,
+      fileName: `thumb-${Date.now().toString(36)}.webp`,
+      quality: 0.82,
+    });
+    return String(up?.url || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * تحويل جميع صور التصميم المحلية (الخلفية + الشعار + الملصقات المفرغة) إلى روابط دائمة في R2.
+ */
+export async function hydrateDesignerAssetsToCloud(editorState = {}, photoSrc = '') {
+  const nextState = JSON.parse(JSON.stringify(editorState || {}));
+  let uploadedCount = 0;
+
+  let nextPhotoUrl = String(photoSrc || '').trim();
+  if (isLocalVolatileSrc(nextPhotoUrl)) {
+    nextPhotoUrl = await uploadLocalImageUrlToR2(nextPhotoUrl, {
+      folder: 'designer/backgrounds',
+      preserveAlpha: false,
+      maxSide: 2200,
+    });
+    uploadedCount += 1;
+  }
+
+  if (nextState.showLogo && isLocalVolatileSrc(nextState.logoSrc)) {
+    nextState.logoSrc = await uploadLocalImageUrlToR2(nextState.logoSrc, {
+      folder: 'designer/logos',
+      preserveAlpha: true,
+      maxSide: 1200,
+    });
+    uploadedCount += 1;
+  }
+
+  if (Array.isArray(nextState.extraImages) && nextState.extraImages.length > 0) {
+    for (const imgLayer of nextState.extraImages) {
+      if (imgLayer && isLocalVolatileSrc(imgLayer.src)) {
+        imgLayer.src = await uploadLocalImageUrlToR2(imgLayer.src, {
+          folder: 'designer/layers',
+          preserveAlpha: true,
+          maxSide: 1600,
+        });
+        uploadedCount += 1;
+      }
+    }
+  }
+
+  return {
+    photoUrl: nextPhotoUrl,
+    editorState: nextState,
+    uploadedCount,
+  };
+}
+
+// =============================================================================
+// 5. إدارة القوالب السحابية (Firestore + R2) وتطبيع عقد JSON
 // =============================================================================
 
 export function getUserPinnedTemplateIds() {
@@ -759,8 +902,8 @@ export function validateAndNormalizeTemplateJson(input) {
     throw new Error('كود القالب ينقصه اسم القالب في الحقل "name".');
   }
 
-  const width = Math.max(480, Math.min(2400, Number(obj.width) || 1080));
-  const height = Math.max(480, Math.min(2400, Number(obj.height) || 1080));
+  const width = Math.max(320, Math.min(3000, Number(obj.width) || 1080));
+  const height = Math.max(320, Math.min(3000, Number(obj.height) || 1080));
 
   const theme = obj.theme && typeof obj.theme === 'object' ? obj.theme : {};
   const photo = obj.photo && typeof obj.photo === 'object' ? obj.photo : {};
@@ -774,16 +917,33 @@ export function validateAndNormalizeTemplateJson(input) {
   const allowedAlign = new Set(['right', 'center', 'left']);
   const allowedLogoShapes = new Set(['none', 'rounded', 'circle']);
 
+  const defaultPhotoUrl = String(
+    photo.defaultImageUrl || obj.defaultPhotoUrl || ''
+  ).trim();
+
+  const normalizedExtraTitles = Array.isArray(obj.presetExtraTitles)
+    ? obj.presetExtraTitles.slice(0, 10).map((t) => createExtraTitleLayer(t))
+    : [];
+  const normalizedExtraImages = Array.isArray(obj.presetExtraImages)
+    ? obj.presetExtraImages
+        .slice(0, 8)
+        .filter((im) => im && isRemoteOrStaticSrc(im.src))
+        .map((im) => createExtraImageLayer(im))
+    : [];
+  const normalizedExtraShapes = Array.isArray(obj.presetExtraShapes)
+    ? obj.presetExtraShapes.slice(0, 10).map((sh) => createExtraShapeLayer(sh))
+    : [];
+
   return {
     id: String(obj.id || '').trim() || `tpl-custom-${Date.now().toString(36)}`,
     schemaVersion: String(obj.schemaVersion || TEMPLATE_SCHEMA_VERSION),
     source: obj.source === 'builtin' ? 'builtin' : 'custom',
-    name: name.slice(0, 60),
+    name: name.slice(0, 64),
     category: String(obj.category || 'عام').trim().slice(0, 32),
     tags: Array.isArray(obj.tags)
       ? obj.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 14)
       : [String(obj.category || 'قالب')],
-    description: String(obj.description || '').trim().slice(0, 200),
+    description: String(obj.description || '').trim().slice(0, 220),
     isPinned: Boolean(obj.isPinned),
     adminPinned: Boolean(obj.adminPinned || obj.isPinned),
     width,
@@ -792,6 +952,7 @@ export function validateAndNormalizeTemplateJson(input) {
       Array.isArray(obj.thumbGradient) && obj.thumbGradient.length >= 2
         ? [String(obj.thumbGradient[0]), String(obj.thumbGradient[1])]
         : [String(theme.accent || '#d91b3e'), String(theme.backgroundEnd || '#4c0519')],
+    thumbImageUrl: String(obj.thumbImageUrl || '').trim(),
     theme: {
       background: String(theme.background || '#16080f'),
       backgroundEnd: String(theme.backgroundEnd || theme.background || '#470618'),
@@ -804,6 +965,7 @@ export function validateAndNormalizeTemplateJson(input) {
     },
     photo: {
       mode: allowedPhotoModes.has(photo.mode) ? photo.mode : 'full',
+      defaultImageUrl: defaultPhotoUrl,
       x: Number.isFinite(Number(photo.x)) ? Number(photo.x) : 0,
       y: Number.isFinite(Number(photo.y)) ? Number(photo.y) : 0,
       w: Number.isFinite(Number(photo.w)) ? Number(photo.w) : 1,
@@ -829,29 +991,29 @@ export function validateAndNormalizeTemplateJson(input) {
     headline: {
       x: Number.isFinite(Number(headline.x)) ? Number(headline.x) : 0.92,
       y: Number.isFinite(Number(headline.y)) ? Number(headline.y) : 0.62,
-      maxWidth: Math.max(0.4, Math.min(0.94, Number(headline.maxWidth) || 0.84)),
+      maxWidth: Math.max(0.3, Math.min(0.96, Number(headline.maxWidth) || 0.84)),
       align: allowedAlign.has(headline.align) ? headline.align : 'right',
       fontFamily: String(headline.fontFamily || 'Alexandria'),
-      fontSize: Math.max(24, Math.min(110, Number(headline.fontSize) || 56)),
-      lineHeight: Math.max(1.1, Math.min(2.0, Number(headline.lineHeight) || 1.38)),
-      maxLines: Math.max(1, Math.min(8, Number(headline.maxLines) || 4)),
+      fontSize: Math.max(14, Math.min(220, Number(headline.fontSize) || 56)),
+      lineHeight: Math.max(0.9, Math.min(2.2, Number(headline.lineHeight) || 1.38)),
+      maxLines: Math.max(1, Math.min(10, Number(headline.maxLines) || 5)),
       accentBar: headline.accentBar !== false,
     },
     subtitle: {
       defaultText:
         subtitle.defaultText !== undefined
-          ? String(subtitle.defaultText).slice(0, 90)
+          ? String(subtitle.defaultText).slice(0, 100)
           : ORG_INFO.defaultAuthorName,
       yOffset: Number.isFinite(Number(subtitle.yOffset)) ? Number(subtitle.yOffset) : 28,
-      fontSize: Math.max(18, Math.min(48, Number(subtitle.fontSize) || 26)),
+      fontSize: Math.max(14, Math.min(64, Number(subtitle.fontSize) || 26)),
     },
     logo: {
       visible: Boolean(logo.visible),
+      src: String(logo.src || '').trim(),
       x: Number.isFinite(Number(logo.x)) ? Number(logo.x) : 0.12,
       y: Number.isFinite(Number(logo.y)) ? Number(logo.y) : 0.1,
-      size: Math.max(48, Math.min(340, Number(logo.size) || 120)),
-      opacity: Math.max(15, Math.min(100, Number(logo.opacity) || 100)),
-      // افتراضياً none حتى يظهر الشعار المفرغ PNG بشفافية كاملة دون مربع أبيض
+      size: Math.max(36, Math.min(900, Number(logo.size) || 120)),
+      opacity: Math.max(10, Math.min(100, Number(logo.opacity) || 100)),
       shape: allowedLogoShapes.has(logo.shape) ? logo.shape : 'none',
     },
     brandBar: {
@@ -859,12 +1021,15 @@ export function validateAndNormalizeTemplateJson(input) {
       position: brandBar.position === 'top' ? 'top' : 'bottom',
       style: String(brandBar.style || 'strip'),
     },
+    presetExtraTitles: normalizedExtraTitles,
+    presetExtraImages: normalizedExtraImages,
+    presetExtraShapes: normalizedExtraShapes,
   };
 }
 
 export function exportTemplateJsonFromState(template, editorState = {}, meta = {}) {
   const base = template || BUILTIN_TEMPLATES[0];
-  const name = String(meta.name || `${base.name} — مخصّص`).trim().slice(0, 60);
+  const name = String(meta.name || `${base.name} — مخصّص`).trim().slice(0, 64);
   const category = String(meta.category || base.category || 'عام').trim().slice(0, 32);
 
   return validateAndNormalizeTemplateJson({
@@ -872,7 +1037,9 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
     name,
     category,
     tags: Array.isArray(meta.tags) && meta.tags.length > 0 ? meta.tags : base.tags || [category],
-    description: String(meta.description || base.description || 'قالب مخصّص من استوديو التصميم').trim(),
+    description: String(
+      meta.description || base.description || 'قالب مخصّص معتمد من استوديو التصميم'
+    ).trim(),
     isPinned: Boolean(meta.isPinned),
     width: Number(editorState.canvasWidth || base.width) || 1080,
     height: Number(editorState.canvasHeight || base.height) || 1080,
@@ -880,6 +1047,7 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
       editorState.accentColor || base.theme?.accent || '#d91b3e',
       editorState.bgColorEnd || base.theme?.backgroundEnd || '#470618',
     ],
+    thumbImageUrl: String(meta.thumbImageUrl || '').trim(),
     theme: {
       background: editorState.bgColorStart || base.theme?.background || '#16080f',
       backgroundEnd: editorState.bgColorEnd || base.theme?.backgroundEnd || '#470618',
@@ -893,27 +1061,31 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
     photo: {
       ...(base.photo || {}),
       mode: editorState.photoFrame || base.photo?.mode || 'full',
+      defaultImageUrl: String(
+        meta.defaultPhotoUrl || base.photo?.defaultImageUrl || ''
+      ).trim(),
       overlayOpacity: Math.max(0, Math.min(1, Number(editorState.overlayOpacity ?? 72) / 100)),
       overlayStyle: editorState.overlayStyle || base.photo?.overlayStyle || 'bottom-gradient',
     },
     badge: {
-      defaultText: editorState.badgeText ?? base.badge?.defaultText ?? 'عاجل',
+      defaultText: editorState.showBadge === false ? '' : editorState.badgeText ?? '',
       style:
         editorState.badgeStyle === 'breaking' || editorState.badgeStyle === 'editorial'
           ? editorState.badgeStyle
           : base.badge?.style || 'editorial',
-      x: Math.max(0.05, Math.min(0.95, Number(editorState.badgeXPercent ?? 92) / 100)),
-      y: Math.max(0.03, Math.min(0.88, Number(editorState.badgeYPercent ?? 6.5) / 100)),
+      x: Math.max(0.03, Math.min(0.97, Number(editorState.badgeXPercent ?? 92) / 100)),
+      y: Math.max(0.02, Math.min(0.92, Number(editorState.badgeYPercent ?? 6.5) / 100)),
       align: editorState.textAlign || base.badge?.align || 'right',
     },
     headline: {
       ...(base.headline || {}),
-      x: Math.max(0.06, Math.min(0.94, Number(editorState.textXPercent ?? 92) / 100)),
-      y: Math.max(0.08, Math.min(0.86, Number(editorState.textYPercent ?? 62) / 100)),
+      x: Math.max(0.03, Math.min(0.97, Number(editorState.textXPercent ?? 92) / 100)),
+      y: Math.max(0.03, Math.min(0.92, Number(editorState.textYPercent ?? 62) / 100)),
       align: editorState.textAlign || base.headline?.align || 'right',
       fontFamily: editorState.fontFamily || base.headline?.fontFamily || 'Alexandria',
       fontSize: Number(editorState.fontSize) || 56,
       lineHeight: Number(editorState.headlineLineHeight) || base.headline?.lineHeight || 1.38,
+      accentBar: editorState.showAccentBar !== false,
     },
     subtitle: {
       defaultText: editorState.subtitleText ?? base.subtitle?.defaultText ?? '',
@@ -922,8 +1094,9 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
     },
     logo: {
       visible: Boolean(editorState.showLogo),
-      x: Math.max(0.05, Math.min(0.95, Number(editorState.logoXPercent ?? 12) / 100)),
-      y: Math.max(0.05, Math.min(0.95, Number(editorState.logoYPercent ?? 10) / 100)),
+      src: isRemoteOrStaticSrc(editorState.logoSrc) ? editorState.logoSrc : '',
+      x: Math.max(0.03, Math.min(0.97, Number(editorState.logoXPercent ?? 12) / 100)),
+      y: Math.max(0.03, Math.min(0.97, Number(editorState.logoYPercent ?? 10) / 100)),
       size: Number(editorState.logoSize) || 120,
       opacity: Number(editorState.logoOpacity) || 100,
       shape: editorState.logoShape || 'none',
@@ -933,6 +1106,9 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
       position: base.brandBar?.position || 'bottom',
       style: editorState.brandBarStyle || base.brandBar?.style || 'strip',
     },
+    presetExtraTitles: Array.isArray(editorState.extraTitles) ? editorState.extraTitles : [],
+    presetExtraImages: Array.isArray(editorState.extraImages) ? editorState.extraImages : [],
+    presetExtraShapes: Array.isArray(editorState.extraShapes) ? editorState.extraShapes : [],
   });
 }
 
@@ -941,12 +1117,12 @@ export async function listStudioTemplates() {
   const customList = [];
 
   try {
-    const colRef = collection(db, TEMPLATES_COLLECTION);
+    const colRef = fb.collection(fb.db, TEMPLATES_COLLECTION);
     let snap;
     try {
-      snap = await getDocs(query(colRef, orderBy('updatedAt', 'desc'), limit(60)));
+      snap = await fb.getDocs(fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(80)));
     } catch {
-      snap = await getDocs(query(colRef, limit(60)));
+      snap = await fb.getDocs(fb.query(colRef, fb.limit(80)));
     }
 
     for (const d of snap.docs) {
@@ -973,47 +1149,265 @@ export async function listStudioTemplates() {
   });
 
   combined.sort((a, b) => {
-    const scoreA = (a.adminPinned ? 2 : 0) + (a.userPinned ? 1 : 0);
-    const scoreB = (b.adminPinned ? 2 : 0) + (b.userPinned ? 1 : 0);
+    const scoreA = (a.source === 'custom' ? 1 : 0) + (a.adminPinned ? 2 : 0) + (a.userPinned ? 1 : 0);
+    const scoreB = (b.source === 'custom' ? 1 : 0) + (b.adminPinned ? 2 : 0) + (b.userPinned ? 1 : 0);
     return scoreB - scoreA;
   });
 
   return combined;
 }
 
-export async function saveCustomTemplate(templateInput, { templateId = '' } = {}) {
+/**
+ * حفظ قالب مخصّص سحابياً في Firestore مع رفع تلقائي لأي صورة خلفية أو معاينة إلى R2.
+ */
+export async function saveCustomTemplate(
+  templateInput,
+  { templateId = '', photoSrc = '', canvas = null } = {}
+) {
   const normalized = validateAndNormalizeTemplateJson(templateInput);
   const state = getState();
   const uid = state.auth?.user?.uid || '';
+  const actorName =
+    state.auth?.staff?.displayName || state.auth?.user?.displayName || ORG_INFO.defaultAuthorName;
+
+  // 1) رفع صورة الخلفية المحلية تلقائياً إلى R2 وتضمينها داخل القالب
+  const candidatePhoto = String(photoSrc || normalized.photo?.defaultImageUrl || '').trim();
+  if (candidatePhoto) {
+    if (isLocalVolatileSrc(candidatePhoto)) {
+      normalized.photo.defaultImageUrl = await uploadLocalImageUrlToR2(candidatePhoto, {
+        folder: 'templates/backgrounds',
+        preserveAlpha: false,
+        maxSide: 2200,
+      });
+    } else if (isRemoteOrStaticSrc(candidatePhoto)) {
+      normalized.photo.defaultImageUrl = candidatePhoto;
+    }
+  }
+
+  // 2) رفع صورة معاينة القالب إلى R2 إن توفرت اللوحة
+  if (canvas instanceof HTMLCanvasElement && !normalized.thumbImageUrl) {
+    normalized.thumbImageUrl = await uploadDesignerThumbnail(canvas, {
+      folder: 'templates/thumbs',
+    });
+  }
 
   const payload = {
     ...normalized,
     source: 'custom',
     updatedByUid: uid,
-    updatedAt: serverTimestamp(),
+    updatedByName: actorName,
+    updatedAt: fb.serverTimestamp(),
   };
   delete payload.id;
 
-  if (templateId) {
-    await updateDoc(doc(db, TEMPLATES_COLLECTION, templateId), payload);
-    return { ...normalized, id: templateId };
-  }
+  try {
+    if (templateId) {
+      await fb.updateDoc(fb.doc(fb.db, TEMPLATES_COLLECTION, templateId), payload);
+      return { ...normalized, id: templateId };
+    }
 
-  payload.createdByUid = uid;
-  payload.createdAt = serverTimestamp();
-  const ref = await addDoc(collection(db, TEMPLATES_COLLECTION), payload);
-  return { ...normalized, id: ref.id };
+    payload.createdByUid = uid;
+    payload.createdByName = actorName;
+    payload.createdAt = fb.serverTimestamp();
+    const ref = await fb.addDoc(fb.collection(fb.db, TEMPLATES_COLLECTION), payload);
+    return { ...normalized, id: ref.id };
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code.includes('permission-denied')) {
+      throw new Error(
+        'رفض Firestore حفظ القالب بسبب قواعد الأمان (Rules). حدّث قواعد مجموعة templates من Firebase ثم أعد المحاولة.'
+      );
+    }
+    throw err;
+  }
 }
 
 export async function deleteCustomTemplate(templateId) {
   const id = String(templateId || '').trim();
   if (!id) throw new Error('معرّف القالب غير محدد.');
-  await deleteDoc(doc(db, TEMPLATES_COLLECTION, id));
+  await fb.deleteDoc(fb.doc(fb.db, TEMPLATES_COLLECTION, id));
   return { ok: true, id };
 }
 
 // =============================================================================
-// 5. مُنشئات الطبقات الحرة (نصوص متعددة + صور/ملصقات مفرغة + أشكال PixelLab)
+// 6. خدمة «مشاريعي السحابية» (Firestore designerProjects + رفع تلقائي للصور إلى R2)
+// =============================================================================
+
+function normalizeCloudProjectRecord(id, raw = {}) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const createdAt = normalizeToDate(data.createdAt);
+  const updatedAt = normalizeToDate(data.updatedAt) || createdAt;
+  return {
+    id: String(id || data.id || ''),
+    name: String(data.name || 'مشروع بدون اسم').trim(),
+    templateId: String(data.templateId || 'tpl-breaking-crimson'),
+    photoUrl: String(data.photoUrl || '').trim(),
+    thumbnailUrl: String(data.thumbnailUrl || '').trim(),
+    editorState: data.editorState && typeof data.editorState === 'object' ? data.editorState : null,
+    isSharedWithTeam: Boolean(data.isSharedWithTeam),
+    ownerUid: String(data.ownerUid || ''),
+    ownerName: String(data.ownerName || ORG_INFO.defaultAuthorName),
+    linkedPostId: String(data.linkedPostId || ''),
+    updatedAt,
+    savedAt: updatedAt ? updatedAt.getTime() : Number(data.savedAt) || Date.now(),
+    source: data.source === 'local' ? 'local' : 'cloud',
+  };
+}
+
+function readLocalBackupProjects() {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PROJECTS_BACKUP_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((p) => normalizeCloudProjectRecord(p.id, { ...p, source: 'local' }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function mirrorProjectLocally(projectObj) {
+  try {
+    const existing = readLocalBackupProjects().filter((p) => p.id !== projectObj.id);
+    existing.unshift({ ...projectObj, source: 'cloud' });
+    window.localStorage.setItem(LOCAL_PROJECTS_BACKUP_KEY, JSON.stringify(existing.slice(0, 12)));
+  } catch {
+    // تجاهل قيود التخزين المحلي
+  }
+}
+
+/**
+ * جلب مشاريع التصميم السحابية من Firestore (مشاريع المستخدم + المشاريع المشتركة مع الفريق).
+ */
+export async function listCloudDesignerProjects({ maxItems = 40 } = {}) {
+  const state = getState();
+  const myUid = state.auth?.user?.uid || '';
+  const privileged = isAdmin(state) || isDeveloper(state);
+
+  try {
+    const colRef = fb.collection(fb.db, DESIGNER_PROJECTS_COLLECTION);
+    let snap;
+    try {
+      snap = await fb.getDocs(fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(maxItems)));
+    } catch {
+      snap = await fb.getDocs(fb.query(colRef, fb.limit(maxItems)));
+    }
+
+    const cloudList = snap.docs
+      .map((d) => normalizeCloudProjectRecord(d.id, d.data()))
+      .filter((p) => privileged || p.ownerUid === myUid || p.isSharedWithTeam);
+
+    cloudList.sort((a, b) => b.savedAt - a.savedAt);
+    return { ok: true, items: cloudList, fromCloud: true };
+  } catch (err) {
+    const code = String(err?.code || '');
+    return {
+      ok: false,
+      items: readLocalBackupProjects(),
+      fromCloud: false,
+      error: code.includes('permission-denied')
+        ? 'يلزم تحديث قواعد أمان Firestore لمجموعة designerProjects.'
+        : err?.message || 'تعذّر جلب المشاريع السحابية حالياً.',
+    };
+  }
+}
+
+/**
+ * حفظ مشروع تصميم كامل سحابياً في Firestore بعد رفع جميع صوره المحلية إلى Cloudflare R2.
+ */
+export async function saveCloudDesignerProject({
+  projectId = '',
+  name = '',
+  templateId = '',
+  editorState = {},
+  photoSrc = '',
+  canvas = null,
+  isSharedWithTeam = false,
+  linkedPostId = '',
+} = {}) {
+  const state = getState();
+  const uid = state.auth?.user?.uid || '';
+  const actorName =
+    state.auth?.staff?.displayName || state.auth?.user?.displayName || ORG_INFO.defaultAuthorName;
+
+  if (!uid) throw new Error('يجب تسجيل الدخول لحفظ المشروع سحابياً.');
+
+  const cleanName = String(name || '').trim().slice(0, 72) || 'مشروع تصميم';
+
+  // 1) رفع كل الصور المحلية (الخلفية + الشعار + الملصقات المفرغة) إلى R2 تلقائياً
+  const hydrated = await hydrateDesignerAssetsToCloud(editorState, photoSrc);
+
+  // 2) توليد ورفع صورة معاينة مصغّرة للعرض السريع في قائمة المشاريع
+  const thumbnailUrl = canvas ? await uploadDesignerThumbnail(canvas) : '';
+
+  const payload = {
+    name: cleanName,
+    templateId: String(templateId || 'tpl-breaking-crimson'),
+    photoUrl: hydrated.photoUrl,
+    thumbnailUrl,
+    editorState: hydrated.editorState,
+    isSharedWithTeam: Boolean(isSharedWithTeam),
+    linkedPostId: String(linkedPostId || ''),
+    ownerUid: uid,
+    ownerName: actorName,
+    updatedAt: fb.serverTimestamp(),
+  };
+
+  try {
+    let savedId = String(projectId || '').trim();
+    if (savedId) {
+      await fb.updateDoc(fb.doc(fb.db, DESIGNER_PROJECTS_COLLECTION, savedId), payload);
+    } else {
+      payload.createdAt = fb.serverTimestamp();
+      const ref = await fb.addDoc(fb.collection(fb.db, DESIGNER_PROJECTS_COLLECTION), payload);
+      savedId = ref.id;
+    }
+
+    const resultRecord = normalizeCloudProjectRecord(savedId, {
+      ...payload,
+      savedAt: Date.now(),
+      source: 'cloud',
+    });
+    mirrorProjectLocally(resultRecord);
+
+    return {
+      ok: true,
+      id: savedId,
+      project: resultRecord,
+      photoUrl: hydrated.photoUrl,
+      editorState: hydrated.editorState,
+      uploadedAssetsCount: hydrated.uploadedCount,
+    };
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code.includes('permission-denied')) {
+      throw new Error(
+        'رفض Firestore حفظ المشروع بسبب قواعد الأمان (Rules). حدّث قواعد مجموعة designerProjects ثم أعد المحاولة.'
+      );
+    }
+    throw err;
+  }
+}
+
+export async function deleteCloudDesignerProject(projectId) {
+  const id = String(projectId || '').trim();
+  if (!id) throw new Error('معرّف المشروع غير محدد.');
+
+  await fb.deleteDoc(fb.doc(fb.db, DESIGNER_PROJECTS_COLLECTION, id));
+
+  try {
+    const remaining = readLocalBackupProjects().filter((p) => p.id !== id);
+    window.localStorage.setItem(LOCAL_PROJECTS_BACKUP_KEY, JSON.stringify(remaining));
+  } catch {
+    // تجاهل
+  }
+
+  return { ok: true, id };
+}
+
+// =============================================================================
+// 7. مُنشئات الطبقات الحرة بحدود موسّعة وخصائص PixelLab Pro
 // =============================================================================
 
 export function createExtraTitleLayer(overrides = {}) {
@@ -1024,22 +1418,27 @@ export function createExtraTitleLayer(overrides = {}) {
     text: String(overrides.text || 'نص جديد'),
     xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
     yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 44,
-    fontSize: Math.max(16, Math.min(120, Number(overrides.fontSize) || 44)),
+    fontSize: Math.max(12, Math.min(220, Number(overrides.fontSize) || 44)),
     fontFamily: String(overrides.fontFamily || 'Alexandria'),
     fontWeight: String(overrides.fontWeight || '800'),
     italic: Boolean(overrides.italic),
+    underline: Boolean(overrides.underline),
     color: String(overrides.color || '#ffffff'),
     align: ['right', 'center', 'left'].includes(overrides.align) ? overrides.align : 'center',
     bgColor: String(overrides.bgColor || 'none'),
-    bgRadius: Math.max(0, Math.min(48, Number(overrides.bgRadius ?? 16))),
-    bgPadding: Math.max(4, Math.min(42, Number(overrides.bgPadding ?? 16))),
-    strokeWidth: Math.max(0, Math.min(10, Number(overrides.strokeWidth ?? 0))),
+    bgRadius: Math.max(0, Math.min(64, Number(overrides.bgRadius ?? 16))),
+    bgPadding: Math.max(4, Math.min(54, Number(overrides.bgPadding ?? 16))),
+    strokeWidth: Math.max(0, Math.min(16, Number(overrides.strokeWidth ?? 0))),
     strokeColor: String(overrides.strokeColor || '#0f080e'),
-    shadowBlur: Math.max(0, Math.min(36, Number(overrides.shadowBlur ?? 12))),
+    shadowBlur: Math.max(0, Math.min(48, Number(overrides.shadowBlur ?? 12))),
+    shadowOffsetX: Math.max(-30, Math.min(30, Number(overrides.shadowOffsetX ?? 0))),
+    shadowOffsetY: Math.max(-30, Math.min(30, Number(overrides.shadowOffsetY ?? 4))),
     shadowColor: String(overrides.shadowColor || 'rgba(0,0,0,0.48)'),
-    opacity: Math.max(10, Math.min(100, Number(overrides.opacity ?? 100))),
-    lineHeight: Math.max(1.0, Math.min(2.0, Number(overrides.lineHeight ?? 1.35))),
-    maxWidthPercent: Math.max(24, Math.min(94, Number(overrides.maxWidthPercent ?? 82))),
+    opacity: Math.max(5, Math.min(100, Number(overrides.opacity ?? 100))),
+    lineHeight: Math.max(0.9, Math.min(2.2, Number(overrides.lineHeight ?? 1.35))),
+    letterSpacing: Math.max(-4, Math.min(24, Number(overrides.letterSpacing ?? 0))),
+    curve: Math.max(-100, Math.min(100, Number(overrides.curve ?? 0))),
+    maxWidthPercent: Math.max(20, Math.min(96, Number(overrides.maxWidthPercent ?? 84))),
     rotation: Math.max(-180, Math.min(180, Number(overrides.rotation ?? 0))),
     visible: overrides.visible !== false,
     locked: Boolean(overrides.locked),
@@ -1055,19 +1454,21 @@ export function createExtraImageLayer(overrides = {}) {
     src: String(overrides.src || ''),
     xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
     yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 35,
-    size: Math.max(40, Math.min(820, Number(overrides.size) || 260)),
+    size: Math.max(32, Math.min(1400, Number(overrides.size) || 280)),
     rotation: Math.max(-180, Math.min(180, Number(overrides.rotation ?? 0))),
-    opacity: Math.max(10, Math.min(100, Number(overrides.opacity ?? 100))),
+    opacity: Math.max(5, Math.min(100, Number(overrides.opacity ?? 100))),
     flipX: Boolean(overrides.flipX),
     flipY: Boolean(overrides.flipY),
     shape: ['none', 'rounded', 'circle'].includes(overrides.shape) ? overrides.shape : 'none',
-    shadowBlur: Math.max(0, Math.min(36, Number(overrides.shadowBlur ?? 0))),
-    borderWidth: Math.max(0, Math.min(16, Number(overrides.borderWidth ?? 0))),
+    shadowBlur: Math.max(0, Math.min(48, Number(overrides.shadowBlur ?? 0))),
+    borderWidth: Math.max(0, Math.min(24, Number(overrides.borderWidth ?? 0))),
     borderColor: String(overrides.borderColor || '#ffffff'),
     visible: overrides.visible !== false,
     locked: Boolean(overrides.locked),
   };
 }
+
+const VALID_SHAPE_KINDS = new Set(['rect', 'circle', 'pill', 'line', 'triangle', 'star', 'arrow']);
 
 export function createExtraShapeLayer(overrides = {}) {
   return {
@@ -1075,15 +1476,15 @@ export function createExtraShapeLayer(overrides = {}) {
       overrides.id || `shp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
     ),
     label: String(overrides.label || 'شكل هندسي'),
-    kind: ['rect', 'circle', 'pill', 'line'].includes(overrides.kind) ? overrides.kind : 'rect',
+    kind: VALID_SHAPE_KINDS.has(overrides.kind) ? overrides.kind : 'rect',
     xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
     yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 50,
-    widthPercent: Math.max(4, Math.min(100, Number(overrides.widthPercent ?? 42))),
-    heightPercent: Math.max(1, Math.min(100, Number(overrides.heightPercent ?? 14))),
+    widthPercent: Math.max(2, Math.min(120, Number(overrides.widthPercent ?? 42))),
+    heightPercent: Math.max(1, Math.min(120, Number(overrides.heightPercent ?? 14))),
     fillColor: String(overrides.fillColor || '#d91b3e'),
     strokeColor: String(overrides.strokeColor || '#ffffff'),
-    strokeWidth: Math.max(0, Math.min(18, Number(overrides.strokeWidth ?? 0))),
-    radius: Math.max(0, Math.min(120, Number(overrides.radius ?? 22))),
+    strokeWidth: Math.max(0, Math.min(24, Number(overrides.strokeWidth ?? 0))),
+    radius: Math.max(0, Math.min(160, Number(overrides.radius ?? 22))),
     opacity: Math.max(5, Math.min(100, Number(overrides.opacity ?? 92))),
     rotation: Math.max(-180, Math.min(180, Number(overrides.rotation ?? 0))),
     visible: overrides.visible !== false,
@@ -1123,13 +1524,19 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     bgColorEnd: tpl.theme?.backgroundEnd || tpl.theme?.background || '#470618',
     bgAngle: 135,
 
-    // العنوان الرئيسي والشارة والسطر الثانوي
+    // العنوان الرئيسي والطباعة المتقدمة
     showHeadline: true,
     headlineLocked: false,
     headlineText: String(title || '').trim(),
+    headlineWeight: '800',
+    headlineItalic: false,
+    headlineUnderline: false,
+    headlineCurve: 0,
     headlineRotation: 0,
     headlineOpacity: 100,
     headlineShadowBlur: 14,
+    headlineShadowOffsetX: 0,
+    headlineShadowOffsetY: 4,
     headlineShadowColor: 'rgba(0,0,0,0.48)',
     headlineStroke: 0,
     headlineStrokeColor: '#0f080e',
@@ -1137,6 +1544,7 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     headlineLineHeight: Number(tpl.headline?.lineHeight) || 1.38,
     headlineLetterSpacing: 0,
 
+    // الشارة
     badgeText: tpl.badge?.defaultText ?? tpl.category ?? 'عاجل',
     badgeStyle: tpl.badge?.style === 'breaking' ? 'breaking' : 'auto',
     badgeScale: 100,
@@ -1147,7 +1555,10 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     badgeYPercent: Math.round((Number(tpl.badge?.y) || 0.065) * 100),
 
     subtitleText: String(
-      source || (tpl.subtitle?.defaultText !== undefined ? tpl.subtitle.defaultText : ORG_INFO.defaultAuthorName)
+      source ||
+        (tpl.subtitle?.defaultText !== undefined
+          ? tpl.subtitle.defaultText
+          : ORG_INFO.defaultAuthorName)
     ).trim(),
     subtitleColor: tpl.theme?.subtitleColor || tpl.theme?.textColor || '#ffe4e6',
 
@@ -1160,7 +1571,7 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     accentColor: tpl.theme?.accent || '#d91b3e',
     showAccentBar: tpl.headline?.accentBar !== false,
 
-    // الصورة والإطار وفلاتر الفوتوشوب
+    // الصورة والإطار وفلاتر الفوتوشوب (بحدود موسّعة 25%–450%)
     photoFrame: tpl.photo?.mode || 'full',
     photoScale: 100,
     photoOffsetX: 0,
@@ -1187,10 +1598,10 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     brandBarStyle: tpl.brandBar?.style || 'strip',
     brandBarText: '',
 
-    // طبقة شعار الموقع المستقل — افتراضياً مفرغ بدون مربع أبيض (shape: 'none')
+    // طبقة شعار الموقع المستقل — مفرغ بدون مربع أبيض افتراضياً
     showLogo: Boolean(tpl.logo?.visible || hasExplicitPublicLogo),
     logoLocked: false,
-    logoSrc: resolveDefaultPublicLogoUrl(),
+    logoSrc: String(tpl.logo?.src || '').trim() || resolveDefaultPublicLogoUrl(),
     logoXPercent: Math.round((Number(tpl.logo?.x) || 0.12) * 100),
     logoYPercent: Math.round((Number(tpl.logo?.y) || 0.1) * 100),
     logoSize: Number(tpl.logo?.size) || 120,
@@ -1199,15 +1610,21 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     logoShadowBlur: 0,
     logoShape: tpl.logo?.shape || 'none',
 
-    // الطبقات الحرة المتعددة (PixelLab)
-    extraShapes: [],
-    extraImages: [],
-    extraTitles: [],
+    // الطبقات الحرة المتعددة (تُحمّل تلقائياً إن احتوى القالب على طبقات محفوظة)
+    extraShapes: Array.isArray(tpl.presetExtraShapes)
+      ? tpl.presetExtraShapes.map((s) => createExtraShapeLayer(s))
+      : [],
+    extraImages: Array.isArray(tpl.presetExtraImages)
+      ? tpl.presetExtraImages.map((im) => createExtraImageLayer(im))
+      : [],
+    extraTitles: Array.isArray(tpl.presetExtraTitles)
+      ? tpl.presetExtraTitles.map((t) => createExtraTitleLayer(t))
+      : [],
   };
 }
 
 // =============================================================================
-// 6. أدوات الرسم المساعدة على HTML5 Canvas
+// 8. أدوات الرسم المساعدة (مع تقويس النص العربي المتصل دون تقطيع الحروف)
 // =============================================================================
 
 function loadImageCached(src) {
@@ -1270,12 +1687,12 @@ function buildCanvasFilterString(editorState = {}) {
   const sepia = Number(editorState.photoSepia ?? 0);
   const blur = Number(editorState.photoBlur ?? 0);
 
-  if (brightness !== 100) parts.push(`brightness(${Math.max(30, Math.min(200, brightness))}%)`);
-  if (contrast !== 100) parts.push(`contrast(${Math.max(40, Math.min(200, contrast))}%)`);
-  if (saturate !== 100) parts.push(`saturate(${Math.max(0, Math.min(220, saturate))}%)`);
+  if (brightness !== 100) parts.push(`brightness(${Math.max(25, Math.min(220, brightness))}%)`);
+  if (contrast !== 100) parts.push(`contrast(${Math.max(30, Math.min(220, contrast))}%)`);
+  if (saturate !== 100) parts.push(`saturate(${Math.max(0, Math.min(250, saturate))}%)`);
   if (grayscale > 0) parts.push(`grayscale(${Math.max(0, Math.min(100, grayscale))}%)`);
   if (sepia > 0) parts.push(`sepia(${Math.max(0, Math.min(100, sepia))}%)`);
-  if (blur > 0) parts.push(`blur(${Math.max(0, Math.min(16, blur))}px)`);
+  if (blur > 0) parts.push(`blur(${Math.max(0, Math.min(22, blur))}px)`);
 
   return parts.length > 0 ? parts.join(' ') : 'none';
 }
@@ -1307,8 +1724,8 @@ function drawPhotoCover(
   const iw = img.naturalWidth || img.width || 1;
   const ih = img.naturalHeight || img.height || 1;
   const baseRatio = Math.max(boxW / iw, boxH / ih);
-  const drawW = iw * baseRatio * Math.max(0.5, scale);
-  const drawH = ih * baseRatio * Math.max(0.5, scale);
+  const drawW = iw * baseRatio * Math.max(0.25, scale);
+  const drawH = ih * baseRatio * Math.max(0.25, scale);
 
   const centerX = boxX + boxW / 2 + (offsetX / 100) * boxW * 0.5;
   const centerY = boxY + boxH / 2 + (offsetY / 100) * boxH * 0.5;
@@ -1331,7 +1748,7 @@ function getContainedDimensions(img, maxW, maxH) {
   };
 }
 
-function wrapArabicLines(ctx, text, maxWidth, maxLines = 6) {
+function wrapArabicLines(ctx, text, maxWidth, maxLines = 8) {
   const clean = String(text || '').trim();
   if (!clean) return [];
 
@@ -1397,8 +1814,109 @@ function pushHitBox(hitBoxes, W, H, key, x, y, w, h, rotation = 0) {
   });
 }
 
+/**
+ * رسم النص العربي المقوّس (Curve/Arch) عبر تقطيع لوحة مؤقتة لشرائح ناعمة حتى لا تنفصل الحروف العربية.
+ */
+function drawCurvedArabicBlock(
+  ctx,
+  {
+    lines,
+    font,
+    fontSize,
+    lineH,
+    color,
+    strokeW,
+    strokeColor,
+    shadowBlur,
+    shadowOffsetX,
+    shadowOffsetY,
+    shadowColor,
+    underline,
+    letterSpacing,
+    centerX,
+    centerY,
+    curve,
+    maxW,
+  }
+) {
+  const pad = Math.max(36, Math.round(fontSize * 0.65 + strokeW * 2 + shadowBlur));
+  const offW = Math.min(2600, Math.max(160, Math.ceil(maxW + pad * 2)));
+  const contentH = Math.max(lineH, lines.length * lineH);
+  const offH = Math.min(1800, Math.ceil(contentH + pad * 2));
+
+  const off = document.createElement('canvas');
+  off.width = offW;
+  off.height = offH;
+  const octx = off.getContext('2d');
+  if (!octx) return;
+
+  octx.direction = 'rtl';
+  octx.font = font;
+  octx.textAlign = 'center';
+  octx.textBaseline = 'top';
+  if ('letterSpacing' in octx && letterSpacing) {
+    octx.letterSpacing = `${letterSpacing}px`;
+  }
+
+  if (shadowBlur > 0) {
+    octx.shadowColor = shadowColor || 'rgba(0,0,0,0.48)';
+    octx.shadowBlur = shadowBlur;
+    octx.shadowOffsetX = shadowOffsetX || 0;
+    octx.shadowOffsetY = shadowOffsetY || 3;
+  }
+
+  if (strokeW > 0) {
+    octx.lineWidth = strokeW * 1.6;
+    octx.strokeStyle = strokeColor || '#0f080e';
+    octx.lineJoin = 'round';
+  }
+
+  octx.fillStyle = color;
+  for (let i = 0; i < lines.length; i += 1) {
+    const ly = pad + i * lineH;
+    if (strokeW > 0) octx.strokeText(lines[i], offW / 2, ly);
+    octx.fillText(lines[i], offW / 2, ly);
+
+    if (underline) {
+      const mw = octx.measureText(lines[i]).width;
+      const uy = ly + Math.round(fontSize * 1.08);
+      octx.fillRect(offW / 2 - mw / 2, uy, mw, Math.max(3, Math.round(fontSize * 0.08)));
+    }
+  }
+
+  const strength = Math.max(0.05, Math.min(1, Math.abs(curve) / 100));
+  const totalAngle = strength * Math.PI * 1.12;
+  const radius = Math.max(offH * 0.85, offW / totalAngle);
+  const sign = curve > 0 ? 1 : -1;
+  const step = 3;
+
+  ctx.save();
+  ctx.translate(centerX, centerY + sign * radius);
+  for (let sx = 0; sx < offW; sx += step) {
+    const sw = Math.min(step + 0.8, offW - sx);
+    const dx = sx + step / 2 - offW / 2;
+    const angle = (dx / radius) * sign;
+
+    ctx.save();
+    ctx.rotate(angle);
+    ctx.drawImage(
+      off,
+      sx,
+      0,
+      sw,
+      offH,
+      -step / 2,
+      sign > 0 ? -radius - offH / 2 : radius - offH / 2,
+      sw,
+      offH
+    );
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 // =============================================================================
-// 7. رسم الشارة الفخمة، الأشكال الهندسية، الصور المفرغة، الشعار، والعناوين
+// 9. رسم الشارة، الأشكال الاحترافية، الصور المفرغة، الشعار، والعناوين
 // =============================================================================
 
 function drawLuxuryBadge(
@@ -1430,12 +1948,12 @@ function drawLuxuryBadge(
         tpl.category === 'عاجل' ||
         /(عاجل|طارئ|هام|مباشر|الآن|فوري)/.test(badgeText);
 
-  const userScale = Math.max(0.55, Math.min(1.65, (Number(badgeScale) || 100) / 100));
+  const userScale = Math.max(0.45, Math.min(2.2, (Number(badgeScale) || 100) / 100));
   const scaleFactor = (Math.min(W, H) / 1080) * userScale;
 
   ctx.save();
   ctx.direction = 'rtl';
-  ctx.globalAlpha = Math.max(0.1, Math.min(1, Number(badgeOpacity ?? 100) / 100));
+  ctx.globalAlpha = Math.max(0.05, Math.min(1, Number(badgeOpacity ?? 100) / 100));
 
   const badgeFontSize = Math.round((isBreakingStyle ? 44 : 34) * scaleFactor);
   ctx.font = `800 ${badgeFontSize}px ${fontFamilyStack}`;
@@ -1445,18 +1963,18 @@ function drawLuxuryBadge(
   const padStart = Math.round((isBreakingStyle ? 34 : 28) * scaleFactor);
   const padEnd = Math.round((isBreakingStyle ? 36 : 30) * scaleFactor);
   const minW = Math.round((isBreakingStyle ? 228 : 176) * scaleFactor);
-  const pillW = Math.min(W * 0.86, Math.max(minW, textWidth + dotSpace + padStart + padEnd));
+  const pillW = Math.min(W * 0.92, Math.max(minW, textWidth + dotSpace + padStart + padEnd));
   const pillH = Math.round((isBreakingStyle ? 82 : 66) * scaleFactor);
   const radius = Math.round((isBreakingStyle ? 22 : 18) * scaleFactor);
 
   const normY = Number.isFinite(Number(badgeYPercent))
-    ? Math.max(2, Math.min(90, Number(badgeYPercent))) / 100
+    ? Math.max(1, Math.min(94, Number(badgeYPercent))) / 100
     : Number(tpl.badge?.y) || 0.065;
   const badgeY = Math.round(H * normY);
 
   let pillX;
   if (Number.isFinite(Number(badgeXPercent))) {
-    const xRatio = Math.max(4, Math.min(96, Number(badgeXPercent))) / 100;
+    const xRatio = Math.max(2, Math.min(98, Number(badgeXPercent))) / 100;
     if (align === 'center') pillX = Math.round(W * xRatio - pillW / 2);
     else if (align === 'left') pillX = Math.round(W * xRatio);
     else pillX = Math.round(W * xRatio - pillW);
@@ -1468,7 +1986,7 @@ function drawLuxuryBadge(
     pillX = Math.round(W * (Number(tpl.badge?.x) || 0.92) - pillW);
   }
 
-  pillX = Math.max(16, Math.min(W - pillW - 16, pillX));
+  pillX = Math.max(12, Math.min(W - pillW - 12, pillX));
   const rot = Number(badgeRotation) || 0;
 
   if (rot !== 0) {
@@ -1559,6 +2077,71 @@ function drawLuxuryBadge(
   pushHitBox(hitBoxes, W, H, 'badge', pillX, badgeY, pillW, pillH, rot);
 }
 
+function traceExtraShapePath(ctx, kind, x, y, sw, sh, cx, cy, radius) {
+  if (kind === 'circle') {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, Math.max(4, sw / 2), Math.max(4, sh / 2), 0, 0, Math.PI * 2);
+    ctx.closePath();
+    return;
+  }
+
+  if (kind === 'pill') {
+    drawRoundedRectPath(ctx, x, y, sw, sh, Math.min(sw, sh) / 2);
+    return;
+  }
+
+  if (kind === 'line') {
+    const lineH = Math.max(4, Math.round(sh * 0.4));
+    drawRoundedRectPath(ctx, x, cy - lineH / 2, sw, lineH, lineH / 2);
+    return;
+  }
+
+  if (kind === 'triangle') {
+    ctx.beginPath();
+    ctx.moveTo(cx, y);
+    ctx.lineTo(x + sw, y + sh);
+    ctx.lineTo(x, y + sh);
+    ctx.closePath();
+    return;
+  }
+
+  if (kind === 'star') {
+    const spikes = 5;
+    const outerR = Math.min(sw, sh) / 2;
+    const innerR = outerR * 0.44;
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i += 1) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const a = (i * Math.PI) / spikes - Math.PI / 2;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    return;
+  }
+
+  if (kind === 'arrow') {
+    const headW = Math.min(sw * 0.42, sh * 0.9);
+    const bodyH = sh * 0.44;
+    const bodyTop = cy - bodyH / 2;
+    const bodyBot = cy + bodyH / 2;
+    ctx.beginPath();
+    ctx.moveTo(x, cy);
+    ctx.lineTo(x + headW, y);
+    ctx.lineTo(x + headW, bodyTop);
+    ctx.lineTo(x + sw, bodyTop);
+    ctx.lineTo(x + sw, bodyBot);
+    ctx.lineTo(x + headW, bodyBot);
+    ctx.lineTo(x + headW, y + sh);
+    ctx.closePath();
+    return;
+  }
+
+  drawRoundedRectPath(ctx, x, y, sw, sh, radius);
+}
+
 function drawExtraShapeLayers(ctx, hitBoxes, { W, H, extraShapes = [] }) {
   if (!Array.isArray(extraShapes) || extraShapes.length === 0) return;
   const scaleFactor = Math.min(W, H) / 1080;
@@ -1566,16 +2149,17 @@ function drawExtraShapeLayers(ctx, hitBoxes, { W, H, extraShapes = [] }) {
   for (const shp of extraShapes) {
     if (!shp || shp.visible === false) continue;
 
-    const sw = Math.round((Math.max(2, Math.min(100, Number(shp.widthPercent) || 40)) / 100) * W);
-    const sh = Math.round((Math.max(1, Math.min(100, Number(shp.heightPercent) || 14)) / 100) * H);
-    const cx = Math.round((Math.max(2, Math.min(98, Number(shp.xPercent ?? 50))) / 100) * W);
-    const cy = Math.round((Math.max(2, Math.min(98, Number(shp.yPercent ?? 50))) / 100) * H);
+    const sw = Math.round((Math.max(2, Math.min(120, Number(shp.widthPercent) || 40)) / 100) * W);
+    const sh = Math.round((Math.max(1, Math.min(120, Number(shp.heightPercent) || 14)) / 100) * H);
+    const cx = Math.round((Math.max(0, Math.min(100, Number(shp.xPercent ?? 50))) / 100) * W);
+    const cy = Math.round((Math.max(0, Math.min(100, Number(shp.yPercent ?? 50))) / 100) * H);
     const x = Math.round(cx - sw / 2);
     const y = Math.round(cy - sh / 2);
     const rot = Number(shp.rotation) || 0;
     const opacity = Math.max(0.05, Math.min(1, Number(shp.opacity ?? 92) / 100));
     const kind = shp.kind || 'rect';
     const strokeW = Math.max(0, Number(shp.strokeWidth) || 0) * scaleFactor;
+    const radius = Math.round((Number(shp.radius) || 0) * scaleFactor);
 
     ctx.save();
     ctx.globalAlpha = opacity;
@@ -1585,21 +2169,7 @@ function drawExtraShapeLayers(ctx, hitBoxes, { W, H, extraShapes = [] }) {
       ctx.translate(-cx, -cy);
     }
 
-    if (kind === 'circle') {
-      const rx = sw / 2;
-      const ry = sh / 2;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, Math.max(4, rx), Math.max(4, ry), 0, 0, Math.PI * 2);
-      ctx.closePath();
-    } else if (kind === 'pill') {
-      drawRoundedRectPath(ctx, x, y, sw, sh, Math.min(sw, sh) / 2);
-    } else if (kind === 'line') {
-      const lineH = Math.max(4, Math.round(sh * 0.4));
-      drawRoundedRectPath(ctx, x, cy - lineH / 2, sw, lineH, lineH / 2);
-    } else {
-      const r = Math.round((Number(shp.radius) || 0) * scaleFactor);
-      drawRoundedRectPath(ctx, x, y, sw, sh, r);
-    }
+    traceExtraShapePath(ctx, kind, x, y, sw, sh, cx, cy, radius);
 
     if (shp.fillColor && shp.fillColor !== 'transparent' && shp.fillColor !== 'none') {
       ctx.fillStyle = shp.fillColor;
@@ -1608,6 +2178,7 @@ function drawExtraShapeLayers(ctx, hitBoxes, { W, H, extraShapes = [] }) {
     if (strokeW > 0) {
       ctx.lineWidth = strokeW;
       ctx.strokeStyle = shp.strokeColor || '#ffffff';
+      ctx.lineJoin = 'round';
       ctx.stroke();
     }
 
@@ -1626,7 +2197,7 @@ async function drawExtraImageLayers(ctx, hitBoxes, { W, H, extraImages = [] }) {
     if (!img) continue;
 
     const maxSide = Math.round(
-      Math.max(40, Math.min(900, Number(item.size) || 260)) * scaleFactor
+      Math.max(32, Math.min(1400, Number(item.size) || 280)) * scaleFactor
     );
     const shape = item.shape || 'none';
     const dims =
@@ -1634,12 +2205,12 @@ async function drawExtraImageLayers(ctx, hitBoxes, { W, H, extraImages = [] }) {
         ? getContainedDimensions(img, maxSide, maxSide)
         : { w: maxSide, h: maxSide };
 
-    const cx = Math.round((Math.max(2, Math.min(98, Number(item.xPercent ?? 50))) / 100) * W);
-    const cy = Math.round((Math.max(2, Math.min(98, Number(item.yPercent ?? 35))) / 100) * H);
+    const cx = Math.round((Math.max(0, Math.min(100, Number(item.xPercent ?? 50))) / 100) * W);
+    const cy = Math.round((Math.max(0, Math.min(100, Number(item.yPercent ?? 35))) / 100) * H);
     const x = Math.round(cx - dims.w / 2);
     const y = Math.round(cy - dims.h / 2);
     const rot = Number(item.rotation) || 0;
-    const opacity = Math.max(0.1, Math.min(1, Number(item.opacity ?? 100) / 100));
+    const opacity = Math.max(0.05, Math.min(1, Number(item.opacity ?? 100) / 100));
     const shadowBlur = Math.max(0, Number(item.shadowBlur) || 0) * scaleFactor;
     const borderW = Math.max(0, Number(item.borderWidth) || 0) * scaleFactor;
 
@@ -1664,9 +2235,8 @@ async function drawExtraImageLayers(ctx, hitBoxes, { W, H, extraImages = [] }) {
         ctx.stroke();
       }
     } else {
-      // رسم مباشر بشفافية PNG كاملة 100% دون أي خلفية بيضاء
       if (shadowBlur > 0) {
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.36)';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
         ctx.shadowBlur = shadowBlur;
         ctx.shadowOffsetY = Math.round(shadowBlur * 0.25);
       }
@@ -1688,11 +2258,11 @@ async function drawSiteLogoLayer(ctx, hitBoxes, { W, H, editorState }) {
 
   const scaleFactor = Math.min(W, H) / 1080;
   const maxSide = Math.round(
-    Math.max(44, Math.min(460, Number(editorState.logoSize) || 120)) * scaleFactor
+    Math.max(36, Math.min(900, Number(editorState.logoSize) || 120)) * scaleFactor
   );
-  const xRatio = Math.max(3, Math.min(97, Number(editorState.logoXPercent ?? 12))) / 100;
-  const yRatio = Math.max(3, Math.min(97, Number(editorState.logoYPercent ?? 10))) / 100;
-  const opacity = Math.max(0.1, Math.min(1, Number(editorState.logoOpacity ?? 100) / 100));
+  const xRatio = Math.max(0, Math.min(100, Number(editorState.logoXPercent ?? 12))) / 100;
+  const yRatio = Math.max(0, Math.min(100, Number(editorState.logoYPercent ?? 10))) / 100;
+  const opacity = Math.max(0.05, Math.min(1, Number(editorState.logoOpacity ?? 100) / 100));
   const shape = editorState.logoShape || 'none';
   const rot = Number(editorState.logoRotation) || 0;
   const shadowBlur = Math.max(0, Number(editorState.logoShadowBlur) || 0) * scaleFactor;
@@ -1748,7 +2318,6 @@ async function drawSiteLogoLayer(ctx, hitBoxes, { W, H, editorState }) {
     return;
   }
 
-  // الوضع الافتراضي: شعار PNG مفرغ تماماً بدون أي خلفية أو إطار أبيض
   if (shadowBlur > 0) {
     ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
     ctx.shadowBlur = shadowBlur;
@@ -1770,35 +2339,45 @@ function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
     if (!text) continue;
 
     const fontSize = Math.round(
-      Math.max(16, Math.min(120, Number(rawItem.fontSize) || 44)) * scaleFactor
+      Math.max(12, Math.min(220, Number(rawItem.fontSize) || 44)) * scaleFactor
     );
-    const lineH = Math.round(fontSize * Math.max(1.0, Math.min(2.0, Number(rawItem.lineHeight) || 1.35)));
+    const lineH = Math.round(
+      fontSize * Math.max(0.9, Math.min(2.2, Number(rawItem.lineHeight) || 1.35))
+    );
     const fontStack = resolveFontStack(rawItem.fontFamily || 'Alexandria');
     const weight = String(rawItem.fontWeight || '800');
     const italicPrefix = rawItem.italic ? 'italic ' : '';
+    const fontStr = `${italicPrefix}${weight} ${fontSize}px ${fontStack}`;
     const align = ['right', 'center', 'left'].includes(rawItem.align) ? rawItem.align : 'center';
-    const xRatio = Math.max(3, Math.min(97, Number(rawItem.xPercent ?? 50))) / 100;
-    const yRatio = Math.max(3, Math.min(95, Number(rawItem.yPercent ?? 44))) / 100;
+    const xRatio = Math.max(1, Math.min(99, Number(rawItem.xPercent ?? 50))) / 100;
+    const yRatio = Math.max(1, Math.min(98, Number(rawItem.yPercent ?? 44))) / 100;
     const maxW = Math.round(
-      W * (Math.max(24, Math.min(94, Number(rawItem.maxWidthPercent) || 82)) / 100)
+      W * (Math.max(20, Math.min(96, Number(rawItem.maxWidthPercent) || 84)) / 100)
     );
     const anchorX = Math.round(W * xRatio);
     const anchorY = Math.round(H * yRatio);
     const color = String(rawItem.color || '#ffffff');
     const bgColor = String(rawItem.bgColor || 'none');
     const rotation = Math.max(-180, Math.min(180, Number(rawItem.rotation) || 0));
-    const opacity = Math.max(0.1, Math.min(1, Number(rawItem.opacity ?? 100) / 100));
-    const strokeW = Math.max(0, Math.min(12, Number(rawItem.strokeWidth) || 0)) * scaleFactor;
-    const shadowBlur = Math.max(0, Math.min(36, Number(rawItem.shadowBlur ?? 12))) * scaleFactor;
+    const opacity = Math.max(0.05, Math.min(1, Number(rawItem.opacity ?? 100) / 100));
+    const strokeW = Math.max(0, Math.min(16, Number(rawItem.strokeWidth) || 0)) * scaleFactor;
+    const shadowBlur = Math.max(0, Math.min(48, Number(rawItem.shadowBlur ?? 12))) * scaleFactor;
+    const shadowOffsetX = Math.round((Number(rawItem.shadowOffsetX) || 0) * scaleFactor);
+    const shadowOffsetY = Math.round((Number(rawItem.shadowOffsetY ?? 4)) * scaleFactor);
+    const letterSpacing = Number(rawItem.letterSpacing) || 0;
+    const curve = Math.max(-100, Math.min(100, Number(rawItem.curve) || 0));
 
     ctx.save();
     ctx.direction = 'rtl';
     ctx.globalAlpha = opacity;
-    ctx.font = `${italicPrefix}${weight} ${fontSize}px ${fontStack}`;
+    ctx.font = fontStr;
     ctx.textAlign = align;
     ctx.textBaseline = 'top';
+    if ('letterSpacing' in ctx && letterSpacing) {
+      ctx.letterSpacing = `${letterSpacing}px`;
+    }
 
-    const lines = wrapArabicLines(ctx, text, maxW, 6);
+    const lines = wrapArabicLines(ctx, text, maxW, 8);
     if (lines.length === 0) {
       ctx.restore();
       continue;
@@ -1812,7 +2391,7 @@ function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
     const totalH = lines.length * lineH;
     const padX = Math.round((Number(rawItem.bgPadding ?? 16) + 4) * scaleFactor);
     const padY = Math.round(Number(rawItem.bgPadding ?? 16) * 0.65 * scaleFactor);
-    const boxW = Math.min(W - 24, maxMeasured + padX * 2);
+    const boxW = Math.min(W - 16, Math.max(80, maxMeasured + padX * 2));
     const boxH = Math.max(fontSize + padY, totalH + padY * 2 - Math.round(fontSize * 0.16));
 
     let boxX;
@@ -1830,6 +2409,31 @@ function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
       ctx.translate(-centerX, -centerY);
     }
 
+    if (curve !== 0) {
+      drawCurvedArabicBlock(ctx, {
+        lines,
+        font: fontStr,
+        fontSize,
+        lineH,
+        color,
+        strokeW,
+        strokeColor: rawItem.strokeColor || '#0f080e',
+        shadowBlur,
+        shadowOffsetX,
+        shadowOffsetY,
+        shadowColor: rawItem.shadowColor || 'rgba(0,0,0,0.48)',
+        underline: Boolean(rawItem.underline),
+        letterSpacing,
+        centerX,
+        centerY,
+        curve,
+        maxW: Math.min(maxW, maxMeasured + 24),
+      });
+      ctx.restore();
+      pushHitBox(hitBoxes, W, H, `extra:${rawItem.id}`, boxX, boxY, boxW, boxH, rotation);
+      continue;
+    }
+
     if (bgColor && bgColor !== 'none' && bgColor !== 'transparent') {
       const bgRad = Math.round(Number(rawItem.bgRadius ?? 16) * scaleFactor);
       ctx.save();
@@ -1845,7 +2449,8 @@ function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
     if (shadowBlur > 0) {
       ctx.shadowColor = rawItem.shadowColor || 'rgba(0, 0, 0, 0.48)';
       ctx.shadowBlur = shadowBlur;
-      ctx.shadowOffsetY = Math.round(3 * scaleFactor);
+      ctx.shadowOffsetX = shadowOffsetX;
+      ctx.shadowOffsetY = shadowOffsetY;
     }
 
     if (strokeW > 0) {
@@ -1859,6 +2464,14 @@ function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
       const ly = anchorY + i * lineH;
       if (strokeW > 0) ctx.strokeText(lines[i], anchorX, ly, maxW);
       ctx.fillText(lines[i], anchorX, ly, maxW);
+
+      if (rawItem.underline) {
+        const mw = Math.min(maxW, ctx.measureText(lines[i]).width);
+        let ux = anchorX - mw;
+        if (align === 'center') ux = anchorX - mw / 2;
+        else if (align === 'left') ux = anchorX;
+        ctx.fillRect(ux, ly + Math.round(fontSize * 1.08), mw, Math.max(3, Math.round(fontSize * 0.08)));
+      }
     }
 
     ctx.restore();
@@ -1866,9 +2479,6 @@ function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
   }
 }
 
-/**
- * رسم إطار التحديد التفاعلي (أسلوب PixelLab) حول الطبقة النشطة في المعاينة فقط.
- */
 function drawSelectionOverlay(ctx, box, W, H) {
   if (!box) return;
   const scaleFactor = Math.min(W, H) / 1080;
@@ -1887,7 +2497,6 @@ function drawSelectionOverlay(ctx, box, W, H) {
     ctx.translate(-cx, -cy);
   }
 
-  // إطار أبيض سفلي + إطار قرمزي متقطع واضح فوق أي خلفية فاتحة أو داكنة
   ctx.lineWidth = Math.max(2.5, 3 * scaleFactor);
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
   ctx.strokeRect(x, y, w, h);
@@ -1897,7 +2506,6 @@ function drawSelectionOverlay(ctx, box, W, H) {
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
 
-  // مقابض الزوايا الأربع الدائرية (توضّح أن العنصر قابل للتحريك والتكبير)
   const r = Math.max(7, Math.round(10 * scaleFactor));
   const corners = [
     [x, y],
@@ -1919,7 +2527,7 @@ function drawSelectionOverlay(ctx, box, W, H) {
 }
 
 // =============================================================================
-// 8. المحرك الرئيسي للرسم الحي على Canvas (يُرجع مناطق اللمس HitBoxes للاستوديو)
+// 10. المحرك الرئيسي للرسم الحي على Canvas (يُرجع HitBoxes للتفاعل الدقيق)
 // =============================================================================
 
 export async function renderTemplateToCanvas(
@@ -1932,8 +2540,8 @@ export async function renderTemplateToCanvas(
   if (!(canvas instanceof HTMLCanvasElement)) return { hitBoxes: [] };
 
   const tpl = template || BUILTIN_TEMPLATES[0];
-  const W = Math.max(480, Math.min(2400, Number(editorState.canvasWidth || tpl.width) || 1080));
-  const H = Math.max(480, Math.min(2400, Number(editorState.canvasHeight || tpl.height) || 1080));
+  const W = Math.max(320, Math.min(3000, Number(editorState.canvasWidth || tpl.width) || 1080));
+  const H = Math.max(320, Math.min(3000, Number(editorState.canvasHeight || tpl.height) || 1080));
 
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
@@ -1955,10 +2563,9 @@ export async function renderTemplateToCanvas(
   const overlayStyle = editorState.overlayStyle || tpl.photo?.overlayStyle || 'bottom-gradient';
   const overlayColor = editorState.overlayColor || '#0f080e';
 
-  // مسح اللوحة بالكامل لدعم الخلفية الشفافة الحقيقية (PNG مفرغ)
   ctx.clearRect(0, 0, W, H);
 
-  // 1) الخلفية المتدرجة (تُتخطى عند تفعيل الخلفية الشفافة)
+  // 1) الخلفية المتدرجة (تُتخطى عند تفعيل الخلفية الشفافة PNG)
   if (!editorState.bgTransparent) {
     const bgAngleRad = ((Number(editorState.bgAngle ?? 135)) * Math.PI) / 180;
     const gx = Math.cos(bgAngleRad) * (W / 2);
@@ -1978,8 +2585,11 @@ export async function renderTemplateToCanvas(
     ctx.restore();
   }
 
-  // 2) طبقة الصورة الرئيسية والفلاتر
-  const photoImg = photoSrc && frameMode !== 'none' ? await loadImageCached(photoSrc) : null;
+  // 2) طبقة الصورة الرئيسية (تستخدم صورة المستخدم أو الصورة الافتراضية المضمّنة في القالب)
+  const effectivePhotoSrc =
+    String(photoSrc || '').trim() || String(tpl.photo?.defaultImageUrl || '').trim();
+  const photoImg =
+    effectivePhotoSrc && frameMode !== 'none' ? await loadImageCached(effectivePhotoSrc) : null;
   const scale = (Number(editorState.photoScale) || 100) / 100;
   const offX = Number(editorState.photoOffsetX) || 0;
   const offY = Number(editorState.photoOffsetY) || 0;
@@ -2136,14 +2746,14 @@ export async function renderTemplateToCanvas(
     }
   }
 
-  // 3) طبقة الأشكال الهندسية الحرة (تحت النصوص كخلفية إبداعية)
+  // 3) طبقة الأشكال الهندسية الحرة
   drawExtraShapeLayers(ctx, hitBoxes, {
     W,
     H,
     extraShapes: editorState.extraShapes,
   });
 
-  // 4) طبقة الملصقات والصور المفرغة الإضافية (PNG شفاف)
+  // 4) طبقة الصور والملصقات المفرغة الإضافية
   await drawExtraImageLayers(ctx, hitBoxes, {
     W,
     H,
@@ -2180,24 +2790,26 @@ export async function renderTemplateToCanvas(
   if (showHeadline) {
     const headlineText =
       String(editorState.headlineText || '').trim() ||
-      (tpl.id === 'tpl-blank-canvas' ? 'اضغط مرتين لتعديل النص' : 'اكتب عنوان الخبر ليظهر هنا مباشرة');
+      (tpl.id === 'tpl-blank-canvas'
+        ? 'اضغط مرتين لتعديل النص'
+        : 'اكتب عنوان الخبر ليظهر هنا مباشرة');
     const fontSize = Math.round(
-      Math.max(20, Math.min(120, Number(editorState.fontSize) || 56)) * scaleFactor
+      Math.max(12, Math.min(220, Number(editorState.fontSize) || 56)) * scaleFactor
     );
     const lineHeightRatio = Math.max(
-      1.05,
-      Math.min(1.95, Number(editorState.headlineLineHeight) || Number(tpl.headline?.lineHeight) || 1.38)
+      0.9,
+      Math.min(2.2, Number(editorState.headlineLineHeight) || Number(tpl.headline?.lineHeight) || 1.38)
     );
     const lineHeightPx = Math.round(fontSize * lineHeightRatio);
-    const maxTextW = Math.round(W * (Number(tpl.headline?.maxWidth) || 0.84));
+    const maxTextW = Math.round(W * (Number(tpl.headline?.maxWidth) || 0.86));
     const startY = Math.round(
-      (Math.max(4, Math.min(90, Number(editorState.textYPercent ?? 62))) / 100) * H
+      (Math.max(1, Math.min(95, Number(editorState.textYPercent ?? 62))) / 100) * H
     );
 
     let anchorX;
     if (Number.isFinite(Number(editorState.textXPercent))) {
       anchorX = Math.round(
-        (Math.max(4, Math.min(96, Number(editorState.textXPercent))) / 100) * W
+        (Math.max(2, Math.min(98, Number(editorState.textXPercent))) / 100) * W
       );
     } else if (textAlign === 'center') {
       anchorX = W / 2;
@@ -2208,19 +2820,28 @@ export async function renderTemplateToCanvas(
     }
 
     const headRot = Number(editorState.headlineRotation) || 0;
-    const headOpacity = Math.max(0.1, Math.min(1, Number(editorState.headlineOpacity ?? 100) / 100));
+    const headOpacity = Math.max(0.05, Math.min(1, Number(editorState.headlineOpacity ?? 100) / 100));
+    const headWeight = String(editorState.headlineWeight || '800');
+    const headItalic = editorState.headlineItalic ? 'italic ' : '';
+    const headFontStr = `${headItalic}${headWeight} ${fontSize}px ${fontFamilyStack}`;
+    const headLetterSpacing = Number(editorState.headlineLetterSpacing) || 0;
+    const headCurve = Math.max(-100, Math.min(100, Number(editorState.headlineCurve) || 0));
+    const headShadowBlur = Math.max(0, Number(editorState.headlineShadowBlur ?? 14)) * scaleFactor;
+    const headShadowOffX = Math.round((Number(editorState.headlineShadowOffsetX) || 0) * scaleFactor);
+    const headShadowOffY = Math.round((Number(editorState.headlineShadowOffsetY ?? 4)) * scaleFactor);
+    const strokeWidth = Math.max(0, Math.min(16, Number(editorState.headlineStroke) || 0)) * scaleFactor;
 
     ctx.save();
     ctx.direction = 'rtl';
     ctx.globalAlpha = headOpacity;
-    ctx.font = `800 ${fontSize}px ${fontFamilyStack}`;
+    ctx.font = headFontStr;
     ctx.textBaseline = 'top';
     ctx.textAlign = textAlign;
-    if ('letterSpacing' in ctx && Number(editorState.headlineLetterSpacing)) {
-      ctx.letterSpacing = `${Number(editorState.headlineLetterSpacing)}px`;
+    if ('letterSpacing' in ctx && headLetterSpacing) {
+      ctx.letterSpacing = `${headLetterSpacing}px`;
     }
 
-    const lines = wrapArabicLines(ctx, headlineText, maxTextW, tpl.headline?.maxLines || 5);
+    const lines = wrapArabicLines(ctx, headlineText, maxTextW, tpl.headline?.maxLines || 6);
 
     let maxMeasured = 0;
     for (const ln of lines) {
@@ -2228,7 +2849,7 @@ export async function renderTemplateToCanvas(
     }
     const padX = Math.round(20 * scaleFactor);
     const padY = Math.round(12 * scaleFactor);
-    const boxW = Math.min(W - 24, Math.max(120, maxMeasured + padX * 2));
+    const boxW = Math.min(W - 20, Math.max(100, maxMeasured + padX * 2));
     const boxH = Math.max(lineHeightPx, lines.length * lineHeightPx + padY);
     let boxX;
     if (textAlign === 'center') boxX = Math.round(anchorX - boxW / 2);
@@ -2242,56 +2863,94 @@ export async function renderTemplateToCanvas(
       ctx.translate(-(boxX + boxW / 2), -(boxY + boxH / 2));
     }
 
-    const headlineBgColor = String(editorState.headlineBgColor || 'none');
-    if (headlineBgColor && headlineBgColor !== 'none' && headlineBgColor !== 'transparent' && lines.length > 0) {
-      ctx.save();
-      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH + padY * 0.4, Math.round(18 * scaleFactor));
-      ctx.fillStyle = headlineBgColor;
-      ctx.fill();
-      ctx.restore();
+    if (headCurve !== 0) {
+      drawCurvedArabicBlock(ctx, {
+        lines,
+        font: headFontStr,
+        fontSize,
+        lineH: lineHeightPx,
+        color: textColor,
+        strokeW: strokeWidth,
+        strokeColor: editorState.headlineStrokeColor || 'rgba(15, 8, 14, 0.88)',
+        shadowBlur: headShadowBlur,
+        shadowOffsetX: headShadowOffX,
+        shadowOffsetY: headShadowOffY,
+        shadowColor: editorState.headlineShadowColor || 'rgba(0, 0, 0, 0.48)',
+        underline: Boolean(editorState.headlineUnderline),
+        letterSpacing: headLetterSpacing,
+        centerX: boxX + boxW / 2,
+        centerY: boxY + boxH / 2,
+        curve: headCurve,
+        maxW: Math.min(maxTextW, maxMeasured + 28),
+      });
+    } else {
+      const headlineBgColor = String(editorState.headlineBgColor || 'none');
+      if (
+        headlineBgColor &&
+        headlineBgColor !== 'none' &&
+        headlineBgColor !== 'transparent' &&
+        lines.length > 0
+      ) {
+        ctx.save();
+        drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH + padY * 0.4, Math.round(18 * scaleFactor));
+        ctx.fillStyle = headlineBgColor;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const showAccentBar =
+        editorState.showAccentBar !== undefined
+          ? Boolean(editorState.showAccentBar)
+          : Boolean(tpl.headline?.accentBar);
+
+      if (showAccentBar && textAlign === 'right' && lines.length > 0) {
+        const barH = Math.max(lineHeightPx, lines.length * lineHeightPx - 8);
+        drawRoundedRectPath(
+          ctx,
+          Math.min(W - 18, anchorX + Math.round(16 * scaleFactor)),
+          startY + 6,
+          Math.max(7, Math.round(10 * scaleFactor)),
+          barH,
+          5
+        );
+        ctx.fillStyle = accent;
+        ctx.fill();
+      }
+
+      if (headShadowBlur > 0) {
+        ctx.shadowColor = editorState.headlineShadowColor || 'rgba(0, 0, 0, 0.48)';
+        ctx.shadowBlur = headShadowBlur;
+        ctx.shadowOffsetX = headShadowOffX;
+        ctx.shadowOffsetY = headShadowOffY;
+      }
+
+      if (strokeWidth > 0) {
+        ctx.lineWidth = strokeWidth * 1.5;
+        ctx.strokeStyle = editorState.headlineStrokeColor || 'rgba(15, 8, 14, 0.88)';
+        ctx.lineJoin = 'round';
+      }
+
+      ctx.fillStyle = textColor;
+      for (let i = 0; i < lines.length; i += 1) {
+        const ly = startY + i * lineHeightPx;
+        if (strokeWidth > 0) ctx.strokeText(lines[i], anchorX, ly);
+        ctx.fillText(lines[i], anchorX, ly);
+
+        if (editorState.headlineUnderline) {
+          const mw = Math.min(maxTextW, ctx.measureText(lines[i]).width);
+          let ux = anchorX - mw;
+          if (textAlign === 'center') ux = anchorX - mw / 2;
+          else if (textAlign === 'left') ux = anchorX;
+          ctx.fillRect(
+            ux,
+            ly + Math.round(fontSize * 1.08),
+            mw,
+            Math.max(3, Math.round(fontSize * 0.08))
+          );
+        }
+      }
     }
 
-    const showAccentBar =
-      editorState.showAccentBar !== undefined
-        ? Boolean(editorState.showAccentBar)
-        : Boolean(tpl.headline?.accentBar);
-
-    if (showAccentBar && textAlign === 'right' && lines.length > 0) {
-      const barH = Math.max(lineHeightPx, lines.length * lineHeightPx - 8);
-      drawRoundedRectPath(
-        ctx,
-        Math.min(W - 18, anchorX + Math.round(16 * scaleFactor)),
-        startY + 6,
-        Math.max(7, Math.round(10 * scaleFactor)),
-        barH,
-        5
-      );
-      ctx.fillStyle = accent;
-      ctx.fill();
-    }
-
-    const headShadowBlur = Math.max(0, Number(editorState.headlineShadowBlur ?? 14)) * scaleFactor;
-    if (headShadowBlur > 0) {
-      ctx.shadowColor = editorState.headlineShadowColor || 'rgba(0, 0, 0, 0.48)';
-      ctx.shadowBlur = headShadowBlur;
-      ctx.shadowOffsetY = Math.round(4 * scaleFactor);
-    }
-
-    const strokeWidth = Math.max(0, Math.min(10, Number(editorState.headlineStroke) || 0));
-    if (strokeWidth > 0) {
-      ctx.lineWidth = strokeWidth * scaleFactor * 1.5;
-      ctx.strokeStyle = editorState.headlineStrokeColor || 'rgba(15, 8, 14, 0.88)';
-      ctx.lineJoin = 'round';
-    }
-
-    ctx.fillStyle = textColor;
-    for (let i = 0; i < lines.length; i += 1) {
-      const ly = startY + i * lineHeightPx;
-      if (strokeWidth > 0) ctx.strokeText(lines[i], anchorX, ly);
-      ctx.fillText(lines[i], anchorX, ly);
-    }
-
-    // السطر الثانوي (المصدر أو المتحدث)
     const subtitleText = String(editorState.subtitleText || '').trim();
     if (subtitleText) {
       const subY =
@@ -2302,6 +2961,8 @@ export async function renderTemplateToCanvas(
         const subSize = Math.round((Number(tpl.subtitle?.fontSize) || 26) * scaleFactor);
         ctx.font = `700 ${subSize}px ${fontFamilyStack}`;
         ctx.shadowBlur = 4;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 2;
         ctx.fillStyle = subtitleColor;
         ctx.fillText(subtitleText, anchorX, subY, maxTextW);
       }
@@ -2318,10 +2979,10 @@ export async function renderTemplateToCanvas(
     extraTitles: editorState.extraTitles,
   });
 
-  // 8) طبقة شعار الموقع المستقل (مفرغ PNG افتراضياً)
+  // 8) طبقة شعار الموقع المستقل
   await drawSiteLogoLayer(ctx, hitBoxes, { W, H, editorState });
 
-  // 9) شريط الهوية الرسمي النقي في الأسفل («حجرية برس» فقط)
+  // 9) شريط الهوية الرسمي النقي في الأسفل
   if (editorState.showBrandBar !== false) {
     const brandName = resolveCleanPublicBrandName(editorState.brandBarText);
     const optionalTagline = resolveOptionalBrandTagline();
@@ -2398,7 +3059,7 @@ export async function renderTemplateToCanvas(
     ctx.restore();
   }
 
-  // 10) إطار التحديد التفاعلي للطبقة المختارة (في المعاينة الحية فقط — لا يُرسم عند التصدير)
+  // 10) إطار التحديد التفاعلي للطبقة المختارة (في المعاينة فقط)
   if (options?.selectedLayerKey && options.selectedLayerKey !== 'photo') {
     const targetBox = hitBoxes.find((b) => b.key === options.selectedLayerKey);
     if (targetBox) {
@@ -2410,10 +3071,10 @@ export async function renderTemplateToCanvas(
 }
 
 // =============================================================================
-// 9. أدوات التصدير: تحميل PNG (يدعم الشفافية الكاملة) + مشاركة فورية
+// 11. أدوات التصدير: تحميل PNG عالي الدقة + مشاركة فورية
 // =============================================================================
 
-export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0.95 } = {}) {
+export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0.96 } = {}) {
   return new Promise((resolve, reject) => {
     try {
       canvas.toBlob(
