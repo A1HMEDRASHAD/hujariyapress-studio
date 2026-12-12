@@ -5,7 +5,7 @@
 //   5: ملفات القضايا والتغطيات الحية | 6: الكادر والصلاحيات والحوكمة
 //   7: المراسلات السرية بملء الشاشة ومركز الإشعارات | 8: مركز المطور وحسابي والأمان
 //      وملاحظاتي الشخصية والدعم الفني والإحصائيات والتقارير
-// + قفل تلقائي بالبصمة الحقيقية للهاتف (WebAuthn) ورمز PIN + مزامنة إعدادات النظام
+// + قفل تلقائي بالبصمة الحقيقية للهاتف (WebAuthn) ولوحة PIN مع استثناء ذكي لرفع الصور
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
@@ -64,7 +64,9 @@ let popstateBusy = false;
 let swMessageListenerBound = false;
 let autoLockListenerBound = false;
 let lastHiddenAt = 0;
-let initialLockCheckedUid = '';
+let lastFilePickerClickAt = 0;
+let suppressNextVisibilityLock = false;
+let initialLockHandledUid = '';
 let hydratedSettingsUid = '';
 let lastOnlineState = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
 
@@ -75,7 +77,9 @@ let customDockRenderer = null;
 // مفاتيح القفل بالبصمة الحقيقية للهاتف (مطابقة حرفياً لـ js/views/profile/profile.js)
 const BIO_CRED_PREFIX = 'hp_bio_cred_v1_';
 const BIO_AUTOLOCK_PREFIX = 'hp_bio_autolock_v1_';
-const AUTO_LOCK_BACKGROUND_GRACE_MS = 60000; // 60 ثانية مهلة ذكية لتجنب القفل عند رفع الصور
+const LOCK_TIMEOUT_PREFIX = 'hp_lock_timeout_v1_';
+const FILE_PICKER_GRACE_MS = 2000;
+const FILE_PICKER_MAX_BACKGROUND_MS = 180000; // 3 دقائق كحد أقصى لاستثناء معرض الصور
 
 // خريطة المسارات المبنية بالكامل (جميع المراحل 1 إلى 8)
 const BUILT_ROUTE_MODULES = Object.freeze({
@@ -268,8 +272,17 @@ const FULLSCREEN_ROUTES = new Set(['notebook', 'designer']);
 const ACTIVE_BUILT_PHASE = 8;
 
 // =============================================================================
-// 1. محرك القفل التلقائي ببصمة الهاتف الحقيقية (WebAuthn) ورمز PIN
+// 1. محرك القفل التلقائي ببصمة الهاتف الحقيقية (WebAuthn) ولوحة PIN التفاعلية
 // =============================================================================
+
+function ensureSystemStylesheetForLock() {
+  if (document.getElementById('hp-system-css')) return;
+  const link = document.createElement('link');
+  link.id = 'hp-system-css';
+  link.rel = 'stylesheet';
+  link.href = './css/system.css';
+  document.head.appendChild(link);
+}
 
 function getStoredBioCredId(uid) {
   try {
@@ -279,12 +292,25 @@ function getStoredBioCredId(uid) {
   }
 }
 
-function isBioAutoLockEnabled(uid) {
+function isStudioAutoLockEnabled(uid) {
   try {
     return window.localStorage.getItem(`${BIO_AUTOLOCK_PREFIX}${uid}`) === '1';
   } catch {
     return false;
   }
+}
+
+function getStudioLockTimeoutMs(uid) {
+  try {
+    const raw = window.localStorage.getItem(`${LOCK_TIMEOUT_PREFIX}${uid}`);
+    const parsed = Number(raw);
+    if (raw !== null && Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  } catch {
+    // تجاهل
+  }
+  return 0; // افتراضياً: قفل فوري عند العودة للاستوديو
 }
 
 function base64UrlToUint8Array(base64Url) {
@@ -323,7 +349,6 @@ async function verifyDeviceBiometricsForLock(uid) {
         {
           id: base64UrlToUint8Array(credId),
           type: 'public-key',
-          transports: ['internal'],
         },
       ],
       userVerification: 'required',
@@ -344,198 +369,303 @@ function removeStudioLockOverlay() {
 }
 
 function maybeTriggerStudioAutoLock(state = getState()) {
-  if (!isActiveStaff(state)) return;
-  if (document.getElementById('hp-studio-lock-overlay')) return;
+  if (!isActiveStaff(state)) return false;
+  if (document.getElementById('hp-studio-lock-overlay')) return true;
 
   const staff = state.auth?.staff || {};
   const user = state.auth?.user || {};
   const uid = user.uid || staff.uid || '';
-  if (!uid || !isBioAutoLockEnabled(uid)) return;
+  if (!uid || !isStudioAutoLockEnabled(uid)) return false;
 
   const hasBioOnDevice = Boolean(staff.passkeyEnabled && getStoredBioCredId(uid));
   const hasPin = Boolean(staff.pinHash && staff.pinSalt);
-  if (!hasBioOnDevice && !hasPin) return;
+  if (!hasBioOnDevice && !hasPin) return false;
+
+  ensureSystemStylesheetForLock();
 
   const displayName = staff.displayName || user.displayName || 'عضو الكادر';
   const pinHash = String(staff.pinHash || '');
   const pinSalt = String(staff.pinSalt || '');
 
+  let enteredPin = '';
+  let showPinPad = !hasBioOnDevice;
+  let bioBusy = false;
+
   document.body.dataset.studioLocked = 'on';
 
   const overlay = document.createElement('div');
   overlay.id = 'hp-studio-lock-overlay';
+  overlay.className = 'hp-lock-overlay';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
-  overlay.style.cssText = [
-    'position:fixed',
-    'inset:0',
-    'z-index:9999',
-    'display:flex',
-    'align-items:center',
-    'justify-content:center',
-    'padding:20px',
-    'background:linear-gradient(165deg,rgba(255,248,249,0.97) 0%,rgba(255,228,233,0.97) 100%)',
-    'backdrop-filter:blur(26px)',
-    '-webkit-backdrop-filter:blur(26px)',
-  ].join(';');
 
-  overlay.innerHTML = `
-    <div style="width:min(100%,390px);border-radius:32px;padding:26px 20px;background:rgba(255,255,255,0.96);border:1px solid rgba(225,29,72,0.22);box-shadow:0 24px 60px -12px rgba(30,14,22,0.24);display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">
-      <span style="width:66px;height:66px;border-radius:23px;background:linear-gradient(145deg,#fb4b6a,#e11d48);color:#fff;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 12px 26px -6px rgba(225,29,72,0.46);">
-        ${iconHtml(hasBioOnDevice ? 'fingerprint' : 'lock', 'hp-icon hp-icon-lg')}
-      </span>
-
-      <div>
-        <h2 style="font-family:var(--hp-font-heading);font-size:1.15rem;font-weight:800;color:#1e161d;">
-          الاستوديو مقفل أمنياً
-        </h2>
-        <p style="font-size:0.82rem;color:#87717f;margin-top:4px;">
-          أهلاً ${escapeHtml(displayName)} — تحقّق ببصمة هاتفك للمتابعة
-        </p>
-      </div>
-
-      ${
-        hasBioOnDevice
-          ? `
-            <button
-              type="button"
-              style="width:100%;height:46px;border-radius:23px;border:0;background:linear-gradient(145deg,#fb4b6a,#e11d48,#be123c);color:#fff;font-family:var(--hp-font-heading);font-size:0.86rem;font-weight:800;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;box-shadow:0 10px 22px -5px rgba(225,29,72,0.45);"
-              data-boot-lock-op="bio"
-            >
-              ${iconHtml('fingerprint', 'hp-icon')}
-              <span>فتح ببصمة الهاتف / الوجه</span>
-            </button>
-          `
-          : ''
-      }
-
-      ${
-        hasPin
-          ? `
-            <div style="width:100%;display:flex;gap:8px;margin-top:4px;">
-              <input
-                type="password"
-                inputmode="numeric"
-                maxlength="6"
-                style="flex:1;height:44px;border-radius:16px;border:1px solid rgba(225,29,72,0.24);background:#fff;padding:0 12px;text-align:center;letter-spacing:6px;font-family:var(--hp-font-mono);font-size:0.95rem;font-weight:800;color:#1e161d;direction:ltr;"
-                placeholder="رمز PIN"
-                data-boot-lock-pin
-              >
-              <button
-                type="button"
-                style="height:44px;padding:0 16px;border-radius:16px;border:1px solid rgba(225,29,72,0.22);background:#ffe4e6;color:#e11d48;font-family:var(--hp-font-heading);font-size:0.82rem;font-weight:800;cursor:pointer;"
-                data-boot-lock-op="pin"
-              >
-                فتح
-              </button>
-            </div>
-          `
-          : ''
-      }
-
-      <div data-boot-lock-err style="font-size:0.78rem;font-weight:800;color:#dc2626;min-height:18px;"></div>
-
-      <button
-        type="button"
-        style="border:0;background:transparent;color:#87717f;font-family:var(--hp-font-heading);font-size:0.75rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:5px;"
-        data-boot-lock-op="logout"
-      >
-        ${iconHtml('log-out', 'hp-icon hp-icon-sm')}
-        <span>تسجيل الخروج من هذا الحساب</span>
-      </button>
-    </div>
-  `;
-
-  document.body.appendChild(overlay);
-  renderIcons(overlay);
-
-  const setErr = (msg) => {
-    const el = overlay.querySelector('[data-boot-lock-err]');
-    if (el) el.textContent = msg || '';
-  };
-
-  const unlock = () => {
+  const cleanupLock = () => {
+    document.removeEventListener('keydown', onKeyDown);
     removeStudioLockOverlay();
   };
 
-  const attemptBio = async () => {
-    setErr('');
-    try {
-      await verifyDeviceBiometricsForLock(uid);
-      unlock();
-    } catch (err) {
-      setErr(
-        err?.name === 'NotAllowedError'
-          ? 'تم إلغاء التحقق بالبصمة؛ حاول مجدداً أو استخدم رمز PIN.'
-          : err?.message || 'تعذّر التحقق بالبصمة.'
-      );
+  const setErr = (msg = '') => {
+    const el = overlay.querySelector('[data-boot-lock-err]');
+    if (el) el.textContent = msg;
+  };
+
+  const updateDotsUi = (shake = false) => {
+    const dotsWrap = overlay.querySelector('[data-boot-lock-dots]');
+    if (!dotsWrap) return;
+    const dots = dotsWrap.querySelectorAll('.hp-lock-pin-dot');
+    dots.forEach((dot, idx) => {
+      dot.classList.toggle('is-filled', idx < enteredPin.length);
+    });
+    if (shake) {
+      dotsWrap.classList.remove('is-shake');
+      void dotsWrap.offsetWidth;
+      dotsWrap.classList.add('is-shake');
     }
   };
 
-  const attemptPin = async () => {
-    const inp = overlay.querySelector('[data-boot-lock-pin]');
-    const entered = inp instanceof HTMLInputElement ? inp.value.trim() : '';
-    if (!entered) {
-      setErr('أدخل رمز PIN أولاً.');
+  const attemptPin = async (explicitSubmit = false) => {
+    if (!hasPin) return;
+    if (enteredPin.length < 4) {
+      if (explicitSubmit) {
+        setErr('أدخل 4 أرقام على الأقل.');
+        updateDotsUi(true);
+      }
       return;
     }
-    const computed = await sha256Hex(`${pinSalt}:${entered}:${uid}`);
+
+    const computed = await sha256Hex(`${pinSalt}:${enteredPin}:${uid}`);
     if (computed === pinHash) {
-      unlock();
-    } else {
+      cleanupLock();
+      return;
+    }
+
+    if (explicitSubmit || enteredPin.length >= 6) {
       setErr('رمز PIN غير صحيح؛ حاول مجدداً.');
-      if (inp instanceof HTMLInputElement) {
-        inp.value = '';
-        inp.focus();
+      enteredPin = '';
+      updateDotsUi(true);
+    }
+  };
+
+  const attemptBio = async () => {
+    if (bioBusy || !hasBioOnDevice) return;
+    bioBusy = true;
+    setErr('');
+    const btn = overlay.querySelector('[data-boot-lock-op="bio"]');
+    if (btn instanceof HTMLButtonElement) btn.disabled = true;
+
+    try {
+      await verifyDeviceBiometricsForLock(uid);
+      cleanupLock();
+    } catch (err) {
+      const msg =
+        err?.name === 'NotAllowedError'
+          ? 'تم إلغاء التحقق؛ اضغط الزر مجدداً لوضع بصمتك أو استخدم رمز PIN.'
+          : err?.name === 'InvalidStateError'
+          ? 'لم يُعثر على مفتاح البصمة على هذا المتصفح؛ استخدم رمز PIN أو أعد تسجيل البصمة.'
+          : err?.message || 'تعذّر التحقق ببصمة الهاتف.';
+      setErr(msg);
+      if (hasPin) {
+        showPinPad = true;
+        renderLockCard();
+        setErr(msg);
       }
+    } finally {
+      bioBusy = false;
+      const latestBtn = overlay.querySelector('[data-boot-lock-op="bio"]');
+      if (latestBtn instanceof HTMLButtonElement) latestBtn.disabled = false;
+    }
+  };
+
+  const renderLockCard = () => {
+    overlay.innerHTML = `
+      <div class="hp-lock-card">
+        <span class="hp-lock-ring">
+          ${iconHtml(hasBioOnDevice && !showPinPad ? 'fingerprint' : 'lock', 'hp-icon hp-icon-lg')}
+        </span>
+
+        <div>
+          <h2 class="hp-lock-title">استوديو حجرية برس مقفل</h2>
+          <p class="hp-lock-sub">
+            أهلاً ${escapeHtml(displayName)} — تحقّق من هويتك للمتابعة
+          </p>
+        </div>
+
+        ${
+          hasBioOnDevice
+            ? `
+              <button type="button" class="hp-lock-bio-btn" data-boot-lock-op="bio">
+                ${iconHtml('fingerprint', 'hp-icon')}
+                <span>فتح ببصمة الهاتف / الوجه</span>
+              </button>
+            `
+            : ''
+        }
+
+        ${
+          hasPin && showPinPad
+            ? `
+              <div class="hp-lock-pin-section">
+                <div class="hp-lock-pin-dots" data-boot-lock-dots aria-label="رمز PIN">
+                  <span class="hp-lock-pin-dot"></span>
+                  <span class="hp-lock-pin-dot"></span>
+                  <span class="hp-lock-pin-dot"></span>
+                  <span class="hp-lock-pin-dot"></span>
+                  <span class="hp-lock-pin-dot"></span>
+                  <span class="hp-lock-pin-dot"></span>
+                </div>
+
+                <div class="hp-lock-keypad">
+                  ${['1', '2', '3', '4', '5', '6', '7', '8', '9']
+                    .map(
+                      (d) =>
+                        `<button type="button" class="hp-lock-key" data-boot-lock-digit="${d}">${d}</button>`
+                    )
+                    .join('')}
+                  <button type="button" class="hp-lock-key is-fn" data-boot-lock-op="backspace" aria-label="مسح">
+                    ${iconHtml('delete', 'hp-icon hp-icon-sm')}
+                  </button>
+                  <button type="button" class="hp-lock-key" data-boot-lock-digit="0">0</button>
+                  <button type="button" class="hp-lock-key is-ok" data-boot-lock-op="pin">
+                    فتح
+                  </button>
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        <div class="hp-lock-err" data-boot-lock-err role="alert"></div>
+
+        <div class="hp-lock-foot-actions">
+          ${
+            hasBioOnDevice && hasPin
+              ? `
+                <button type="button" class="hp-lock-link-btn is-accent" data-boot-lock-op="toggle-pin">
+                  ${iconHtml(showPinPad ? 'fingerprint' : 'key-round', 'hp-icon hp-icon-sm')}
+                  <span>${showPinPad ? 'إخفاء لوحة PIN' : 'الفتح برمز PIN'}</span>
+                </button>
+              `
+              : ''
+          }
+          <button type="button" class="hp-lock-link-btn" data-boot-lock-op="logout">
+            ${iconHtml('log-out', 'hp-icon hp-icon-sm')}
+            <span>تسجيل الخروج</span>
+          </button>
+        </div>
+      </div>
+    `;
+    renderIcons(overlay);
+    updateDotsUi(false);
+  };
+
+  const onKeyDown = async (ev) => {
+    if (!hasPin || !showPinPad) return;
+    if (/^\d$/.test(ev.key) && enteredPin.length < 6) {
+      enteredPin += ev.key;
+      setErr('');
+      updateDotsUi(false);
+      await attemptPin(false);
+    } else if (ev.key === 'Backspace') {
+      enteredPin = enteredPin.slice(0, -1);
+      setErr('');
+      updateDotsUi(false);
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      await attemptPin(true);
     }
   };
 
   overlay.addEventListener('click', async (ev) => {
-    const btn = ev.target instanceof Element ? ev.target.closest('[data-boot-lock-op]') : null;
+    const el = ev.target instanceof Element ? ev.target : null;
+    if (!el) return;
+
+    const digitBtn = el.closest('[data-boot-lock-digit]');
+    if (digitBtn instanceof HTMLButtonElement) {
+      const digit = digitBtn.getAttribute('data-boot-lock-digit') || '';
+      if (digit && enteredPin.length < 6) {
+        enteredPin += digit;
+        setErr('');
+        updateDotsUi(false);
+        await attemptPin(false);
+      }
+      return;
+    }
+
+    const btn = el.closest('[data-boot-lock-op]');
     if (!(btn instanceof HTMLButtonElement)) return;
     const op = btn.getAttribute('data-boot-lock-op');
+
     if (op === 'bio') {
       await attemptBio();
+    } else if (op === 'backspace') {
+      enteredPin = enteredPin.slice(0, -1);
+      setErr('');
+      updateDotsUi(false);
     } else if (op === 'pin') {
-      await attemptPin();
+      await attemptPin(true);
+    } else if (op === 'toggle-pin') {
+      showPinPad = !showPinPad;
+      enteredPin = '';
+      renderLockCard();
     } else if (op === 'logout') {
-      removeStudioLockOverlay();
+      cleanupLock();
       await logoutStudio();
     }
   });
 
-  const pinInput = overlay.querySelector('[data-boot-lock-pin]');
-  if (pinInput instanceof HTMLInputElement) {
-    pinInput.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        attemptPin();
-      }
-    });
-  }
-
-  if (hasBioOnDevice) {
-    window.setTimeout(attemptBio, 260);
-  }
+  document.addEventListener('keydown', onKeyDown);
+  document.body.appendChild(overlay);
+  renderLockCard();
+  return true;
 }
 
 function installAutoLockVisibilityListener() {
   if (autoLockListenerBound) return;
   autoLockListenerBound = true;
 
+  // رصد فتح منتقي الملفات/الصور لمنع قفل الاستوديو أثناء اختيار صورة من المعرض
+  document.addEventListener(
+    'click',
+    (ev) => {
+      if (ev.target instanceof HTMLInputElement && ev.target.type === 'file') {
+        lastFilePickerClickAt = Date.now();
+      }
+    },
+    true
+  );
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       lastHiddenAt = Date.now();
+      suppressNextVisibilityLock =
+        lastFilePickerClickAt > 0 && lastHiddenAt - lastFilePickerClickAt <= FILE_PICKER_GRACE_MS;
       return;
     }
 
-    if (
-      document.visibilityState === 'visible' &&
-      lastHiddenAt > 0 &&
-      Date.now() - lastHiddenAt >= AUTO_LOCK_BACKGROUND_GRACE_MS
-    ) {
+    if (document.visibilityState === 'visible' && lastHiddenAt > 0) {
+      const hiddenDuration = Date.now() - lastHiddenAt;
       lastHiddenAt = 0;
+
+      if (suppressNextVisibilityLock && hiddenDuration < FILE_PICKER_MAX_BACKGROUND_MS) {
+        suppressNextVisibilityLock = false;
+        lastFilePickerClickAt = 0;
+        return;
+      }
+      suppressNextVisibilityLock = false;
+
+      const state = getState();
+      const uid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
+      if (!uid || !isStudioAutoLockEnabled(uid)) return;
+
+      const timeoutMs = getStudioLockTimeoutMs(uid);
+      if (hiddenDuration >= timeoutMs) {
+        maybeTriggerStudioAutoLock(state);
+      }
+    }
+  });
+
+  window.addEventListener('pageshow', (ev) => {
+    if (ev.persisted) {
       maybeTriggerStudioAutoLock(getState());
     }
   });
@@ -1235,7 +1365,7 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
 
   // 1) شاشة الدخول عند عدم المصادقة أو التجميد
   if (!isActiveStaff(state)) {
-    initialLockCheckedUid = '';
+    initialLockHandledUid = '';
     hydratedSettingsUid = '';
     removeStudioLockOverlay();
     setFullscreenMode(false);
@@ -1253,9 +1383,12 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
   const activeUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
   if (activeUid) {
     hydrateSystemSettingsQuietly(activeUid);
-    if (initialLockCheckedUid !== activeUid) {
-      initialLockCheckedUid = activeUid;
-      maybeTriggerStudioAutoLock(state);
+    if (initialLockHandledUid !== activeUid) {
+      if (!isStudioAutoLockEnabled(activeUid)) {
+        initialLockHandledUid = activeUid;
+      } else if (maybeTriggerStudioAutoLock(state)) {
+        initialLockHandledUid = activeUid;
+      }
     }
   }
 
@@ -1552,6 +1685,19 @@ async function bootstrapStudio() {
         renderCurrentRoute({ forceReload: true });
       },
       (s) => `${s.auth.status}|${s.auth.user?.uid || ''}|${s.ui.previewAsJournalist}`
+    );
+
+    // عند وصول بيانات البصمة أو PIN من Firestore بعد الإقلاع الفوري، نفحص القفل مرة واحدة
+    subscribeState(
+      (s) => {
+        const uid = s.auth?.user?.uid || s.auth?.staff?.uid || '';
+        if (uid && initialLockHandledUid !== uid && isStudioAutoLockEnabled(uid)) {
+          if (maybeTriggerStudioAutoLock(s)) {
+            initialLockHandledUid = uid;
+          }
+        }
+      },
+      (s) => `${s.auth.staff?.passkeyEnabled || false}|${Boolean(s.auth.staff?.pinHash)}`
     );
 
     subscribeState(
