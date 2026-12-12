@@ -1,6 +1,7 @@
 // =============================================================================
 // خدمة إدارة وضغط الوسائط الذكية — استوديو حجرية برس (Hujariya Press)
-// تحويل تلقائي إلى WebP، فحص بصمة SHA-256 لمنع التكرار، والرفع المنضبط إلى R2
+// تحويل تلقائي إلى WebP، حفظ شفافية PNG عند الطلب، فحص بصمة SHA-256،
+// الرفع المنضبط إلى R2، والتحميل المحلي المباشر للملفات على الهاتف
 // =============================================================================
 
 import {
@@ -31,7 +32,7 @@ const ALLOWED_FONT_EXTENSIONS = ['.woff2', '.woff', '.ttf', '.otf'];
 let webpEncodeSupportCache = null;
 
 // =============================================================================
-// 1. أدوات التحقق وتسمية الملفات وحساب بصمة SHA-256
+// 1. أدوات التحقق وتسمية الملفات وحساب بصمة SHA-256 والتحميل المباشر
 // =============================================================================
 
 /**
@@ -81,6 +82,37 @@ function buildCleanFileName(originalName, mimeType) {
     .slice(0, 64);
 
   return `${base || 'hp-media'}.${ext}`;
+}
+
+/**
+ * تنزيل ملف (Blob) مباشرة إلى جهاز المستخدم دون فتح أي رابط خارجي.
+ */
+export function downloadBlobDirectly(blob, fileName = 'hujariyapress-design.png') {
+  if (!(blob instanceof Blob)) {
+    throw new Error('لا يوجد ملف صالح للتحميل المباشر.');
+  }
+
+  const safeFileName = buildCleanFileName(fileName, blob.type || 'image/png');
+  const blobUrl = URL.createObjectURL(blob);
+
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = safeFileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  // مهلة كافية لمتصفحات أندرويد ومدير التنزيلات قبل تحرير الرابط المحلي
+  window.setTimeout(() => {
+    try {
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      // تجاهل
+    }
+  }, 15000);
+
+  return { ok: true, fileName: safeFileName, size: blob.size };
 }
 
 /**
@@ -160,7 +192,7 @@ function canvasToBlob(canvas, mimeType, quality) {
 }
 
 // =============================================================================
-// 2. محرك ضغط وتحويل الصور إلى WebP على الهاتف (مع حماية الرام)
+// 2. محرك ضغط وتحويل الصور إلى WebP أو PNG على الهاتف (مع حماية الرام)
 // =============================================================================
 
 /**
@@ -191,7 +223,7 @@ export async function optimizeImageForUpload(
     throw new Error('نوع الملف غير مدعوم. يُسمح برفع الصور بصيغ WebP وJPG وPNG وGIF وSVG.');
   }
 
-  // لا يُعاد ترميز SVG أو GIF المتحرك حفاظاً على المتجهات والحركة
+  // لا يُعاد ترميز SVG أو GIF المتحرك أو الملفات المطلوب حفظ صيغتها وشفافيتها
   if (
     preserveFormat ||
     originalType === 'image/svg+xml' ||
@@ -226,7 +258,6 @@ export async function optimizeImageForUpload(
 
   const { img, width: srcWidth, height: srcHeight } = await decodeImageFile(file);
 
-  // حساب الأبعاد المستهدفة مع الحفاظ الدقيق على التناسب
   const scale = Math.min(1, maxWidth / srcWidth, maxHeight / srcHeight);
   const targetWidth = Math.max(1, Math.round(srcWidth * scale));
   const targetHeight = Math.max(1, Math.round(srcHeight * scale));
@@ -267,7 +298,6 @@ export async function optimizeImageForUpload(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  // في حال الرجوع إلى JPEG نملأ الخلفية بالأبيض لمنع اسوداد مناطق الشفافية
   if (!useWebp) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, targetWidth, targetHeight);
@@ -277,7 +307,6 @@ export async function optimizeImageForUpload(
 
   let outputBlob = await canvasToBlob(canvas, targetMime, quality);
 
-  // جولة ضغط ثانية تلقائية إذا بقي الحجم فوق 3.5 ميجابايت
   if (outputBlob && outputBlob.size > 3.5 * 1024 * 1024) {
     const tighterBlob = await canvasToBlob(canvas, targetMime, Math.max(0.68, quality - 0.12));
     if (tighterBlob && tighterBlob.size < outputBlob.size) {
@@ -285,7 +314,6 @@ export async function optimizeImageForUpload(
     }
   }
 
-  // تحرير ذاكرة Canvas فوراً على الهاتف
   canvas.width = 0;
   canvas.height = 0;
 
@@ -306,7 +334,6 @@ export async function optimizeImageForUpload(
     };
   }
 
-  // إذا كان الملف المضغوط أكبر من الأصلي ولم نغيّر الأبعاد، نحتفظ بالأصلي إن كان ضمن الحد
   const keepOriginal =
     scale === 1 &&
     outputBlob.size >= originalSize &&
@@ -372,10 +399,7 @@ function normalizeBridgeMediaResponse(payload, fallback = {}) {
 }
 
 /**
- * المسار الموحّد لرفع أي صورة إلى مخزن R2 عبر الجسر السحابي:
- * 1) ضغط وتحويل إلى WebP
- * 2) حساب بصمة SHA-256 وفحص التكرار عبر الجسر
- * 3) الرفع الفعلي فقط إذا كانت الصورة جديدة أو عند طلب الاستبدال
+ * المسار الموحّد لرفع أي صورة إلى مخزن R2 عبر الجسر السحابي.
  */
 export async function uploadImageSmart(
   fileOrBlob,
@@ -417,7 +441,6 @@ export async function uploadImageSmart(
   reportStage('hash', 'جارٍ فحص بصمة الصورة لمنع التكرار...');
   const sha256 = await computeFileSha256(optimized.blob);
 
-  // فحص التكرار قبل الرفع (إلا إذا طُلب الاستبدال المباشر أو تجاوز الفحص)
   if (sha256 && !skipDedupe && !replaceKey) {
     try {
       const checkRes = await checkMediaHashOnBridge(sha256);
@@ -478,13 +501,14 @@ export async function uploadImageSmart(
 }
 
 /**
- * تصدير عنصر Canvas مباشرة ورفعه إلى مخزن R2 (يُستخدم في مونتاج الصور بالمرحلة 4).
+ * تصدير عنصر Canvas مباشرة ورفعه إلى مخزن R2 مع احترام صيغة الشفافية PNG عند طلبها.
  */
 export async function uploadCanvasImage(
   canvas,
   {
     folder = 'designs',
     fileName = 'design.webp',
+    mimeType = '',
     quality = 0.9,
     skipDedupe = false,
     onStage = null,
@@ -494,17 +518,32 @@ export async function uploadCanvasImage(
     throw new Error('عنصر اللوحة (Canvas) غير صالح للتصدير.');
   }
 
-  const mimeType = supportsWebpEncoding() ? 'image/webp' : 'image/png';
-  const blob = await canvasToBlob(canvas, mimeType, quality);
+  const requestedMime = String(mimeType || '').trim().toLowerCase();
+  let targetMime = '';
+
+  if (requestedMime === 'image/png' || requestedMime === 'image/jpeg') {
+    targetMime = requestedMime;
+  } else if (requestedMime === 'image/webp') {
+    targetMime = supportsWebpEncoding() ? 'image/webp' : 'image/png';
+  } else {
+    targetMime = supportsWebpEncoding() ? 'image/webp' : 'image/png';
+  }
+
+  let blob = await canvasToBlob(canvas, targetMime, quality);
+  if (!blob && targetMime !== 'image/png') {
+    targetMime = 'image/png';
+    blob = await canvasToBlob(canvas, targetMime, 0.95);
+  }
+
   if (!blob) {
     throw new Error('تعذّر تصدير التصميم من اللوحة الحالية.');
   }
 
   return uploadImageSmart(blob, {
     folder,
-    originalName: fileName,
-    maxWidth: canvas.width || 2000,
-    maxHeight: canvas.height || 2000,
+    originalName: buildCleanFileName(fileName, targetMime),
+    maxWidth: canvas.width || 2400,
+    maxHeight: canvas.height || 2400,
     quality,
     skipDedupe,
     preserveFormat: true,
@@ -513,7 +552,7 @@ export async function uploadCanvasImage(
 }
 
 /**
- * رفع ملف خط عربي (WOFF2 / WOFF / TTF / OTF) إلى مخزن R2 للاستخدام في مركز المطور والمونتاج.
+ * رفع ملف خط عربي (WOFF2 / WOFF / TTF / OTF) إلى مخزن R2 للاستخدام في المونتاج والدفتر.
  */
 export async function uploadFontAsset(file, { signal = null } = {}) {
   if (!(file instanceof File)) {
