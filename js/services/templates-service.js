@@ -1,10 +1,9 @@
 // =============================================================================
-// المحرك المركزي السحابي للقوالب ومونتاج الصور (نمط PixelLab Pro) — استوديو حجرية برس
-// حفظ سحابي كامل للمشاريع والقوالب في Firestore + رفع تلقائي لصور R2 قبل الحفظ
-// تضمين صورة الخلفية ومعاينة القالب داخل قوالب الفريق + دعم كامل للشفافية PNG
-// ربط كامل بسياسة مكتبة القوالب من مركز المطور (إخفاء الافتراضي / السحابي فقط)
-// حدود موسّعة للتكبير والخطوط + تقويس النص العربي المتصل + أشكال احترافية + ظلال X/Y
-// متوافق بالكامل مع الخطوة 3 في «الدفتر الأبيض» وعقد JSON لقوالب Gemini
+// المحرك المركزي السحابي للقوالب ومونتاج الصور (Canva + PixelLab Pro)
+// استوديو حجرية برس (Hujariya Press)
+// حفظ سحابي لقوالب الطبقات التشاركية (studioScene) + رفع تلقائي لصور R2
+// حماية ذكية لحذف القوالب (حذف نهائي للمالك / إخفاء محلي للآخرين) + تذكّر الخط
+// تحميل مباشر للملفات عبر Blob + توافق كامل مع شاشة designer.js والدفتر الجديد
 // =============================================================================
 
 import { COLLECTIONS, ORG_INFO } from '../config/constants.js';
@@ -12,22 +11,36 @@ import * as fb from '../config/firebase-config.js';
 import { getState, isAdmin, isDeveloper } from '../core/state.js';
 import { normalizeToDate } from '../core/ui.js';
 import * as mediaService from './media-service.js';
-import { fetchTemplatesPolicy } from './system-service.js';
+import {
+  ensureFontLoaded,
+  fetchTemplatesPolicy,
+  injectCustomFontsIntoDocument,
+} from './system-service.js';
 
 const TEMPLATES_COLLECTION = COLLECTIONS?.TEMPLATES || 'templates';
 const DESIGNER_PROJECTS_COLLECTION = COLLECTIONS?.DESIGNER_PROJECTS || 'designerProjects';
 const USER_PINNED_TPL_KEY = 'hp_user_pinned_templates_v1';
+const USER_HIDDEN_TPL_KEY_PREFIX = 'hp_user_hidden_templates_v1_';
+const USER_PREFERRED_FONT_KEY_PREFIX = 'hp_preferred_studio_font_v1_';
 const LOCAL_PROJECTS_BACKUP_KEY = 'hp_designer_projects_v1';
 
 // ذاكرة مؤقتة للصور والشعارات المفكوكة لسلاسة 60 إطار/ثانية عند السحب والتدوير باللمس
 const decodedImageCache = new Map();
-const MAX_IMAGE_CACHE_SIZE = 40;
+const MAX_IMAGE_CACHE_SIZE = 48;
+
+function getCurrentActorUid() {
+  const st = getState();
+  return String(st.auth?.user?.uid || st.auth?.staff?.uid || 'anon').replace(
+    /[^a-zA-Z0-9_-]/g,
+    ''
+  );
+}
 
 // =============================================================================
 // 1. المقاسات القياسية، فلاتر الصور، وعقد JSON الخارجي لقوالب Gemini
 // =============================================================================
 
-export const TEMPLATE_SCHEMA_VERSION = '2.2';
+export const TEMPLATE_SCHEMA_VERSION = '2.3';
 
 export const CANVAS_SIZE_PRESETS = Object.freeze([
   { id: 'square', label: 'مربع 1:1', width: 1080, height: 1080 },
@@ -147,7 +160,7 @@ export const PHOTO_FILTER_PRESETS = Object.freeze([
 
 export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب إخباري لاستوديو «حجرية برس» بصيغة JSON صالحة فقط (بدون أي شرح خارج كود JSON) وفق هذا العقد القياسي تماماً:
 {
-  "schemaVersion": "2.2",
+  "schemaVersion": "2.3",
   "name": "اسم القالب المختصر بالعربية",
   "category": "عاجل | بطاقة | تقرير | ميداني | بيان | إنفوجرافيك",
   "tags": ["عاجل", "الحجرية", "تصميم"],
@@ -219,21 +232,26 @@ export const GEMINI_TEMPLATE_SPEC_PROMPT = `أريد منك تصميم قالب 
 صمّم لي الآن قالباً بالمواصفات التالية: `;
 
 // =============================================================================
-// 2. الخطوط العربية المتاحة للمونتاج (تدمج الخطوط الخارجية المرفوعة تلقائياً)
+// 2. الخطوط العربية المتاحة + الذاكرة الذكية لآخر خط يستخدمه الصحفي
 // =============================================================================
 
 const BUILTIN_TEMPLATE_FONTS = Object.freeze([
-  { id: 'Alexandria', label: 'الإسكندرية (عناوين قوية)', family: 'Alexandria, sans-serif' },
-  { id: 'Almarai', label: 'المراعي (واضح وحديث)', family: 'Almarai, sans-serif' },
-  { id: 'system-arabic', label: 'خط النظام الافتراضي', family: 'system-ui, -apple-system, sans-serif' },
+  { id: 'Alexandria', label: 'الإسكندرية (عناوين قوية)', family: 'Alexandria, sans-serif', isCustom: false },
+  { id: 'Almarai', label: 'المراعي (واضح وحديث)', family: 'Almarai, sans-serif', isCustom: false },
+  { id: 'system-arabic', label: 'خط النظام الافتراضي', family: 'system-ui, -apple-system, sans-serif', isCustom: false },
 ]);
 
 export function getAvailableTemplateFonts() {
   const customFonts = getState().settings?.fonts || [];
-  const merged = [...BUILTIN_TEMPLATE_FONTS];
+  if (customFonts.length > 0) {
+    injectCustomFontsIntoDocument(customFonts);
+  }
 
+  const merged = [];
+
+  // وضع الخطوط المرفوعة من الاستوديو أولاً لسهولة الوصول الفوري
   for (const item of customFonts) {
-    if (!item || !item.name) continue;
+    if (!item || (!item.name && !item.family)) continue;
     const id = String(item.family || item.name).trim();
     if (!id || merged.some((f) => f.id === id)) continue;
     merged.push({
@@ -241,21 +259,75 @@ export function getAvailableTemplateFonts() {
       label: String(item.label || item.name).trim(),
       family: `"${id}", Alexandria, Almarai, sans-serif`,
       url: item.url || '',
+      isCustom: true,
     });
+  }
+
+  for (const builtin of BUILTIN_TEMPLATE_FONTS) {
+    if (!merged.some((f) => f.id === builtin.id)) {
+      merged.push({ ...builtin });
+    }
   }
 
   return merged;
 }
 
+/**
+ * استرجاع الخط المفضّل الذي اعتاد المستخدم اختياره في المحرر تلقائياً.
+ */
+export function getPreferredStudioFont() {
+  const fonts = getAvailableTemplateFonts();
+  const key = `${USER_PREFERRED_FONT_KEY_PREFIX}${getCurrentActorUid()}`;
+
+  try {
+    const saved = String(window.localStorage.getItem(key) || '').trim();
+    if (saved && fonts.some((f) => f.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // تجاهل قيود التخزين
+  }
+
+  return fonts[0]?.id || 'Alexandria';
+}
+
+/**
+ * حفظ آخر خط اختاره المستخدم ليُعتمد تلقائياً في كل نص جديد يضيفه.
+ */
+export function setPreferredStudioFont(fontId) {
+  const clean = String(fontId || '').trim();
+  if (!clean) return '';
+
+  const key = `${USER_PREFERRED_FONT_KEY_PREFIX}${getCurrentActorUid()}`;
+  try {
+    window.localStorage.setItem(key, clean);
+  } catch {
+    // تجاهل قيود التخزين
+  }
+
+  ensureFontLoaded(clean).catch(() => {});
+  return clean;
+}
+
+/**
+ * ضمان تحميل الخط المختار قبل الرسم على اللوحة.
+ */
+export async function ensureStudioFontReady(fontId) {
+  const clean = String(fontId || '').trim();
+  if (!clean) return true;
+  return ensureFontLoaded(clean);
+}
+
 // =============================================================================
-// 3. حزمة القوالب الأساسية المثبّتة (الشعار مفرغ بدون خلفية بيضاء افتراضياً)
+// 3. حزمة القوالب الأساسية المدمجة (تبقى متاحة لشاشة designer.js فقط ولا تُفرض على الدفتر)
 // =============================================================================
 
 export const BUILTIN_TEMPLATES = Object.freeze([
   {
     id: 'tpl-breaking-crimson',
-    schemaVersion: '2.2',
+    schemaVersion: '2.3',
     source: 'builtin',
+    templateMode: 'legacy',
     name: 'عاجل — قرمزي',
     category: 'عاجل',
     tags: ['عاجل', 'خبر سريع', 'طارئ', 'هام', 'قرمزي', 'حجرية برس'],
@@ -328,8 +400,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-quote-portrait',
-    schemaVersion: '2.2',
+    schemaVersion: '2.3',
     source: 'builtin',
+    templateMode: 'legacy',
     name: 'بطاقة تصريح',
     category: 'بطاقة',
     tags: ['بطاقة', 'تصريح', 'اقتباس', 'شخصية', 'كارت', 'مقولة', 'بورتريه'],
@@ -402,8 +475,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-report-feature',
-    schemaVersion: '2.2',
+    schemaVersion: '2.3',
     source: 'builtin',
+    templateMode: 'legacy',
     name: 'غلاف تقرير خاص',
     category: 'تقرير',
     tags: ['تقرير', 'تحقيق', 'ملف', 'قضية', 'غلاف', 'مقال', 'قصة'],
@@ -476,8 +550,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-field-pulse',
-    schemaVersion: '2.2',
+    schemaVersion: '2.3',
     source: 'builtin',
+    templateMode: 'legacy',
     name: 'نبض الميدان',
     category: 'ميداني',
     tags: ['ميداني', 'تغطية', 'الحجرية', 'تعز', 'التربة', 'صورة', 'خبر'],
@@ -550,8 +625,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-official-statement',
-    schemaVersion: '2.2',
+    schemaVersion: '2.3',
     source: 'builtin',
+    templateMode: 'legacy',
     name: 'بيان وتنويه',
     category: 'بيان',
     tags: ['بيان', 'تنويه', 'تعميم', 'إعلان', 'بلاغ', 'رسمي', 'نعي', 'تهنئة'],
@@ -624,8 +700,9 @@ export const BUILTIN_TEMPLATES = Object.freeze([
   },
   {
     id: 'tpl-blank-canvas',
-    schemaVersion: '2.2',
+    schemaVersion: '2.3',
     source: 'builtin',
+    templateMode: 'legacy',
     name: 'لوحة حرة (PixelLab)',
     category: 'تصميم حر',
     tags: ['حر', 'فارغ', 'بيكس لاب', 'كانفا', 'مفرغ', 'تصميم', 'مخصص'],
@@ -752,6 +829,9 @@ async function uploadLocalImageUrlToR2(
     quality: 0.92,
   });
 
+  offscreen.width = 0;
+  offscreen.height = 0;
+
   if (!uploaded?.url) {
     throw new Error('لم يُرجع الجسر السحابي رابطاً دائماً للصورة المرفوعة.');
   }
@@ -759,17 +839,17 @@ async function uploadLocalImageUrlToR2(
 }
 
 /**
- * توليد ورفع صورة معاينة مصغّرة (480px) للتصميم إلى R2 لعرضها في المشاريع والقوالب.
+ * توليد ورفع صورة معاينة مصغّرة (520px) للتصميم إلى R2 لعرضها في المشاريع والقوالب.
  */
 export async function uploadDesignerThumbnail(canvas, { folder = 'designer/thumbs' } = {}) {
   if (!(canvas instanceof HTMLCanvasElement)) return '';
   if (typeof mediaService.uploadCanvasImage !== 'function') return '';
 
   try {
-    const maxSide = 480;
+    const maxSide = 520;
     const scale = Math.min(1, maxSide / Math.max(canvas.width || 1, canvas.height || 1));
-    const tw = Math.max(60, Math.round((canvas.width || 480) * scale));
-    const th = Math.max(60, Math.round((canvas.height || 480) * scale));
+    const tw = Math.max(60, Math.round((canvas.width || 520) * scale));
+    const th = Math.max(60, Math.round((canvas.height || 520) * scale));
 
     const thumbCanvas = document.createElement('canvas');
     thumbCanvas.width = tw;
@@ -781,8 +861,11 @@ export async function uploadDesignerThumbnail(canvas, { folder = 'designer/thumb
     const up = await mediaService.uploadCanvasImage(thumbCanvas, {
       folder,
       fileName: `thumb-${Date.now().toString(36)}.webp`,
-      quality: 0.82,
+      mimeType: 'image/webp',
+      quality: 0.84,
     });
+    thumbCanvas.width = 0;
+    thumbCanvas.height = 0;
     return String(up?.url || '').trim();
   } catch {
     return '';
@@ -835,8 +918,44 @@ export async function hydrateDesignerAssetsToCloud(editorState = {}, photoSrc = 
   };
 }
 
+/**
+ * رفع كل الصور المحلية داخل مشهد الدفتر التشاركي (studioScene) إلى R2 مع حفظ الشفافية PNG.
+ */
+export async function hydrateStudioSceneAssetsToCloud(scene = {}) {
+  const nextScene = JSON.parse(JSON.stringify(scene || {}));
+  let uploadedCount = 0;
+
+  if (nextScene.background && isLocalVolatileSrc(nextScene.background.imageUrl)) {
+    nextScene.background.imageUrl = await uploadLocalImageUrlToR2(
+      nextScene.background.imageUrl,
+      {
+        folder: 'templates/backgrounds',
+        preserveAlpha: true,
+        maxSide: 2200,
+      }
+    );
+    uploadedCount += 1;
+  }
+
+  if (Array.isArray(nextScene.layers)) {
+    for (const layer of nextScene.layers) {
+      if (!layer || !layer.src) continue;
+      if (isLocalVolatileSrc(layer.src)) {
+        layer.src = await uploadLocalImageUrlToR2(layer.src, {
+          folder: 'templates/layers',
+          preserveAlpha: true,
+          maxSide: 2200,
+        });
+        uploadedCount += 1;
+      }
+    }
+  }
+
+  return { scene: nextScene, uploadedCount };
+}
+
 // =============================================================================
-// 5. إدارة القوالب السحابية (Firestore + R2)، سياسة الإخفاء، وتطبيع عقد JSON
+// 5. إدارة القوالب السحابية، قوالب الطبقات التشاركية، وحماية الحذف الذكية
 // =============================================================================
 
 async function resolveEffectiveTemplatesPolicy() {
@@ -895,6 +1014,53 @@ export function toggleUserPinnedTemplate(templateId) {
   return nowPinned;
 }
 
+export function getUserHiddenTemplateIds() {
+  const key = `${USER_HIDDEN_TPL_KEY_PREFIX}${getCurrentActorUid()}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((id) => String(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function hideTemplateForCurrentUser(templateId) {
+  const id = String(templateId || '').trim();
+  if (!id) return false;
+  const key = `${USER_HIDDEN_TPL_KEY_PREFIX}${getCurrentActorUid()}`;
+  const set = new Set(getUserHiddenTemplateIds());
+  set.add(id);
+  try {
+    window.localStorage.setItem(key, JSON.stringify(Array.from(set)));
+  } catch {
+    // تجاهل قيود التخزين
+  }
+  return true;
+}
+
+export function restoreUserHiddenTemplates() {
+  const key = `${USER_HIDDEN_TPL_KEY_PREFIX}${getCurrentActorUid()}`;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // تجاهل
+  }
+  return true;
+}
+
+/**
+ * تحديد ما إذا كان العضو الحالي يملك الحذف السحابي النهائي للقالب (المالك أو الإدارة/المطور فقط).
+ */
+export function canDeleteTemplatePermanently(template, state = getState()) {
+  if (!template || template.source === 'builtin') return false;
+  if (isDeveloper(state) || isAdmin(state)) return true;
+  const uid = String(state.auth?.user?.uid || state.auth?.staff?.uid || '').trim();
+  const ownerUid = String(template.createdByUid || '').trim();
+  return Boolean(uid && ownerUid && uid === ownerUid);
+}
+
 export function validateAndNormalizeTemplateJson(input) {
   let obj = input;
 
@@ -926,8 +1092,20 @@ export function validateAndNormalizeTemplateJson(input) {
     throw new Error('كود القالب ينقصه اسم القالب في الحقل "name".');
   }
 
-  const width = Math.max(320, Math.min(3000, Number(obj.width) || 1080));
-  const height = Math.max(320, Math.min(3000, Number(obj.height) || 1080));
+  const hasStudioScene = Boolean(
+    obj.studioScene &&
+      typeof obj.studioScene === 'object' &&
+      Array.isArray(obj.studioScene.layers)
+  );
+
+  const width = Math.max(
+    320,
+    Math.min(3000, Number(obj.width || obj.studioScene?.width) || 1080)
+  );
+  const height = Math.max(
+    320,
+    Math.min(3000, Number(obj.height || obj.studioScene?.height) || 1080)
+  );
 
   const theme = obj.theme && typeof obj.theme === 'object' ? obj.theme : {};
   const photo = obj.photo && typeof obj.photo === 'object' ? obj.photo : {};
@@ -942,7 +1120,7 @@ export function validateAndNormalizeTemplateJson(input) {
   const allowedLogoShapes = new Set(['none', 'rounded', 'circle']);
 
   const defaultPhotoUrl = String(
-    photo.defaultImageUrl || obj.defaultPhotoUrl || ''
+    photo.defaultImageUrl || obj.defaultPhotoUrl || obj.imageUrl || ''
   ).trim();
 
   const normalizedExtraTitles = Array.isArray(obj.presetExtraTitles)
@@ -958,10 +1136,17 @@ export function validateAndNormalizeTemplateJson(input) {
     ? obj.presetExtraShapes.slice(0, 10).map((sh) => createExtraShapeLayer(sh))
     : [];
 
+  const templateMode = hasStudioScene
+    ? 'scene'
+    : obj.templateMode === 'image'
+    ? 'image'
+    : 'legacy';
+
   return {
     id: String(obj.id || '').trim() || `tpl-custom-${Date.now().toString(36)}`,
     schemaVersion: String(obj.schemaVersion || TEMPLATE_SCHEMA_VERSION),
     source: obj.source === 'builtin' ? 'builtin' : 'custom',
+    templateMode,
     name: name.slice(0, 64),
     category: String(obj.category || 'عام').trim().slice(0, 32),
     tags: Array.isArray(obj.tags)
@@ -975,8 +1160,14 @@ export function validateAndNormalizeTemplateJson(input) {
     thumbGradient:
       Array.isArray(obj.thumbGradient) && obj.thumbGradient.length >= 2
         ? [String(obj.thumbGradient[0]), String(obj.thumbGradient[1])]
-        : [String(theme.accent || '#d91b3e'), String(theme.backgroundEnd || '#4c0519')],
+        : [String(theme.accent || '#e11d48'), String(theme.backgroundEnd || '#4c0519')],
     thumbImageUrl: String(obj.thumbImageUrl || '').trim(),
+    imageUrl: String(obj.imageUrl || defaultPhotoUrl || obj.thumbImageUrl || '').trim(),
+    studioScene: hasStudioScene ? obj.studioScene : null,
+    createdByUid: String(obj.createdByUid || '').trim(),
+    createdByName: String(obj.createdByName || '').trim(),
+    updatedByUid: String(obj.updatedByUid || '').trim(),
+    updatedByName: String(obj.updatedByName || '').trim(),
     theme: {
       background: String(theme.background || '#16080f'),
       backgroundEnd: String(theme.backgroundEnd || theme.background || '#470618'),
@@ -1136,22 +1327,30 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
   });
 }
 
-export async function listStudioTemplates({ includeHiddenBuiltins = false } = {}) {
+/**
+ * جلب القوالب السحابية (مع خيار excludeBuiltins للدفتر الجديد لإلغاء أي قالب احتياطي إجباري).
+ */
+export async function listStudioTemplates({
+  includeHiddenBuiltins = false,
+  excludeBuiltins = false,
+  includeHiddenByUser = false,
+} = {}) {
   const userPinnedSet = new Set(getUserPinnedTemplateIds());
+  const userHiddenSet = includeHiddenByUser ? new Set() : new Set(getUserHiddenTemplateIds());
   const customList = [];
 
   const [policy] = await Promise.all([
-    includeHiddenBuiltins
-      ? Promise.resolve({ cloudOnly: false, hiddenBuiltinIds: [] })
+    includeHiddenBuiltins || excludeBuiltins
+      ? Promise.resolve({ cloudOnly: excludeBuiltins, hiddenBuiltinIds: [] })
       : resolveEffectiveTemplatesPolicy(),
     (async () => {
       try {
         const colRef = fb.collection(fb.db, TEMPLATES_COLLECTION);
         let snap;
         try {
-          snap = await fb.getDocs(fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(80)));
+          snap = await fb.getDocs(fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(90)));
         } catch {
-          snap = await fb.getDocs(fb.query(colRef, fb.limit(80)));
+          snap = await fb.getDocs(fb.query(colRef, fb.limit(90)));
         }
 
         for (const d of snap.docs) {
@@ -1165,37 +1364,45 @@ export async function listStudioTemplates({ includeHiddenBuiltins = false } = {}
           }
         }
       } catch {
-        // تعمل القوالب المدمجة بسلاسة دون إنترنت
+        // استمرار العمل بسلاسة عند عدم توفر اتصال
       }
     })(),
   ]);
 
-  let visibleBuiltins = BUILTIN_TEMPLATES.map((t) => ({ ...t }));
+  let visibleBuiltins = excludeBuiltins ? [] : BUILTIN_TEMPLATES.map((t) => ({ ...t }));
 
-  if (!includeHiddenBuiltins) {
+  if (!excludeBuiltins && !includeHiddenBuiltins) {
     if (policy.cloudOnly) {
-      visibleBuiltins = customList.length > 0 ? [] : [{ ...BUILTIN_TEMPLATES[0] }];
+      visibleBuiltins = [];
     } else if (policy.hiddenBuiltinIds.length > 0) {
       const hiddenSet = new Set(policy.hiddenBuiltinIds);
       visibleBuiltins = visibleBuiltins.filter((t) => !hiddenSet.has(t.id));
-      if (visibleBuiltins.length === 0 && customList.length === 0) {
-        visibleBuiltins = [{ ...BUILTIN_TEMPLATES[0] }];
-      }
     }
   }
 
-  const combined = [...customList, ...visibleBuiltins].map((tpl) => {
-    const userPinned = userPinnedSet.has(tpl.id);
-    return {
-      ...tpl,
-      userPinned,
-      isPinned: Boolean(tpl.adminPinned || tpl.isPinned || userPinned),
-    };
-  });
+  const combined = [...customList, ...visibleBuiltins]
+    .filter((tpl) => !userHiddenSet.has(tpl.id))
+    .map((tpl) => {
+      const userPinned = userPinnedSet.has(tpl.id);
+      return {
+        ...tpl,
+        userPinned,
+        isPinned: Boolean(tpl.adminPinned || tpl.isPinned || userPinned),
+        canDeletePermanently: canDeleteTemplatePermanently(tpl),
+      };
+    });
 
   combined.sort((a, b) => {
-    const scoreA = (a.source === 'custom' ? 1 : 0) + (a.adminPinned ? 2 : 0) + (a.userPinned ? 1 : 0);
-    const scoreB = (b.source === 'custom' ? 1 : 0) + (b.adminPinned ? 2 : 0) + (b.userPinned ? 1 : 0);
+    const scoreA =
+      (a.templateMode === 'scene' ? 2 : 0) +
+      (a.source === 'custom' ? 1 : 0) +
+      (a.adminPinned ? 2 : 0) +
+      (a.userPinned ? 1 : 0);
+    const scoreB =
+      (b.templateMode === 'scene' ? 2 : 0) +
+      (b.source === 'custom' ? 1 : 0) +
+      (b.adminPinned ? 2 : 0) +
+      (b.userPinned ? 1 : 0);
     return scoreB - scoreA;
   });
 
@@ -1215,13 +1422,12 @@ export async function saveCustomTemplate(
   const actorName =
     state.auth?.staff?.displayName || state.auth?.user?.displayName || ORG_INFO.defaultAuthorName;
 
-  // 1) رفع صورة الخلفية المحلية تلقائياً إلى R2 وتضمينها داخل القالب
   const candidatePhoto = String(photoSrc || normalized.photo?.defaultImageUrl || '').trim();
   if (candidatePhoto) {
     if (isLocalVolatileSrc(candidatePhoto)) {
       normalized.photo.defaultImageUrl = await uploadLocalImageUrlToR2(candidatePhoto, {
         folder: 'templates/backgrounds',
-        preserveAlpha: false,
+        preserveAlpha: true,
         maxSide: 2200,
       });
     } else if (isRemoteOrStaticSrc(candidatePhoto)) {
@@ -1229,7 +1435,6 @@ export async function saveCustomTemplate(
     }
   }
 
-  // 2) رفع صورة معاينة القالب إلى R2 إن توفرت اللوحة
   if (canvas instanceof HTMLCanvasElement && !normalized.thumbImageUrl) {
     normalized.thumbImageUrl = await uploadDesignerThumbnail(canvas, {
       folder: 'templates/thumbs',
@@ -1255,12 +1460,124 @@ export async function saveCustomTemplate(
     payload.createdByName = actorName;
     payload.createdAt = fb.serverTimestamp();
     const ref = await fb.addDoc(fb.collection(fb.db, TEMPLATES_COLLECTION), payload);
-    return { ...normalized, id: ref.id };
+    return { ...normalized, id: ref.id, createdByUid: uid, createdByName: actorName };
   } catch (err) {
     const code = String(err?.code || '');
     if (code.includes('permission-denied')) {
       throw new Error(
-        'رفض Firestore حفظ القالب بسبب قواعد الأمان (Rules). حدّث قواعد مجموعة templates من Firebase ثم أعد المحاولة.'
+        'رفض Firestore حفظ القالب بسبب قواعد الأمان (Rules). حدّث قواعد مجموعة templates ثم أعد المحاولة.'
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * نشر قالب طبقات تشاركي بأسلوب Canva من المرحلة 3 في الدفتر (مع حفظ الأقفال والتدرجات والصور في R2).
+ */
+export async function saveNotebookStudioTemplate({
+  templateId = '',
+  name = '',
+  category = 'قالب تشاركي',
+  tags = [],
+  description = '',
+  isPinned = false,
+  scene = null,
+  canvas = null,
+} = {}) {
+  const cleanName = String(name || '').trim().slice(0, 64);
+  if (!cleanName) {
+    throw new Error('اكتب اسماً واضحاً للقالب قبل نشره للفريق.');
+  }
+  if (!scene || typeof scene !== 'object' || !Array.isArray(scene.layers)) {
+    throw new Error('بيانات مشهد القالب غير صالحة.');
+  }
+
+  const state = getState();
+  const uid = state.auth?.user?.uid || '';
+  const actorName =
+    state.auth?.staff?.displayName || state.auth?.user?.displayName || ORG_INFO.defaultAuthorName;
+
+  if (!uid) {
+    throw new Error('يجب تسجيل الدخول لنشر القالب للجميع.');
+  }
+
+  // 1) رفع أي صور محلية داخل الخلفية أو الطبقات إلى R2 مع الحفاظ على شفافية PNG
+  const hydrated = await hydrateStudioSceneAssetsToCloud(scene);
+
+  // 2) توليد ورفع صورة معاينة مصغّرة للقالب
+  const thumbImageUrl =
+    canvas instanceof HTMLCanvasElement
+      ? await uploadDesignerThumbnail(canvas, { folder: 'templates/thumbs' })
+      : '';
+
+  const bgStart = hydrated.scene.background?.colorStart || '#e11d48';
+  const bgEnd = hydrated.scene.background?.colorEnd || '#4c0519';
+
+  const cleanTags = Array.isArray(tags)
+    ? tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 12)
+    : String(tags || '')
+        .split(/[,،\n]+/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 12);
+
+  const normalized = validateAndNormalizeTemplateJson({
+    name: cleanName,
+    category: String(category || 'قالب تشاركي').trim().slice(0, 32),
+    tags: cleanTags.length > 0 ? cleanTags : [cleanName, category],
+    description: String(description || 'قالب تشاركي بطبقات مقفلة وقابلة للتعديل').trim(),
+    isPinned: Boolean(isPinned),
+    adminPinned: Boolean(isPinned && (isDeveloper(state) || isAdmin(state))),
+    width: Number(hydrated.scene.width) || 1080,
+    height: Number(hydrated.scene.height) || 1080,
+    thumbGradient: [bgStart, bgEnd],
+    thumbImageUrl,
+    imageUrl: thumbImageUrl || hydrated.scene.background?.imageUrl || '',
+    templateMode: 'scene',
+    studioScene: hydrated.scene,
+    createdByUid: uid,
+    createdByName: actorName,
+  });
+
+  const payload = {
+    ...normalized,
+    source: 'custom',
+    templateMode: 'scene',
+    studioScene: hydrated.scene,
+    thumbImageUrl,
+    updatedByUid: uid,
+    updatedByName: actorName,
+    updatedAt: fb.serverTimestamp(),
+  };
+  delete payload.id;
+
+  try {
+    if (templateId) {
+      await fb.updateDoc(fb.doc(fb.db, TEMPLATES_COLLECTION, templateId), payload);
+      return {
+        ...normalized,
+        id: templateId,
+        uploadedAssetsCount: hydrated.uploadedCount,
+      };
+    }
+
+    payload.createdByUid = uid;
+    payload.createdByName = actorName;
+    payload.createdAt = fb.serverTimestamp();
+    const ref = await fb.addDoc(fb.collection(fb.db, TEMPLATES_COLLECTION), payload);
+    return {
+      ...normalized,
+      id: ref.id,
+      createdByUid: uid,
+      createdByName: actorName,
+      uploadedAssetsCount: hydrated.uploadedCount,
+    };
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code.includes('permission-denied')) {
+      throw new Error(
+        'تعذّر حفظ القالب سحابياً بسبب صلاحيات Firestore على مجموعة templates.'
       );
     }
     throw err;
@@ -1272,6 +1589,34 @@ export async function deleteCustomTemplate(templateId) {
   if (!id) throw new Error('معرّف القالب غير محدد.');
   await fb.deleteDoc(fb.doc(fb.db, TEMPLATES_COLLECTION, id));
   return { ok: true, id };
+}
+
+/**
+ * الحذف الذكي للقالب:
+ * - المالك أو الإدارة العليا يحذف القالب نهائياً من السحابة.
+ * - أي عضو آخر يُخفي القالب من جهازه وقائمته فقط دون المساس به عند الآخرين.
+ */
+export async function removeTemplateSmart(template) {
+  if (!template || !template.id) {
+    throw new Error('لم يتم تحديد قالب صالح للإزالة.');
+  }
+
+  if (canDeleteTemplatePermanently(template)) {
+    try {
+      await deleteCustomTemplate(template.id);
+      return { ok: true, mode: 'deleted', id: template.id };
+    } catch (err) {
+      const code = String(err?.code || '');
+      if (code.includes('permission-denied')) {
+        hideTemplateForCurrentUser(template.id);
+        return { ok: true, mode: 'hidden', id: template.id };
+      }
+      throw err;
+    }
+  }
+
+  hideTemplateForCurrentUser(template.id);
+  return { ok: true, mode: 'hidden', id: template.id };
 }
 
 // =============================================================================
@@ -1322,9 +1667,6 @@ function mirrorProjectLocally(projectObj) {
   }
 }
 
-/**
- * جلب مشاريع التصميم السحابية من Firestore (مشاريع المستخدم + المشاريع المشتركة مع الفريق).
- */
 export async function listCloudDesignerProjects({ maxItems = 40 } = {}) {
   const state = getState();
   const myUid = state.auth?.user?.uid || '';
@@ -1358,9 +1700,6 @@ export async function listCloudDesignerProjects({ maxItems = 40 } = {}) {
   }
 }
 
-/**
- * حفظ مشروع تصميم كامل سحابياً في Firestore بعد رفع جميع صوره المحلية إلى Cloudflare R2.
- */
 export async function saveCloudDesignerProject({
   projectId = '',
   name = '',
@@ -1379,11 +1718,7 @@ export async function saveCloudDesignerProject({
   if (!uid) throw new Error('يجب تسجيل الدخول لحفظ المشروع سحابياً.');
 
   const cleanName = String(name || '').trim().slice(0, 72) || 'مشروع تصميم';
-
-  // 1) رفع كل الصور المحلية (الخلفية + الشعار + الملصقات المفرغة) إلى R2 تلقائياً
   const hydrated = await hydrateDesignerAssetsToCloud(editorState, photoSrc);
-
-  // 2) توليد ورفع صورة معاينة مصغّرة للعرض السريع في قائمة المشاريع
   const thumbnailUrl = canvas ? await uploadDesignerThumbnail(canvas) : '';
 
   const payload = {
@@ -1451,11 +1786,13 @@ export async function deleteCloudDesignerProject(projectId) {
   return { ok: true, id };
 }
 
+// === [نهاية القسم 1 من 2 — الصق القسم 2 تحت هذا السطر مباشرة] ===
 // =============================================================================
 // 7. مُنشئات الطبقات الحرة بحدود موسّعة وخصائص PixelLab Pro
 // =============================================================================
 
 export function createExtraTitleLayer(overrides = {}) {
+  const defaultFont = getPreferredStudioFont();
   return {
     id: String(
       overrides.id || `ttl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
@@ -1464,7 +1801,7 @@ export function createExtraTitleLayer(overrides = {}) {
     xPercent: Number.isFinite(Number(overrides.xPercent)) ? Number(overrides.xPercent) : 50,
     yPercent: Number.isFinite(Number(overrides.yPercent)) ? Number(overrides.yPercent) : 44,
     fontSize: Math.max(12, Math.min(220, Number(overrides.fontSize) || 44)),
-    fontFamily: String(overrides.fontFamily || 'Alexandria'),
+    fontFamily: String(overrides.fontFamily || defaultFont || 'Alexandria'),
     fontWeight: String(overrides.fontWeight || '800'),
     italic: Boolean(overrides.italic),
     underline: Boolean(overrides.underline),
@@ -1561,7 +1898,6 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     : 92;
 
   return {
-    // أبعاد التصميم والخلفية
     canvasWidth: Number(tpl.width) || 1080,
     canvasHeight: Number(tpl.height) || 1080,
     bgTransparent: false,
@@ -1569,7 +1905,6 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     bgColorEnd: tpl.theme?.backgroundEnd || tpl.theme?.background || '#470618',
     bgAngle: 135,
 
-    // العنوان الرئيسي والطباعة المتقدمة
     showHeadline: true,
     headlineLocked: false,
     headlineText: String(title || '').trim(),
@@ -1589,7 +1924,6 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     headlineLineHeight: Number(tpl.headline?.lineHeight) || 1.38,
     headlineLetterSpacing: 0,
 
-    // الشارة
     badgeText: tpl.badge?.defaultText ?? tpl.category ?? 'عاجل',
     badgeStyle: tpl.badge?.style === 'breaking' ? 'breaking' : 'auto',
     badgeScale: 100,
@@ -1607,7 +1941,7 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     ).trim(),
     subtitleColor: tpl.theme?.subtitleColor || tpl.theme?.textColor || '#ffe4e6',
 
-    fontFamily: tpl.headline?.fontFamily || 'Alexandria',
+    fontFamily: tpl.headline?.fontFamily || getPreferredStudioFont() || 'Alexandria',
     fontSize: Number(tpl.headline?.fontSize) || 56,
     textXPercent: defaultTextX,
     textYPercent: Math.round((Number(tpl.headline?.y) || 0.62) * 100),
@@ -1616,7 +1950,6 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     accentColor: tpl.theme?.accent || '#d91b3e',
     showAccentBar: tpl.headline?.accentBar !== false,
 
-    // الصورة والإطار وفلاتر الفوتوشوب (بحدود موسّعة 25%–450%)
     photoFrame: tpl.photo?.mode || 'full',
     photoScale: 100,
     photoOffsetX: 0,
@@ -1637,13 +1970,11 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     overlayStyle: tpl.photo?.overlayStyle || 'bottom-gradient',
     overlayColor: '#0f080e',
 
-    // الشارة وشريط الهوية
     showBadge: Boolean(String(tpl.badge?.defaultText ?? 'عاجل').trim()),
     showBrandBar: tpl.brandBar?.visible !== false,
     brandBarStyle: tpl.brandBar?.style || 'strip',
     brandBarText: '',
 
-    // طبقة شعار الموقع المستقل — مفرغ بدون مربع أبيض افتراضياً
     showLogo: Boolean(tpl.logo?.visible || hasExplicitPublicLogo),
     logoLocked: false,
     logoSrc: String(tpl.logo?.src || '').trim() || resolveDefaultPublicLogoUrl(),
@@ -1655,7 +1986,6 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
     logoShadowBlur: 0,
     logoShape: tpl.logo?.shape || 'none',
 
-    // الطبقات الحرة المتعددة (تُحمّل تلقائياً إن احتوى القالب على طبقات محفوظة)
     extraShapes: Array.isArray(tpl.presetExtraShapes)
       ? tpl.presetExtraShapes.map((s) => createExtraShapeLayer(s))
       : [],
@@ -1669,34 +1999,69 @@ export function buildDefaultEditorStateForTemplate(template, { title = '', sourc
 }
 
 // =============================================================================
-// 8. أدوات الرسم المساعدة (مع تقويس النص العربي المتصل دون تقطيع الحروف)
+// 8. أدوات الرسم المساعدة وتحميل الصور الآمن ضد CORS
 // =============================================================================
 
-function loadImageCached(src) {
-  if (!src) return Promise.resolve(null);
-  if (decodedImageCache.has(src)) {
-    return Promise.resolve(decodedImageCache.get(src));
-  }
-
+function decodeImgElement(url, { useCors = false } = {}) {
   return new Promise((resolve) => {
     const img = new Image();
     img.decoding = 'async';
-    if (/^https?:\/\//i.test(src)) {
-      img.crossOrigin = 'anonymous';
-    }
-
-    img.onload = () => {
-      if (decodedImageCache.size >= MAX_IMAGE_CACHE_SIZE) {
-        const oldestKey = decodedImageCache.keys().next().value;
-        if (oldestKey) decodedImageCache.delete(oldestKey);
-      }
-      decodedImageCache.set(src, img);
-      resolve(img);
-    };
-
+    if (useCors) img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
-    img.src = src;
+    img.src = url;
   });
+}
+
+function storeDecodedImage(key, img) {
+  if (!key || !img) return;
+  if (decodedImageCache.size >= MAX_IMAGE_CACHE_SIZE) {
+    const oldestKey = decodedImageCache.keys().next().value;
+    if (oldestKey) decodedImageCache.delete(oldestKey);
+  }
+  decodedImageCache.set(key, img);
+}
+
+/**
+ * تحميل وتخزين الصورة مؤقتاً مع حماية CORS لضمان نجاح التصدير والتحميل المباشر.
+ */
+export async function loadImageCached(src) {
+  const clean = String(src || '').trim();
+  if (!clean) return null;
+  if (decodedImageCache.has(clean)) {
+    return decodedImageCache.get(clean);
+  }
+
+  const isRemote = /^https?:\/\//i.test(clean);
+  let img = await decodeImgElement(clean, { useCors: isRemote });
+
+  // محاولة احتياطية عبر fetch(blob) للصور السحابية إذا تعثّر CORS بسبب الكاش
+  if (!img && isRemote) {
+    try {
+      const res = await fetch(clean, { mode: 'cors', cache: 'no-cache' });
+      if (res.ok) {
+        const blob = await res.blob();
+        const objUrl = URL.createObjectURL(blob);
+        img = await decodeImgElement(objUrl, { useCors: false });
+        window.setTimeout(() => {
+          try {
+            URL.revokeObjectURL(objUrl);
+          } catch {
+            // تجاهل
+          }
+        }, 4000);
+      }
+    } catch {
+      // تجاهل واللجوء للتحميل القياسي أدناه عند الحاجة
+    }
+  }
+
+  if (!img && isRemote) {
+    img = await decodeImgElement(clean, { useCors: false });
+  }
+
+  if (img) storeDecodedImage(clean, img);
+  return img;
 }
 
 function parseHexToRgb(hex, fallback = [15, 8, 14]) {
@@ -1823,10 +2188,10 @@ function wrapArabicLines(ctx, text, maxWidth, maxLines = 8) {
   return lines.slice(0, maxLines);
 }
 
-function resolveFontStack(fontId) {
+export function resolveFontStack(fontId) {
   const fontsList = getAvailableTemplateFonts();
   const found = fontsList.find((f) => f.id === fontId) || fontsList[0];
-  return found.family;
+  return found ? found.family : 'Alexandria, Almarai, sans-serif';
 }
 
 function resolveCleanPublicBrandName(overrideText = '') {
@@ -1958,6 +2323,9 @@ function drawCurvedArabicBlock(
     ctx.restore();
   }
   ctx.restore();
+
+  off.width = 0;
+  off.height = 0;
 }
 
 // =============================================================================
@@ -2515,7 +2883,12 @@ function drawExtraTitleLayers(ctx, hitBoxes, { W, H, extraTitles = [] }) {
         let ux = anchorX - mw;
         if (align === 'center') ux = anchorX - mw / 2;
         else if (align === 'left') ux = anchorX;
-        ctx.fillRect(ux, ly + Math.round(fontSize * 1.08), mw, Math.max(3, Math.round(fontSize * 0.08)));
+        ctx.fillRect(
+          ux,
+          ly + Math.round(fontSize * 1.08),
+          mw,
+          Math.max(3, Math.round(fontSize * 0.08))
+        );
       }
     }
 
@@ -2572,7 +2945,7 @@ function drawSelectionOverlay(ctx, box, W, H) {
 }
 
 // =============================================================================
-// 10. المحرك الرئيسي للرسم الحي على Canvas (يُرجع HitBoxes للتفاعل الدقيق)
+// 10. المحرك الرئيسي للرسم الحي على Canvas (للتوافق مع designer.js)
 // =============================================================================
 
 export async function renderTemplateToCanvas(
@@ -2610,7 +2983,6 @@ export async function renderTemplateToCanvas(
 
   ctx.clearRect(0, 0, W, H);
 
-  // 1) الخلفية المتدرجة (تُتخطى عند تفعيل الخلفية الشفافة PNG)
   if (!editorState.bgTransparent) {
     const bgAngleRad = ((Number(editorState.bgAngle ?? 135)) * Math.PI) / 180;
     const gx = Math.cos(bgAngleRad) * (W / 2);
@@ -2630,7 +3002,6 @@ export async function renderTemplateToCanvas(
     ctx.restore();
   }
 
-  // 2) طبقة الصورة الرئيسية (تستخدم صورة المستخدم أو الصورة الافتراضية المضمّنة في القالب)
   const effectivePhotoSrc =
     String(photoSrc || '').trim() || String(tpl.photo?.defaultImageUrl || '').trim();
   const photoImg =
@@ -2791,22 +3162,20 @@ export async function renderTemplateToCanvas(
     }
   }
 
-  // 3) طبقة الأشكال الهندسية الحرة
   drawExtraShapeLayers(ctx, hitBoxes, {
     W,
     H,
     extraShapes: editorState.extraShapes,
   });
 
-  // 4) طبقة الصور والملصقات المفرغة الإضافية
   await drawExtraImageLayers(ctx, hitBoxes, {
     W,
     H,
     extraImages: editorState.extraImages,
   });
 
-  // 5) طبقة الشارة الفخمة (عاجل / تصريح / خاص)
-  const fontFamilyStack = resolveFontStack(editorState.fontFamily || tpl.headline?.fontFamily);
+  const activeFontId = editorState.fontFamily || tpl.headline?.fontFamily;
+  const fontFamilyStack = resolveFontStack(activeFontId);
   const showBadge = editorState.showBadge !== false;
   const badgeText = String(editorState.badgeText || '').trim();
   const textAlign = editorState.textAlign || tpl.headline?.align || 'right';
@@ -2830,7 +3199,6 @@ export async function renderTemplateToCanvas(
     });
   }
 
-  // 6) طبقة العنوان الرئيسي والسطر الثانوي
   const showHeadline = editorState.showHeadline !== false;
   if (showHeadline) {
     const headlineText =
@@ -2984,8 +3352,8 @@ export async function renderTemplateToCanvas(
         if (editorState.headlineUnderline) {
           const mw = Math.min(maxTextW, ctx.measureText(lines[i]).width);
           let ux = anchorX - mw;
-          if (align === 'center') ux = anchorX - mw / 2;
-          else if (align === 'left') ux = anchorX;
+          if (textAlign === 'center') ux = anchorX - mw / 2;
+          else if (textAlign === 'left') ux = anchorX;
           ctx.fillRect(
             ux,
             ly + Math.round(fontSize * 1.08),
@@ -3017,17 +3385,14 @@ export async function renderTemplateToCanvas(
     pushHitBox(hitBoxes, W, H, 'headline', boxX, boxY, boxW, boxH, headRot);
   }
 
-  // 7) طبقة العناوين الإضافية المتعددة
   drawExtraTitleLayers(ctx, hitBoxes, {
     W,
     H,
     extraTitles: editorState.extraTitles,
   });
 
-  // 8) طبقة شعار الموقع المستقل
   await drawSiteLogoLayer(ctx, hitBoxes, { W, H, editorState });
 
-  // 9) شريط الهوية الرسمي النقي في الأسفل
   if (editorState.showBrandBar !== false) {
     const brandName = resolveCleanPublicBrandName(editorState.brandBarText);
     const optionalTagline = resolveOptionalBrandTagline();
@@ -3104,7 +3469,6 @@ export async function renderTemplateToCanvas(
     ctx.restore();
   }
 
-  // 10) إطار التحديد التفاعلي للطبقة المختارة (في المعاينة فقط)
   if (options?.selectedLayerKey && options.selectedLayerKey !== 'photo') {
     const targetBox = hitBoxes.find((b) => b.key === options.selectedLayerKey);
     if (targetBox) {
@@ -3116,7 +3480,7 @@ export async function renderTemplateToCanvas(
 }
 
 // =============================================================================
-// 11. أدوات التصدير: تحميل PNG عالي الدقة + مشاركة فورية
+// 11. أدوات التصدير: تحميل محلي مباشر PNG/WebP بلا روابط خارجية + مشاركة فورية
 // =============================================================================
 
 export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0.96 } = {}) {
@@ -3125,7 +3489,7 @@ export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0
       canvas.toBlob(
         (blob) => {
           if (blob) resolve(blob);
-          else reject(new Error('تعذّر تصدير الصورة من القالب الحالي.'));
+          else reject(new Error('تعذّر تصدير الصورة من اللوحة الحالية.'));
         },
         mimeType,
         quality
@@ -3136,25 +3500,34 @@ export function canvasToExportBlob(canvas, { mimeType = 'image/png', quality = 0
   });
 }
 
-export async function downloadCanvasImage(canvas, baseName = 'hujariyapress-design') {
-  const blob = await canvasToExportBlob(canvas, { mimeType: 'image/png', quality: 0.96 });
+export async function downloadCanvasImage(
+  canvas,
+  baseName = 'hujariyapress-design',
+  { mimeType = 'image/png', quality = 0.96 } = {}
+) {
+  const blob = await canvasToExportBlob(canvas, { mimeType, quality });
   const safeName = String(baseName || 'hujariyapress-design')
     .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '-')
     .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
     .slice(0, 48);
 
-  const fileName = `${safeName || 'hujariyapress'}-${Date.now().toString(36)}.png`;
-  const url = URL.createObjectURL(blob);
+  const ext = mimeType === 'image/webp' ? 'webp' : mimeType === 'image/jpeg' ? 'jpg' : 'png';
+  const fileName = `${safeName || 'hujariyapress'}-${Date.now().toString(36)}.${ext}`;
 
+  if (typeof mediaService.downloadBlobDirectly === 'function') {
+    return mediaService.downloadBlobDirectly(blob, fileName);
+  }
+
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = fileName;
-  link.rel = 'noopener';
+  link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 15000);
   return { ok: true, fileName, size: blob.size };
 }
 
