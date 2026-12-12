@@ -1,7 +1,8 @@
 // =============================================================================
 // النواة المعزولة والموجّه الرئيسي — استوديو حجرية برس (Hujariya Press)
 // إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر والمونتاج + الشريط السفلي المتكيّف
-// تفعيل المراحل 1 (الدفتر) + 2 (المنشورات) + 3 (غرفة الأخبار) + 4 (المونتاج) + 5 (القضايا والتغطيات الحية)
+// تفعيل المراحل 1 (الدفتر) + 2 (المنشورات) + 3 (غرفة الأخبار) + 4 (المونتاج)
+//             + 5 (ملفات القضايا والتغطيات الحية) + 6 (الكادر والصلاحيات والحوكمة)
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
@@ -72,13 +73,14 @@ const BUILT_ROUTE_MODULES = Object.freeze({
   designer: '../views/designer/designer.js',
   dossiers: '../views/dossiers/dossiers.js',
   live: '../views/live/live.js',
+  staff: '../views/staff/staff.js',
 });
 
 // المسارات التي تفتح افتراضياً بوضع ملء الشاشة (تُخفي البانر العلوي لصالح مساحة العمل)
 const FULLSCREEN_ROUTES = new Set(['notebook', 'designer']);
 
 // المرحلة الحالية المكتملة في البناء
-const ACTIVE_BUILT_PHASE = 5;
+const ACTIVE_BUILT_PHASE = 6;
 
 // =============================================================================
 // 1. إدارة وضع ملء الشاشة وإشعار الشريط السفلي المتكيّف
@@ -340,6 +342,15 @@ export function canAccessRoute(routeIdOrDef, state = getState()) {
     );
   }
 
+  // حوكمة الكادر والصلاحيات محصورة بالمطور ومدير التحرير والمفوّضين بصلاحية التفويض فقط
+  if (routeDef.id === 'staff') {
+    return (
+      isDeveloper(state) ||
+      isAdmin(state) ||
+      hasPermission('canDelegatePermissions', state)
+    );
+  }
+
   if (routeDef.requiredPermission) {
     if (routeDef.requiredPermission === 'canUseSecretChat') {
       const chatFlagEnabled = state.settings?.systemFlags?.secretChatEnabled === true;
@@ -547,7 +558,7 @@ function unmountStudioChrome() {
 }
 
 // =============================================================================
-// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المراحل القادمة (بدءاً من المرحلة 6)
+// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المراحل القادمة (بدءاً من المرحلة 7)
 // =============================================================================
 
 function renderPhaseHubView(container, routeDef) {
@@ -676,6 +687,10 @@ function cleanupActiveView() {
       // تجاهل
     }
     activeCleanup = null;
+  }
+  // تنظيف وقائي لقفل شاشة التصميم في حال الخروج المفاجئ
+  if (document.body.dataset.designerLock) {
+    delete document.body.dataset.designerLock;
   }
 }
 
