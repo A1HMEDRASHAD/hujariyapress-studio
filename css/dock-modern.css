@@ -1,11 +1,11 @@
 /* =============================================================================
-   الهوية العصرية للشريط السفلي العائم — استوديو حجرية برس (Hujariya Press)
-   مستلهم من Samsung One UI + Apple Liquid Glass — زجاج نهاري قرمزي مصقول
-   مؤشر نشط منزلق بحركة زنبركية + تكيف سياقي + ورقة «المزيد» ببطاقات Squircle
-   صفر إيموجي — متوافق مع الحواف الآمنة في هواتف أندرويد وآيفون
+   الهوية الزجاجية المصقولة للشريط السفلي العائم — استوديو حجرية برس (Hujariya Press)
+   أيقونات صافية بدون نصوص + حواف متّزنة متحدة المركز (22px / 16px Squircle)
+   زجاج نهاري سائل عميق (Liquid Glass) + ظل محيطي ناعم + مؤشر قرمزي منزلق ثابت
+   صفر إيموجي — متوافق مع الشريط السياقي المتكيّف والحواف الآمنة للهواتف
    ============================================================================= */
 
-/* 1. الحاوية العائمة الرئيسية وإخفاؤها النظيف داخل الاستوديو والمحادثة المفتوحة */
+/* 1. الحاوية العائمة الرئيسية وإخفاؤها النظيف داخل المونتاج وغرف المحادثة */
 #studio-dock-host {
   position: fixed;
   inset-inline: 0;
@@ -14,7 +14,7 @@
   pointer-events: none;
   display: flex;
   justify-content: center;
-  padding: 0 12px calc(10px + var(--hp-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding: 0 14px calc(12px + var(--hp-safe-bottom, env(safe-area-inset-bottom, 0px)));
   transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
 }
 
@@ -32,42 +32,56 @@ body[data-dock-hidden="on"] #studio-dock-host {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 8px;
 }
 
-/* 2. الكبسولة الزجاجية السائلة (Liquid Glass Capsule) */
+.hp-dock-wrap.is-edge-to-edge {
+  width: min(100%, 540px);
+}
+
+/* 2. الهيكل الزجاجي السائل بحواف متّزنة وظل محيطي فخم */
 .hp-dock-capsule {
   position: relative;
   width: 100%;
-  min-height: 64px;
+  min-height: 60px;
   padding: 6px;
-  border-radius: 32px;
+  border-radius: 22px;
   background: linear-gradient(
-    168deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    rgba(255, 245, 247, 0.78) 55%,
-    rgba(255, 238, 242, 0.84) 100%
+    165deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(255, 247, 249, 0.66) 52%,
+    rgba(255, 238, 242, 0.74) 100%
   );
-  backdrop-filter: blur(28px) saturate(195%);
-  -webkit-backdrop-filter: blur(28px) saturate(195%);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(32px) saturate(215%);
+  -webkit-backdrop-filter: blur(32px) saturate(215%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   box-shadow:
-    0 0 0 1px rgba(225, 29, 72, 0.13),
-    0 18px 42px -10px rgba(30, 14, 22, 0.2),
-    0 8px 20px -6px rgba(225, 29, 72, 0.14),
+    0 0 0 1px rgba(225, 29, 72, 0.12),
+    0 22px 46px -12px rgba(28, 12, 20, 0.22),
+    0 10px 22px -8px rgba(225, 29, 72, 0.16),
     inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
     inset 0 -1px 0 rgba(225, 29, 72, 0.08);
   overflow: hidden;
-  animation: hpDockRise 280ms cubic-bezier(0.34, 1.38, 0.64, 1);
+  animation: hpDockRise 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* لمعة زجاجية علوية ناعمة تحاكي انكسار الضوء في الزجاج السائل */
+/* توازن عرض شريط الأيقونات الصافية ليبدو مدمجاً ورشيقاً على مختلف الشاشات */
+.hp-dock-capsule.is-pure-icons {
+  max-width: 400px;
+}
+
+/* لمعة انكسار ضوئي علوية ناعمة على الزجاج */
 .hp-dock-capsule::before {
   content: "";
   position: absolute;
-  inset: 1px 14px auto;
-  height: 46%;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0) 100%);
+  inset: 1px 10px auto;
+  height: 44%;
+  border-radius: 17px 17px 48% 48%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(255, 255, 255, 0) 100%
+  );
   pointer-events: none;
   z-index: 0;
 }
@@ -75,19 +89,21 @@ body[data-dock-hidden="on"] #studio-dock-host {
 .hp-dock-capsule.is-crimson-tint {
   background: linear-gradient(
     165deg,
-    rgba(255, 250, 251, 0.92) 0%,
-    rgba(255, 232, 237, 0.84) 100%
+    rgba(255, 250, 251, 0.84) 0%,
+    rgba(255, 232, 238, 0.76) 100%
   );
   box-shadow:
-    0 0 0 1px rgba(225, 29, 72, 0.22),
-    0 20px 44px -10px rgba(159, 18, 57, 0.22),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
+    0 0 0 1px rgba(225, 29, 72, 0.2),
+    0 22px 46px -12px rgba(159, 18, 57, 0.24),
+    0 8px 18px -6px rgba(225, 29, 72, 0.16),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(225, 29, 72, 0.1);
 }
 
 @keyframes hpDockRise {
   from {
     opacity: 0;
-    transform: translateY(18px) scale(0.96);
+    transform: translateY(16px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -96,7 +112,7 @@ body[data-dock-hidden="on"] #studio-dock-host {
 }
 
 /* =============================================================================
-   3. وضع التنقل الرئيسي (Main Navigation Dock + المؤشر النشط المنزلق)
+   3. وضع التنقل الرئيسي بالأيقونات الصافية + المؤشر القرمزي المنزلق
    ============================================================================= */
 
 .hp-dock-nav {
@@ -105,31 +121,32 @@ body[data-dock-hidden="on"] #studio-dock-host {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 2px;
+  gap: 4px;
   width: 100%;
 }
 
-/* الكبسولة القرمزية المنزلقة خلف التبويب النشط بحركة زنبركية ناعمة */
+/* مؤشر نشط منزلق بحواف متحدة المركز (16px) وحركة انسيابية ثابتة */
 .hp-dock-indicator {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 0;
   width: 0;
-  border-radius: 26px;
-  background: linear-gradient(145deg, #fb4b6a 0%, #e11d48 58%, #be123c 100%);
+  border-radius: 16px;
+  background: linear-gradient(150deg, #ff4d6d 0%, #e11d48 56%, #be123c 100%);
   box-shadow:
-    0 8px 20px -4px rgba(225, 29, 72, 0.48),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -1px 0 rgba(120, 8, 35, 0.25);
+    0 8px 18px -4px rgba(225, 29, 72, 0.45),
+    0 2px 6px -1px rgba(159, 18, 57, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -1px 0 rgba(120, 8, 35, 0.24);
   pointer-events: none;
   opacity: 0;
   z-index: 0;
   will-change: transform, width, opacity;
   transition:
-    transform 340ms cubic-bezier(0.34, 1.46, 0.64, 1),
-    width 300ms cubic-bezier(0.34, 1.38, 0.64, 1),
-    opacity 180ms ease;
+    transform 320ms cubic-bezier(0.32, 1.32, 0.56, 1),
+    width 280ms cubic-bezier(0.32, 1.24, 0.56, 1),
+    opacity 160ms ease;
 }
 
 .hp-dock-indicator.is-ready {
@@ -141,82 +158,80 @@ body[data-dock-hidden="on"] #studio-dock-host {
   z-index: 1;
   flex: 1 1 0;
   min-width: 0;
-  height: 52px;
-  padding: 5px 4px;
+  height: 48px;
+  padding: 0;
   border: 0;
-  border-radius: 26px;
+  border-radius: 16px;
   background: transparent;
-  color: #6a5663;
-  font-family: var(--hp-font-heading, Alexandria, sans-serif);
+  color: #5e4c58;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
   cursor: pointer;
+  user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition:
-    color 200ms ease,
-    transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: color 180ms ease, background-color 180ms ease;
 }
 
-.hp-dock-item:active {
-  transform: scale(0.88);
+@media (hover: hover) {
+  .hp-dock-item:not(.is-active):hover {
+    color: #e11d48;
+    background: rgba(225, 29, 72, 0.06);
+  }
 }
 
+.hp-dock-item:focus-visible {
+  outline: 2px solid rgba(225, 29, 72, 0.45);
+  outline-offset: -2px;
+}
+
+/* تحريك الأيقونة الداخلية فقط حتى لا يتأثر قياس المؤشر المنزلق */
 .hp-dock-item-icon {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  width: 26px;
+  height: 26px;
+  transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0);
+  transition: transform 210ms cubic-bezier(0.34, 1.48, 0.64, 1), filter 180ms ease;
+}
+
+.hp-dock-item:active .hp-dock-item-icon {
+  transform: scale(0.86);
 }
 
 .hp-dock-item .hp-icon {
-  width: 21px;
-  height: 21px;
-  stroke-width: 2.1;
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.05;
 }
 
-.hp-dock-item-label {
-  font-size: 0.63rem;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  opacity: 0.88;
-  transition: opacity 180ms ease, transform 200ms ease;
-}
-
-/* حالة العنصر النشط (نص وأيقونة بيضاء نقية فوق المؤشر القرمزي المنزلق) */
+/* الأيقونة النشطة فوق المؤشر القرمزي */
 .hp-dock-item.is-active {
   color: #ffffff;
 }
 
 .hp-dock-item.is-active .hp-dock-item-icon {
-  transform: translateY(-1px) scale(1.06);
+  transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(1.07);
+  filter: drop-shadow(0 2px 5px rgba(136, 13, 45, 0.28));
 }
 
-.hp-dock-item.is-active .hp-dock-item-label {
-  opacity: 1;
+.hp-dock-item.is-active .hp-icon {
+  stroke-width: 2.25;
 }
 
-/* لون احتياطي للعنصر النشط قبل قياس عرض المؤشر المنزلق */
+/* لون احتياطي فوري قبل قياس عرض المؤشر */
 .hp-dock-nav:not(.has-indicator) .hp-dock-item.is-active {
-  background: linear-gradient(145deg, #fb4b6a 0%, #e11d48 60%, #be123c 100%);
-  box-shadow: 0 8px 20px -4px rgba(225, 29, 72, 0.42);
+  background: linear-gradient(150deg, #ff4d6d 0%, #e11d48 56%, #be123c 100%);
+  box-shadow: 0 8px 18px -4px rgba(225, 29, 72, 0.42);
 }
 
-/* شارة العدّاد أو النبض الحي فوق أيقونة المراسلات أو التنبيهات أو البث */
+/* شارة العدّاد والنبض الحي فوق الأيقونة */
 .hp-dock-badge {
   position: absolute;
-  top: -5px;
-  inset-inline-end: -9px;
+  top: -6px;
+  inset-inline-end: -10px;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -225,17 +240,17 @@ body[data-dock-hidden="on"] #studio-dock-host {
   color: #ffffff;
   border: 2px solid #ffffff;
   font-family: var(--hp-font-mono, monospace);
-  font-size: 0.61rem;
+  font-size: 0.6rem;
   font-weight: 800;
   line-height: 14px;
   text-align: center;
-  box-shadow: 0 3px 8px rgba(190, 18, 60, 0.35);
+  box-shadow: 0 3px 8px rgba(190, 18, 60, 0.34);
   pointer-events: none;
 }
 
 .hp-dock-item.is-active .hp-dock-badge {
   background: #1e161d;
-  border-color: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.94);
   color: #ffffff;
 }
 
@@ -270,7 +285,7 @@ body[data-dock-hidden="on"] #studio-dock-host {
 }
 
 /* =============================================================================
-   4. وضع الشريط السياقي المتكيّف (Adaptive Context Dock داخل الشاشات الفرعية)
+   4. الشريط السياقي المتكيّف (الدفتر الأبيض والشاشات الفرعية + القائمة المنبثقة)
    ============================================================================= */
 
 .hp-dock-adaptive {
@@ -280,15 +295,19 @@ body[data-dock-hidden="on"] #studio-dock-host {
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 52px;
-  padding: 0 2px;
-  animation: hpDockSwap 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  min-height: 48px;
+  padding: 0 1px;
+  animation: hpDockSwap 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hp-dock-ctx-actions {
+  justify-content: space-between;
 }
 
 @keyframes hpDockSwap {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(6px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -322,14 +341,22 @@ body[data-dock-hidden="on"] #studio-dock-host {
   display: none;
 }
 
+.hp-dock-ctx-sep {
+  width: 1px;
+  height: 24px;
+  background: rgba(225, 29, 72, 0.16);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
 .hp-dock-act-btn {
   position: relative;
   height: 44px;
   min-width: 44px;
   padding: 0 13px;
-  border-radius: 22px;
+  border-radius: 15px;
   border: 1px solid rgba(225, 29, 72, 0.14);
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.86);
   color: var(--hp-ink, #1e161d);
   font-family: var(--hp-font-heading, Alexandria, sans-serif);
   font-size: 0.78rem;
@@ -351,7 +378,7 @@ body[data-dock-hidden="on"] #studio-dock-host {
 }
 
 .hp-dock-act-btn:active:not(:disabled) {
-  transform: scale(0.91);
+  transform: scale(0.92);
 }
 
 .hp-dock-act-btn:disabled {
@@ -364,8 +391,12 @@ body[data-dock-hidden="on"] #studio-dock-host {
   padding: 0;
 }
 
+.hp-dock-act-btn.is-grow {
+  flex: 1 1 auto;
+}
+
 .hp-dock-act-btn.is-ghost {
-  background: rgba(255, 255, 255, 0.64);
+  background: rgba(255, 255, 255, 0.62);
   border-color: rgba(30, 22, 29, 0.08);
   color: var(--hp-ink-secondary, #5b4855);
 }
@@ -377,12 +408,12 @@ body[data-dock-hidden="on"] #studio-dock-host {
 }
 
 .hp-dock-act-btn.is-primary {
-  background: linear-gradient(145deg, #fb4b6a 0%, #e11d48 58%, #be123c 100%);
+  background: linear-gradient(150deg, #ff4d6d 0%, #e11d48 56%, #be123c 100%);
   border-color: transparent;
   color: #ffffff;
   box-shadow:
-    0 8px 20px -4px rgba(225, 29, 72, 0.46),
-    inset 0 1px 0 rgba(255, 255, 255, 0.36);
+    0 8px 18px -4px rgba(225, 29, 72, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
 .hp-dock-act-btn.is-danger {
@@ -397,212 +428,101 @@ body[data-dock-hidden="on"] #studio-dock-host {
   color: var(--hp-crimson, #e11d48);
 }
 
-/* =============================================================================
-   5. ورقة «المزيد» العصرية (One UI Bottom Sheet ببطاقات Squircle منحنية)
-   ============================================================================= */
-
-.hp-dock-more-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 68;
-  background: rgba(26, 14, 21, 0.36);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 12px 12px calc(12px + var(--hp-safe-bottom, env(safe-area-inset-bottom, 0px)));
-  animation: hpSheetFade 160ms ease;
+.hp-dock-ctx-text-badge {
+  font-family: var(--hp-font-heading, Alexandria, sans-serif);
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
-.hp-dock-more-backdrop[hidden] {
+/* زر استعادة الشريط عند طيّه أثناء الكتابة */
+.hp-dock-reveal-pill {
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(255, 240, 244, 0.78) 100%
+  );
+  backdrop-filter: blur(26px) saturate(200%);
+  -webkit-backdrop-filter: blur(26px) saturate(200%);
+  color: var(--hp-crimson, #e11d48);
+  font-family: var(--hp-font-heading, Alexandria, sans-serif);
+  font-size: 0.8rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 1px rgba(225, 29, 72, 0.14),
+    0 14px 32px -10px rgba(28, 12, 20, 0.22),
+    inset 0 1px 0 #ffffff;
+  transition: transform 140ms ease;
+}
+
+.hp-dock-reveal-pill:active {
+  transform: scale(0.94);
+}
+
+/* القائمة المنبثقة فوق الشريط السياقي (مثل تنسيق النص في الدفتر الأبيض) */
+[data-dock-popover-slot] {
+  width: 100%;
+}
+
+[data-dock-popover-slot][hidden] {
   display: none;
 }
 
-@keyframes hpSheetFade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.hp-dock-more-sheet {
-  width: min(100%, 490px);
-  border-radius: 34px;
-  padding: 12px 16px 18px;
-  background: linear-gradient(
-    170deg,
-    rgba(255, 255, 255, 0.95) 0%,
-    rgba(255, 245, 247, 0.92) 100%
-  );
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.96);
-  box-shadow:
-    0 0 0 1px rgba(225, 29, 72, 0.14),
-    0 26px 60px -12px rgba(26, 12, 20, 0.28),
-    inset 0 1.5px 0 #ffffff;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  animation: hpSheetSpring 260ms cubic-bezier(0.34, 1.38, 0.64, 1);
-}
-
-@keyframes hpSheetSpring {
-  from {
-    opacity: 0;
-    transform: translateY(28px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.hp-dock-sheet-handle {
-  width: 42px;
-  height: 4.5px;
-  border-radius: 999px;
-  background: rgba(225, 29, 72, 0.24);
-  margin: 0 auto;
-}
-
-.hp-dock-sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.hp-dock-sheet-title {
-  font-family: var(--hp-font-heading, Alexandria, sans-serif);
-  font-size: 0.96rem;
-  font-weight: 800;
-  color: var(--hp-ink, #1e161d);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.hp-dock-sheet-title .hp-icon {
-  color: var(--hp-crimson, #e11d48);
-}
-
-.hp-dock-sheet-close {
-  width: 34px;
-  height: 34px;
-  border-radius: 14px;
-  border: 1px solid rgba(225, 29, 72, 0.14);
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--hp-ink-secondary, #5b4855);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.hp-dock-sheet-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.hp-dock-tile {
-  position: relative;
+.hp-dock-popover {
+  width: 100%;
   border-radius: 22px;
-  padding: 14px 8px 12px;
-  border: 1px solid rgba(225, 29, 72, 0.13);
-  background: linear-gradient(160deg, #ffffff 0%, rgba(255, 241, 242, 0.85) 100%);
-  color: var(--hp-ink, #1e161d);
-  font-family: var(--hp-font-heading, Alexandria, sans-serif);
-  font-size: 0.75rem;
-  font-weight: 800;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  text-align: center;
-  cursor: pointer;
+  padding: 12px;
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(255, 245, 247, 0.84) 100%
+  );
+  backdrop-filter: blur(30px) saturate(200%);
+  -webkit-backdrop-filter: blur(30px) saturate(200%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
   box-shadow:
-    0 6px 16px -6px rgba(30, 22, 29, 0.08),
-    inset 0 1px 0 #ffffff;
-  transition:
-    transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    border-color 150ms ease,
-    box-shadow 160ms ease;
-}
-
-.hp-dock-tile:active {
-  transform: scale(0.93);
-}
-
-.hp-dock-tile.is-active {
-  background: linear-gradient(145deg, #fb4b6a 0%, #e11d48 100%);
-  border-color: transparent;
-  color: #ffffff;
-  box-shadow: 0 10px 22px -6px rgba(225, 29, 72, 0.45);
-}
-
-.hp-dock-tile-icon {
-  position: relative;
-  width: 42px;
-  height: 42px;
-  border-radius: 16px;
-  background: rgba(255, 228, 230, 0.72);
-  color: var(--hp-crimson, #e11d48);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.hp-dock-tile.is-active .hp-dock-tile-icon {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
-}
-
-.hp-dock-tile-badge {
-  position: absolute;
-  top: -4px;
-  inset-inline-end: -4px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: #e11d48;
-  color: #ffffff;
-  border: 2px solid #ffffff;
-  font-size: 0.62rem;
-  font-weight: 800;
-  line-height: 14px;
-}
-
-.hp-dock-tile.is-active .hp-dock-tile-badge {
-  background: #1e161d;
+    0 0 0 1px rgba(225, 29, 72, 0.13),
+    0 20px 44px -12px rgba(28, 12, 20, 0.22),
+    inset 0 1.5px 0 #ffffff;
+  animation: hpDockSwap 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* =============================================================================
-   6. التجاوب الدقيق مع الشاشات الصغيرة وسطح المكتب وتقليل الحركة
+   5. التجاوب الدقيق مع الشاشات الصغيرة وسطح المكتب وتقليل الحركة
    ============================================================================= */
 
 @media (max-width: 380px) {
   #studio-dock-host {
-    padding-inline: 8px;
+    padding-inline: 10px;
   }
 
   .hp-dock-capsule {
-    border-radius: 28px;
+    border-radius: 20px;
     padding: 5px;
+    min-height: 56px;
+  }
+
+  .hp-dock-indicator,
+  .hp-dock-item {
+    border-radius: 15px;
   }
 
   .hp-dock-item {
-    height: 49px;
+    height: 46px;
   }
 
-  .hp-dock-item-label {
-    font-size: 0.59rem;
-  }
-
-  .hp-dock-sheet-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .hp-dock-item .hp-icon {
+    width: 21px;
+    height: 21px;
   }
 }
 
@@ -614,14 +534,18 @@ body[data-dock-hidden="on"] #studio-dock-host {
   .hp-dock-shell {
     width: min(100%, 540px);
   }
+
+  .hp-dock-capsule.is-pure-icons {
+    max-width: 420px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .hp-dock-capsule,
   .hp-dock-indicator,
-  .hp-dock-item,
+  .hp-dock-item-icon,
   .hp-dock-act-btn,
-  .hp-dock-more-sheet {
+  .hp-dock-popover {
     animation: none !important;
     transition: none !important;
   }
