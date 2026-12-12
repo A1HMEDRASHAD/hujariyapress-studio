@@ -2,6 +2,7 @@
 // المحرك المركزي السحابي للقوالب ومونتاج الصور (نمط PixelLab Pro) — استوديو حجرية برس
 // حفظ سحابي كامل للمشاريع والقوالب في Firestore + رفع تلقائي لصور R2 قبل الحفظ
 // تضمين صورة الخلفية ومعاينة القالب داخل قوالب الفريق + دعم كامل للشفافية PNG
+// ربط كامل بسياسة مكتبة القوالب من مركز المطور (إخفاء الافتراضي / السحابي فقط)
 // حدود موسّعة للتكبير والخطوط + تقويس النص العربي المتصل + أشكال احترافية + ظلال X/Y
 // متوافق بالكامل مع الخطوة 3 في «الدفتر الأبيض» وعقد JSON لقوالب Gemini
 // =============================================================================
@@ -11,6 +12,7 @@ import * as fb from '../config/firebase-config.js';
 import { getState, isAdmin, isDeveloper } from '../core/state.js';
 import { normalizeToDate } from '../core/ui.js';
 import * as mediaService from './media-service.js';
+import { fetchTemplatesPolicy } from './system-service.js';
 
 const TEMPLATES_COLLECTION = COLLECTIONS?.TEMPLATES || 'templates';
 const DESIGNER_PROJECTS_COLLECTION = COLLECTIONS?.DESIGNER_PROJECTS || 'designerProjects';
@@ -834,8 +836,30 @@ export async function hydrateDesignerAssetsToCloud(editorState = {}, photoSrc = 
 }
 
 // =============================================================================
-// 5. إدارة القوالب السحابية (Firestore + R2) وتطبيع عقد JSON
+// 5. إدارة القوالب السحابية (Firestore + R2)، سياسة الإخفاء، وتطبيع عقد JSON
 // =============================================================================
+
+async function resolveEffectiveTemplatesPolicy() {
+  const fromState = getState().settings?.templatesPolicy;
+  if (fromState && Array.isArray(fromState.hiddenBuiltinIds)) {
+    return {
+      cloudOnly: Boolean(fromState.cloudOnly),
+      hiddenBuiltinIds: fromState.hiddenBuiltinIds.map(String),
+    };
+  }
+
+  try {
+    const fetched = await fetchTemplatesPolicy();
+    return {
+      cloudOnly: Boolean(fetched?.cloudOnly),
+      hiddenBuiltinIds: Array.isArray(fetched?.hiddenBuiltinIds)
+        ? fetched.hiddenBuiltinIds.map(String)
+        : [],
+    };
+  } catch {
+    return { cloudOnly: false, hiddenBuiltinIds: [] };
+  }
+}
 
 export function getUserPinnedTemplateIds() {
   try {
@@ -1112,34 +1136,55 @@ export function exportTemplateJsonFromState(template, editorState = {}, meta = {
   });
 }
 
-export async function listStudioTemplates() {
+export async function listStudioTemplates({ includeHiddenBuiltins = false } = {}) {
   const userPinnedSet = new Set(getUserPinnedTemplateIds());
   const customList = [];
 
-  try {
-    const colRef = fb.collection(fb.db, TEMPLATES_COLLECTION);
-    let snap;
-    try {
-      snap = await fb.getDocs(fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(80)));
-    } catch {
-      snap = await fb.getDocs(fb.query(colRef, fb.limit(80)));
-    }
-
-    for (const d of snap.docs) {
+  const [policy] = await Promise.all([
+    includeHiddenBuiltins
+      ? Promise.resolve({ cloudOnly: false, hiddenBuiltinIds: [] })
+      : resolveEffectiveTemplatesPolicy(),
+    (async () => {
       try {
-        const raw = { id: d.id, ...(d.data() || {}), source: 'custom' };
-        const normalized = validateAndNormalizeTemplateJson(raw);
-        normalized.id = d.id;
-        customList.push(normalized);
+        const colRef = fb.collection(fb.db, TEMPLATES_COLLECTION);
+        let snap;
+        try {
+          snap = await fb.getDocs(fb.query(colRef, fb.orderBy('updatedAt', 'desc'), fb.limit(80)));
+        } catch {
+          snap = await fb.getDocs(fb.query(colRef, fb.limit(80)));
+        }
+
+        for (const d of snap.docs) {
+          try {
+            const raw = { id: d.id, ...(d.data() || {}), source: 'custom' };
+            const normalized = validateAndNormalizeTemplateJson(raw);
+            normalized.id = d.id;
+            customList.push(normalized);
+          } catch {
+            // تجاهل السجلات التالفة
+          }
+        }
       } catch {
-        // تجاهل السجلات التالفة
+        // تعمل القوالب المدمجة بسلاسة دون إنترنت
+      }
+    })(),
+  ]);
+
+  let visibleBuiltins = BUILTIN_TEMPLATES.map((t) => ({ ...t }));
+
+  if (!includeHiddenBuiltins) {
+    if (policy.cloudOnly) {
+      visibleBuiltins = customList.length > 0 ? [] : [{ ...BUILTIN_TEMPLATES[0] }];
+    } else if (policy.hiddenBuiltinIds.length > 0) {
+      const hiddenSet = new Set(policy.hiddenBuiltinIds);
+      visibleBuiltins = visibleBuiltins.filter((t) => !hiddenSet.has(t.id));
+      if (visibleBuiltins.length === 0 && customList.length === 0) {
+        visibleBuiltins = [{ ...BUILTIN_TEMPLATES[0] }];
       }
     }
-  } catch {
-    // تعمل القوالب المدمجة بسلاسة دون إنترنت
   }
 
-  const combined = [...customList, ...BUILTIN_TEMPLATES.map((t) => ({ ...t }))].map((tpl) => {
+  const combined = [...customList, ...visibleBuiltins].map((tpl) => {
     const userPinned = userPinnedSet.has(tpl.id);
     return {
       ...tpl,
@@ -2939,8 +2984,8 @@ export async function renderTemplateToCanvas(
         if (editorState.headlineUnderline) {
           const mw = Math.min(maxTextW, ctx.measureText(lines[i]).width);
           let ux = anchorX - mw;
-          if (textAlign === 'center') ux = anchorX - mw / 2;
-          else if (textAlign === 'left') ux = anchorX;
+          if (align === 'center') ux = anchorX - mw / 2;
+          else if (align === 'left') ux = anchorX;
           ctx.fillRect(
             ux,
             ly + Math.round(fontSize * 1.08),
