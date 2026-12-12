@@ -1,12 +1,13 @@
 // =============================================================================
-// شاشة «استوديو التصميم الاحترافي» (نمط PixelLab) — استوديو حجرية برس
-// شاشة ثابتة 100dvh بلا تمرير عمودي + سحب وتكبير وتدوير باللمس + نقر مزدوج للتحرير
-// دعم كامل للشعارات والصور المفرغة (PNG) + خلفية شفافة + أشكال + نصوص متعددة
-// درج الطبقات الجانبي + 5 فئات أدوات أفقية + سحب خبر + مشاريع محلية + قوالب JSON
+// شاشة «استوديو التصميم السحابي الاحترافي» (نمط PixelLab Pro) — استوديو حجرية برس
+// شاشة ثابتة 100dvh بلا تمرير عمودي + حفظ سحابي كامل في Firestore + رفع تلقائي لـ R2
+// اعتماد القوالب للفريق بصورتها + اعتماد الغلاف لأي منشور + تكامل كامل مع الدفتر
+// حدود موسّعة + تقويس النص العربي المتصل + ظلال X/Y + أشكال متقدمة + ترتيب الطبقات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
 
-import { ORG_INFO } from '../../config/constants.js';
+import { COLLECTIONS, ORG_INFO } from '../../config/constants.js';
+import * as fb from '../../config/firebase-config.js';
 import { goBack, navigateTo, setFullscreenMode } from '../../core/router.js';
 import { createSmartSearchIndex } from '../../core/smart-search.js';
 import * as appState from '../../core/state.js';
@@ -18,7 +19,6 @@ import {
   formatBytesAr,
   formatRelativeTimeAr,
   iconHtml,
-  promptModal,
   renderIcons,
   setButtonBusy,
   showToast,
@@ -34,12 +34,16 @@ import {
   createExtraImageLayer,
   createExtraShapeLayer,
   createExtraTitleLayer,
+  deleteCloudDesignerProject,
   deleteCustomTemplate,
   downloadCanvasImage,
   exportTemplateJsonFromState,
   getAvailableTemplateFonts,
+  hydrateDesignerAssetsToCloud,
+  listCloudDesignerProjects,
   listStudioTemplates,
   renderTemplateToCanvas,
+  saveCloudDesignerProject,
   saveCustomTemplate,
   shareCanvasImage,
   toggleUserPinnedTemplate,
@@ -47,9 +51,8 @@ import {
 } from '../../services/templates-service.js';
 import { clearAdaptiveDock } from '../../shell/dock.js';
 
-const SAVED_PROJECTS_KEY = 'hp_designer_projects_v1';
-const MAX_HISTORY_STEPS = 40;
-const MAX_SAVED_PROJECTS = 20;
+const MAX_HISTORY_STEPS = 45;
+const POSTS_COLLECTION = COLLECTIONS?.POSTS || 'posts';
 
 const COLOR_SWATCHES = Object.freeze([
   '#ffffff',
@@ -84,8 +87,18 @@ const BG_GRADIENT_PRESETS = Object.freeze([
   { label: 'ذهبي دافئ', start: '#451a03', end: '#b45309' },
 ]);
 
+const TEMPLATE_CATEGORIES = Object.freeze([
+  'عاجل',
+  'بطاقة',
+  'تقرير',
+  'ميداني',
+  'بيان',
+  'إنفوجرافيك',
+  'تصميم حر',
+]);
+
 // =============================================================================
-// 1. تحميل التنسيقات، التخزين المحلي، والأدوات الحسابية الدقيقة
+// 1. تحميل التنسيقات والأدوات الحسابية المساعدة
 // =============================================================================
 
 function ensureDesignerStylesheet() {
@@ -112,31 +125,8 @@ function normalizeDeg(deg) {
   return d;
 }
 
-function readSavedProjects() {
-  try {
-    const raw = window.localStorage.getItem(SAVED_PROJECTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeSavedProjects(list) {
-  try {
-    window.localStorage.setItem(
-      SAVED_PROJECTS_KEY,
-      JSON.stringify(list.slice(0, MAX_SAVED_PROJECTS))
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // =============================================================================
-// 2. نقطة الدخول الرئيسية لاستوديو التصميم الاحترافي (PixelLab Architecture)
+// 2. نقطة الدخول الرئيسية لاستوديو التصميم السحابي الاحترافي
 // =============================================================================
 
 export async function renderDesignerView(container, params = {}) {
@@ -154,7 +144,16 @@ export async function renderDesignerView(container, params = {}) {
 
   const state = appState.getState();
   const canManageCloudTemplates =
-    appState.isAdmin(state) || appState.isDeveloper(state);
+    appState.isAdmin(state) ||
+    appState.isDeveloper(state) ||
+    appState.hasPermission('canManageTemplates', state);
+
+  // استلام أي بيانات محوّلة من المنشورات أو الدفتر
+  let handoff = null;
+  if (typeof appState.consumeModuleHandoff === 'function') {
+    handoff = appState.consumeModuleHandoff('designer');
+  }
+  const initData = { ...(handoff || {}), ...(params || {}) };
 
   // القوالب والبحث الذكي
   let allTemplates = BUILTIN_TEMPLATES.map((t) => ({ ...t }));
@@ -170,7 +169,7 @@ export async function renderDesignerView(container, params = {}) {
 
   let templateQuery = '';
   let selectedTemplateId =
-    String(params?.templateId || '').trim() || allTemplates[0]?.id || '';
+    String(initData.templateId || '').trim() || allTemplates[0]?.id || '';
   if (!allTemplates.some((t) => t.id === selectedTemplateId)) {
     selectedTemplateId = allTemplates[0]?.id || '';
   }
@@ -178,12 +177,39 @@ export async function renderDesignerView(container, params = {}) {
   let editorState = buildDefaultEditorStateForTemplate(
     allTemplates.find((t) => t.id === selectedTemplateId) || allTemplates[0],
     {
-      title: String(params?.title || ''),
-      source: String(params?.source || ''),
+      title: String(initData.title || ''),
+      source: String(initData.source || ''),
     }
   );
-  let photoSrc = String(params?.photoUrl || '').trim();
+  let photoSrc = String(initData.photoUrl || initData.coverImageUrl || '').trim();
   const createdObjectUrls = [];
+
+  // حالة المشروع السحابي المفتوح والمنشور المرتبط
+  let currentProjectId = String(initData.projectId || '').trim();
+  let currentProjectName = String(initData.projectName || '').trim();
+  let currentProjectShared = false;
+  let linkedPostId = String(initData.postId || '').trim();
+  let linkedPostTitle = String(initData.title || '').trim();
+  let cloudSyncStatus = currentProjectId ? 'synced' : 'idle'; // 'idle' | 'dirty' | 'syncing' | 'synced'
+
+  // قوائم السحابة المؤقتة
+  let cloudProjectsList = [];
+  let isLoadingProjects = false;
+  let projectsNotice = '';
+  let recentPostsCache = null;
+  let isLoadingPosts = false;
+  let postPickerMode = 'pull'; // 'pull' | 'apply-cover'
+  let postPickerQuery = '';
+
+  // مسودات النماذج (حفظ مشروع سحابي / اعتماد قالب للفريق)
+  let saveProjDraft = { name: '', isSharedWithTeam: false, overwriteExisting: true };
+  let saveTplDraft = {
+    name: '',
+    category: 'عاجل',
+    description: '',
+    isPinned: true,
+    includePhoto: true,
+  };
 
   // سجل التراجع والإعادة (Undo / Redo)
   let historyStack = [cloneState(editorState)];
@@ -191,14 +217,12 @@ export async function renderDesignerView(container, params = {}) {
 
   // حالة الواجهة الثابتة
   let activeCat = 'text'; // templates | text | elements | bg | fx
-  let activeTool = ''; // اسم الأداة المفتوحة داخل الدرج المدمج أسفل الصورة (فارغ = مغلق لمساحة صورة قصوى)
-  let selectedLayer = 'headline'; // '' | 'headline' | 'badge' | 'logo' | 'photo' | 'extra:<id>' | 'img:<id>' | 'shape:<id>'
+  let activeTool = '';
+  let selectedLayer = 'headline';
   let showGrid = false;
   let layersDrawerOpen = false;
-  let activeSheet = ''; // '' | 'add' | 'export' | 'edit-text' | 'news' | 'projects' | 'json'
+  let activeSheet = ''; // '' | 'add' | 'export' | 'edit-text' | 'news' | 'projects' | 'save-project' | 'save-tpl' | 'json'
   let latestHitBoxes = [];
-  let recentPostsCache = null;
-  let isLoadingPosts = false;
   let jsonDraft = '';
   let jsonPreviewTemplate = null;
 
@@ -208,20 +232,37 @@ export async function renderDesignerView(container, params = {}) {
     allTemplates[0] ||
     BUILTIN_TEMPLATES[0];
 
-  // تحميل القوالب السحابية بالتوازي دون تعطيل فتح المحرر
-  listStudioTemplates()
-    .then((loaded) => {
+  const markDirty = () => {
+    if (cloudSyncStatus !== 'syncing') {
+      cloudSyncStatus = 'dirty';
+      renderHudUI();
+    }
+  };
+
+  // تحميل القوالب السحابية من Firestore فور الفتح
+  const refreshTemplatesFromCloud = async () => {
+    try {
+      const loaded = await listStudioTemplates();
       if (disposed || !Array.isArray(loaded) || loaded.length === 0) return;
       allTemplates = loaded;
       templateSearchIndex.updateItems(allTemplates);
+      if (initData.templateId && allTemplates.some((t) => t.id === initData.templateId)) {
+        selectedTemplateId = initData.templateId;
+      } else if (!allTemplates.some((t) => t.id === selectedTemplateId)) {
+        selectedTemplateId = allTemplates[0].id;
+      }
       if (activeCat === 'templates' && activeTool === 'tpl-list') {
         renderPropTrayUI();
       }
-    })
-    .catch(() => {});
+    } catch {
+      // القوالب المدمجة تبقى جاهزة
+    }
+  };
+
+  refreshTemplatesFromCloud();
 
   // ===========================================================================
-  // 3. مساعدات التعامل الموحّد مع الطبقات (نص / شارة / شعار / صورة مفرغة / شكل)
+  // 3. مساعدات التعامل الموحّد مع الطبقات (بحدود PixelLab Pro الموسّعة)
   // ===========================================================================
 
   const findExtraTitle = (id) => (editorState.extraTitles || []).find((t) => t.id === id) || null;
@@ -274,7 +315,12 @@ export async function renderDesignerView(container, params = {}) {
     if (editorState.showHeadline !== false) n += 1;
     if (editorState.showBadge !== false && String(editorState.badgeText || '').trim()) n += 1;
     if (editorState.showLogo) n += 1;
-    if (photoSrc && editorState.photoFrame !== 'none') n += 1;
+    if (
+      (photoSrc || getSelectedTemplate().photo?.defaultImageUrl) &&
+      editorState.photoFrame !== 'none'
+    ) {
+      n += 1;
+    }
     n += (editorState.extraTitles || []).length;
     n += (editorState.extraImages || []).length;
     n += (editorState.extraShapes || []).length;
@@ -314,22 +360,22 @@ export async function renderDesignerView(container, params = {}) {
 
   const setLayerCoords = (key, nx, ny) => {
     if (key === 'photo') {
-      editorState.photoOffsetX = Math.round(clamp(nx, -100, 100));
-      editorState.photoOffsetY = Math.round(clamp(ny, -100, 100));
+      editorState.photoOffsetX = Math.round(clamp(nx, -200, 200));
+      editorState.photoOffsetY = Math.round(clamp(ny, -200, 200));
       return { x: editorState.photoOffsetX, y: editorState.photoOffsetY, snapX: false, snapY: false };
     }
 
     const snapX = Math.abs(nx - 50) <= 2.2;
     const snapY = Math.abs(ny - 50) <= 2.2;
-    const x = snapX ? 50 : Math.round(clamp(nx, 3, 97));
-    const y = snapY ? 50 : Math.round(clamp(ny, 3, 95));
+    const x = snapX ? 50 : Math.round(clamp(nx, 1, 99));
+    const y = snapY ? 50 : Math.round(clamp(ny, 1, 98));
 
     if (key === 'headline') {
-      editorState.textXPercent = clamp(x, 4, 96);
-      editorState.textYPercent = clamp(y, 4, 90);
+      editorState.textXPercent = clamp(x, 2, 98);
+      editorState.textYPercent = clamp(y, 1, 95);
     } else if (key === 'badge') {
-      editorState.badgeXPercent = clamp(x, 4, 96);
-      editorState.badgeYPercent = clamp(y, 2, 90);
+      editorState.badgeXPercent = clamp(x, 2, 98);
+      editorState.badgeYPercent = clamp(y, 1, 94);
     } else if (key === 'logo') {
       editorState.logoXPercent = x;
       editorState.logoYPercent = y;
@@ -378,13 +424,17 @@ export async function renderDesignerView(container, params = {}) {
     if (key.startsWith('img:')) {
       const im = findExtraImage(key.slice(4));
       return im
-        ? { size: Number(im.size ?? 260), rot: Number(im.rotation ?? 0) }
-        : { size: 260, rot: 0 };
+        ? { size: Number(im.size ?? 280), rot: Number(im.rotation ?? 0) }
+        : { size: 280, rot: 0 };
     }
     if (key.startsWith('shape:')) {
       const sh = findExtraShape(key.slice(6));
       return sh
-        ? { size: Number(sh.widthPercent ?? 42), hSize: Number(sh.heightPercent ?? 14), rot: Number(sh.rotation ?? 0) }
+        ? {
+            size: Number(sh.widthPercent ?? 42),
+            hSize: Number(sh.heightPercent ?? 14),
+            rot: Number(sh.rotation ?? 0),
+          }
         : { size: 42, hSize: 14, rot: 0 };
     }
     return { size: 100, rot: 0 };
@@ -392,32 +442,37 @@ export async function renderDesignerView(container, params = {}) {
 
   const setLayerScaleAndRot = (key, nextSize, nextRot, initialHSize = null, ratio = 1) => {
     const rot = normalizeDeg(nextRot);
-    const snappedRot = Math.abs(rot) <= 4 ? 0 : Math.abs(Math.abs(rot) - 90) <= 4 ? Math.sign(rot) * 90 : rot;
+    const snappedRot =
+      Math.abs(rot) <= 4
+        ? 0
+        : Math.abs(Math.abs(rot) - 90) <= 4
+        ? Math.sign(rot) * 90
+        : rot;
 
     if (key === 'headline') {
-      editorState.fontSize = Math.round(clamp(nextSize, 20, 120));
+      editorState.fontSize = Math.round(clamp(nextSize, 12, 220));
       editorState.headlineRotation = snappedRot;
       return `${editorState.fontSize}px • ${snappedRot}°`;
     }
     if (key === 'badge') {
-      editorState.badgeScale = Math.round(clamp(nextSize, 55, 165));
+      editorState.badgeScale = Math.round(clamp(nextSize, 45, 220));
       editorState.badgeRotation = snappedRot;
       return `${editorState.badgeScale}% • ${snappedRot}°`;
     }
     if (key === 'logo') {
-      editorState.logoSize = Math.round(clamp(nextSize, 44, 460));
+      editorState.logoSize = Math.round(clamp(nextSize, 36, 900));
       editorState.logoRotation = snappedRot;
       return `${editorState.logoSize}px • ${snappedRot}°`;
     }
     if (key === 'photo') {
-      editorState.photoScale = Math.round(clamp(nextSize, 60, 280));
+      editorState.photoScale = Math.round(clamp(nextSize, 25, 450));
       editorState.photoRotation = snappedRot;
       return `${editorState.photoScale}% • ${snappedRot}°`;
     }
     if (key.startsWith('extra:')) {
       const t = findExtraTitle(key.slice(6));
       if (t) {
-        t.fontSize = Math.round(clamp(nextSize, 16, 120));
+        t.fontSize = Math.round(clamp(nextSize, 12, 220));
         t.rotation = snappedRot;
         return `${t.fontSize}px • ${snappedRot}°`;
       }
@@ -425,7 +480,7 @@ export async function renderDesignerView(container, params = {}) {
     if (key.startsWith('img:')) {
       const im = findExtraImage(key.slice(4));
       if (im) {
-        im.size = Math.round(clamp(nextSize, 44, 820));
+        im.size = Math.round(clamp(nextSize, 32, 1400));
         im.rotation = snappedRot;
         return `${im.size}px • ${snappedRot}°`;
       }
@@ -433,9 +488,9 @@ export async function renderDesignerView(container, params = {}) {
     if (key.startsWith('shape:')) {
       const sh = findExtraShape(key.slice(6));
       if (sh) {
-        sh.widthPercent = Math.round(clamp(nextSize, 4, 100));
+        sh.widthPercent = Math.round(clamp(nextSize, 2, 120));
         if (initialHSize !== null) {
-          sh.heightPercent = Math.round(clamp(initialHSize * ratio, 2, 100));
+          sh.heightPercent = Math.round(clamp(initialHSize * ratio, 1, 120));
         }
         sh.rotation = snappedRot;
         return `${sh.widthPercent}% • ${snappedRot}°`;
@@ -445,7 +500,7 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 4. سجل التراجع والإعادة + ضبط حجم اللوحة تلقائياً + إعادة الرسم الحي
+  // 4. سجل التراجع والإعادة + ضبط حجم اللوحة + إعادة الرسم الحي
   // ===========================================================================
 
   const syncTopBarMeta = () => {
@@ -461,7 +516,7 @@ export async function renderDesignerView(container, params = {}) {
     }
   };
 
-  const pushHistoryNow = () => {
+  const pushHistoryNow = ({ skipDirty = false } = {}) => {
     if (historyDebounceTimer) {
       window.clearTimeout(historyDebounceTimer);
       historyDebounceTimer = null;
@@ -474,6 +529,7 @@ export async function renderDesignerView(container, params = {}) {
     historyStack.push(snap);
     if (historyStack.length > MAX_HISTORY_STEPS) historyStack.shift();
     historyIndex = historyStack.length - 1;
+    if (!skipDirty) markDirty();
     syncTopBarMeta();
   };
 
@@ -482,13 +538,14 @@ export async function renderDesignerView(container, params = {}) {
     historyDebounceTimer = window.setTimeout(() => {
       historyDebounceTimer = null;
       if (!disposed) pushHistoryNow();
-    }, 420);
+    }, 400);
   };
 
   const handleUndo = () => {
     if (historyIndex <= 0) return;
     historyIndex -= 1;
     editorState = cloneState(historyStack[historyIndex]);
+    markDirty();
     syncTopBarMeta();
     renderHudUI();
     renderPropTrayUI();
@@ -501,6 +558,7 @@ export async function renderDesignerView(container, params = {}) {
     if (historyIndex >= historyStack.length - 1) return;
     historyIndex += 1;
     editorState = cloneState(historyStack[historyIndex]);
+    markDirty();
     syncTopBarMeta();
     renderHudUI();
     renderPropTrayUI();
@@ -509,9 +567,6 @@ export async function renderDesignerView(container, params = {}) {
     scheduleCanvasRedraw();
   };
 
-  /**
-   * ضبط مقاس حاوية الـ Canvas بدقة ليأخذ أكبر مساحة ممكنة داخل الشاشة الثابتة بدون أي تمرير.
-   */
   const fitCanvasToStage = () => {
     const stage = container.querySelector('#px-stage');
     const frame = container.querySelector('#px-canvas-frame');
@@ -554,7 +609,7 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 5. شريط الحالة العائم فوق اللوحة (HUD) + التفاعل المباشر باللمس بإصبع وإصبعين
+  // 5. شريط HUD العائم + مؤشر المزامنة السحابية + التفاعل باللمس
   // ===========================================================================
 
   const renderHudUI = () => {
@@ -564,16 +619,46 @@ export async function renderDesignerView(container, params = {}) {
     const label = getLayerLabel(selectedLayer);
     const canEdit = isTextLikeLayer(selectedLayer);
     const canDup =
+      selectedLayer === 'headline' ||
       selectedLayer.startsWith('extra:') ||
       selectedLayer.startsWith('img:') ||
       selectedLayer.startsWith('shape:');
     const canRemove = Boolean(selectedLayer && selectedLayer !== 'photo');
 
+    const cloudCls =
+      cloudSyncStatus === 'synced'
+        ? 'is-synced'
+        : cloudSyncStatus === 'syncing'
+        ? 'is-syncing'
+        : cloudSyncStatus === 'dirty'
+        ? 'is-dirty'
+        : '';
+    const cloudLabel =
+      cloudSyncStatus === 'syncing'
+        ? 'مزامنة...'
+        : cloudSyncStatus === 'synced'
+        ? 'سحابي'
+        : cloudSyncStatus === 'dirty'
+        ? 'حفظ سحابي'
+        : 'سحابة';
+
     hudHost.innerHTML = `
-      <span class="px-hud-pill">
-        ${iconHtml(selectedLayer ? 'move' : 'mouse-pointer-click', 'hp-icon hp-icon-sm')}
-        <span>${escapeHtml(label)}</span>
-      </span>
+      <div class="px-hud-left">
+        <button
+          type="button"
+          class="px-cloud-pill ${cloudCls}"
+          data-px-hud="quick-cloud-save"
+          title="${escapeAttr(currentProjectName || 'حفظ التصميم سحابياً في Firestore و R2')}"
+        >
+          <span class="px-cloud-dot" aria-hidden="true"></span>
+          <span>${escapeHtml(cloudLabel)}</span>
+        </button>
+
+        <span class="px-hud-pill">
+          ${iconHtml(selectedLayer ? 'move' : 'mouse-pointer-click', 'hp-icon hp-icon-sm')}
+          <span>${escapeHtml(label)}</span>
+        </span>
+      </div>
 
       <div class="px-hud-quick">
         ${
@@ -632,13 +717,12 @@ export async function renderDesignerView(container, params = {}) {
     scheduleCanvasRedraw();
   };
 
-  // التعرّف الدقيق على العنصر الملموس عبر مناطق HitBoxes الحقيقية
   const hitTestPointPct = (nx, ny) => {
     for (let i = latestHitBoxes.length - 1; i >= 0; i -= 1) {
       const box = latestHitBoxes[i];
       if (isLayerLocked(box.key)) continue;
 
-      const pad = 2.4;
+      const pad = 2.6;
       let px = nx;
       let py = ny;
       if (box.rotation) {
@@ -708,6 +792,11 @@ export async function renderDesignerView(container, params = {}) {
       const rect = frame.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
 
+      const hasEffectivePhoto = Boolean(
+        (photoSrc || getSelectedTemplate().photo?.defaultImageUrl) &&
+          editorState.photoFrame !== 'none'
+      );
+
       if (pointers.size === 1) {
         const nx = clamp(((ev.clientX - rect.left) / rect.width) * 100, 0, 100);
         const ny = clamp(((ev.clientY - rect.top) / rect.height) * 100, 0, 100);
@@ -715,13 +804,10 @@ export async function renderDesignerView(container, params = {}) {
 
         let targetKey = hitKey;
         if (!targetKey) {
-          if (photoSrc && editorState.photoFrame !== 'none' && !editorState.photoLocked) {
+          if (hasEffectivePhoto && !editorState.photoLocked) {
             targetKey = 'photo';
           } else {
-            // نقرة في الفراغ تلغي إطار التحديد لرؤية التصميم نقياً
-            if (selectedLayer) {
-              selectLayerAndSync('');
-            }
+            if (selectedLayer) selectLayerAndSync('');
             session = null;
             return;
           }
@@ -744,7 +830,7 @@ export async function renderDesignerView(container, params = {}) {
         };
         frame.classList.add('is-dragging');
       } else if (pointers.size === 2) {
-        const keyForPinch = selectedLayer || (photoSrc ? 'photo' : '');
+        const keyForPinch = selectedLayer || (hasEffectivePhoto ? 'photo' : '');
         if (!keyForPinch || isLayerLocked(keyForPinch)) return;
         const m = getPinchMetrics();
         const cur = getLayerScaleAndRot(keyForPinch);
@@ -816,7 +902,6 @@ export async function renderDesignerView(container, params = {}) {
             pushHistoryNow();
             if (activeTool) renderPropTrayUI();
           } else if (session.mode === 'drag' && isTextLikeLayer(session.key)) {
-            // كشف النقر المزدوج لتعديل النص مباشرة (أسلوب PixelLab الأصيل)
             const now = Date.now();
             if (lastTapKey === session.key && now - lastTapTime < 340) {
               lastTapTime = 0;
@@ -846,16 +931,19 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 6. شريط الفئات الخمس السفلية + شريط الأدوات الأفقي (يمين ويسار)
+  // 6. شريط الفئات الخمس السفلية + شريط الأدوات الأفقي الموسّع
   // ===========================================================================
 
   const getToolsForActiveCategory = () => {
     if (activeCat === 'templates') {
       return [
         { id: 'tpl-list', label: 'القوالب', icon: 'layout-template', accent: true },
+        ...(canManageCloudTemplates
+          ? [{ id: 'act-save-tpl', label: 'اعتماد قالب', icon: 'cloud-upload', accent: true, action: true }]
+          : []),
         { id: 'tpl-size', label: 'المقاس', icon: 'maximize-2' },
-        { id: 'act-pull-news', label: 'سحب خبر', icon: 'newspaper', action: true },
         { id: 'act-projects', label: 'مشاريعي', icon: 'folder-open', action: true },
+        { id: 'act-pull-news', label: 'سحب خبر', icon: 'newspaper', action: true },
         { id: 'act-json', label: 'قوالب JSON', icon: 'code-2', action: true },
         { id: 'act-pin-tpl', label: 'تثبيت قالب', icon: 'pin', action: true },
         { id: 'act-reset-tpl', label: 'إعادة ضبط', icon: 'rotate-ccw', action: true },
@@ -868,7 +956,9 @@ export async function renderDesignerView(container, params = {}) {
         { id: 'act-edit-text', label: 'تعديل النص', icon: 'pen-line', action: true },
         { id: 'txt-size', label: 'الحجم', icon: 'a-large-small' },
         { id: 'txt-font', label: 'الخط', icon: 'type' },
+        { id: 'txt-style', label: 'نمط الخط', icon: 'bold' },
         { id: 'txt-color', label: 'اللون', icon: 'palette' },
+        { id: 'txt-curve', label: 'تقويس', icon: 'spline' },
         { id: 'txt-bg', label: 'خلفية نص', icon: 'highlighter' },
         { id: 'txt-stroke', label: 'حدود', icon: 'square-dashed' },
         { id: 'txt-shadow', label: 'الظل', icon: 'sun' },
@@ -901,17 +991,22 @@ export async function renderDesignerView(container, params = {}) {
 
     if (activeCat === 'bg') {
       return [
-        { id: 'act-transparent', label: 'خلفية شفافة', icon: 'grid', accent: editorState.bgTransparent, action: true },
+        { id: 'act-pick-photo', label: 'صورة خلفية', icon: 'image', accent: true, action: true },
+        {
+          id: 'act-transparent',
+          label: 'خلفية شفافة',
+          icon: 'grid',
+          accent: editorState.bgTransparent,
+          action: true,
+        },
         { id: 'bg-color', label: 'ألوان وتدرّج', icon: 'palette' },
         { id: 'tpl-size', label: 'أبعاد الصورة', icon: 'maximize-2' },
-        { id: 'act-pick-photo', label: 'صورة خلفية', icon: 'image', action: true },
         { id: 'bg-frame', label: 'إطار الصورة', icon: 'layout-panel-top' },
         { id: 'bg-overlay', label: 'تعتيم النص', icon: 'contrast' },
         { id: 'bg-brand', label: 'شريط الهوية', icon: 'award' },
       ];
     }
 
-    // fx (الفلاتر ومعالجة الصورة)
     return [
       { id: 'fx-presets', label: 'فلاتر جاهزة', icon: 'wand-2', accent: true },
       { id: 'fx-light', label: 'إضاءة وتباين', icon: 'sun-medium' },
@@ -956,7 +1051,7 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 7. درج الخصائص المدمج مباشرة أسفل الصورة (دون حجبها أبداً)
+  // 7. درج الخصائص المدمج مباشرة أسفل الصورة (PixelLab Pro Controls)
   // ===========================================================================
 
   const buildTrayHeader = (title, icon, extraBtns = '') => `
@@ -999,30 +1094,54 @@ export async function renderDesignerView(container, params = {}) {
 
     let html = '';
 
-    // 1) القوالب الجاهزة
+    // 1) القوالب السحابية والمدمجة (تُظهر صورة المعاينة الحقيقية إن وُجدت)
     if (activeTool === 'tpl-list') {
       const results = templateSearchIndex.search(templateQuery);
+      const curTpl = getSelectedTemplate();
+      const extraHead = `
+        <input type="search" id="px-tpl-search" class="px-input" style="width:126px;height:26px;padding:2px 8px;font-size:0.74rem;border-radius:8px;" value="${escapeAttr(
+          templateQuery
+        )}" placeholder="بحث ذكي...">
+        ${
+          canManageCloudTemplates && curTpl.source === 'custom'
+            ? `<button type="button" class="px-prop-mini-btn" style="color:var(--hp-danger);" data-px-del-cloud-tpl title="حذف القالب السحابي">${iconHtml(
+                'trash-2',
+                'hp-icon hp-icon-sm'
+              )}</button>`
+            : ''
+        }
+      `;
       html = `
-        ${buildTrayHeader(
-          'اختر قالباً جاهزاً',
-          'layout-template',
-          `<input type="search" id="px-tpl-search" class="px-input" style="width:138px;height:26px;padding:2px 8px;font-size:0.74rem;border-radius:8px;" value="${escapeAttr(
-            templateQuery
-          )}" placeholder="بحث ذكي...">`
-        )}
+        ${buildTrayHeader('القوالب المعتمدة', 'layout-template', extraHead)}
         <div class="px-h-rail">
           ${results
             .map((tpl) => {
               const sel = !jsonPreviewTemplate && tpl.id === selectedTemplateId;
               const gA = tpl.thumbGradient?.[0] || '#d91b3e';
               const gB = tpl.thumbGradient?.[1] || '#7a0920';
+              const previewImg = tpl.thumbImageUrl || tpl.photo?.defaultImageUrl || '';
               return `
                 <button type="button" class="px-tpl-mini ${
                   sel ? 'is-selected' : ''
                 }" data-px-select-tpl="${escapeAttr(tpl.id)}">
                   <span class="px-tpl-mini-box" style="background:linear-gradient(140deg,${escapeAttr(
                     gA
-                  )},${escapeAttr(gB)});">${escapeHtml(tpl.category || 'قالب')}</span>
+                  )},${escapeAttr(gB)});">
+                    ${
+                      previewImg
+                        ? `<img src="${escapeAttr(previewImg)}" alt="" loading="lazy">`
+                        : ''
+                    }
+                    ${
+                      tpl.source === 'custom'
+                        ? `<span class="px-tpl-cloud-dot" title="قالب سحابي للفريق">${iconHtml(
+                            'cloud',
+                            'hp-icon hp-icon-sm'
+                          )}</span>`
+                        : ''
+                    }
+                    <span class="px-tpl-mini-label">${escapeHtml(tpl.category || 'قالب')}</span>
+                  </span>
                   <span class="px-tpl-mini-name">${escapeHtml(tpl.name)}</span>
                 </button>
               `;
@@ -1032,7 +1151,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 2) أبعاد ومقاسات التصميم
+    // 2) أبعاد التصميم القياسية + أبعاد مخصّصة حرة (320 إلى 3000)
     else if (activeTool === 'tpl-size') {
       html = `
         ${buildTrayHeader(`أبعاد التصميم (${st.canvasWidth}×${st.canvasHeight})`, 'maximize-2')}
@@ -1044,10 +1163,17 @@ export async function renderDesignerView(container, params = {}) {
             }" data-px-size="${sz.width}x${sz.height}">${escapeHtml(sz.label)}</button>`;
           }).join('')}
         </div>
+        <div class="px-dim-row">
+          <span class="px-slider-lbl">مقاس حر</span>
+          <input type="number" id="px-custom-w" class="px-dim-input" min="320" max="3000" value="${st.canvasWidth}">
+          <span class="px-dim-x">×</span>
+          <input type="number" id="px-custom-h" class="px-dim-input" min="320" max="3000" value="${st.canvasHeight}">
+          <button type="button" class="px-chip is-active" style="height:30px;" data-px-apply-custom-size>تطبيق</button>
+        </div>
       `;
     }
 
-    // 3) حجم النص أو الشارة
+    // 3) حجم النص أو الشارة (بحدود موسّعة حتى 220px)
     else if (activeTool === 'txt-size') {
       const isBadge = selectedLayer === 'badge';
       const val = isBadge
@@ -1055,16 +1181,16 @@ export async function renderDesignerView(container, params = {}) {
         : activeExtraTitle
         ? activeExtraTitle.fontSize
         : st.fontSize;
-      const min = isBadge ? 55 : 16;
-      const max = isBadge ? 165 : 120;
+      const min = isBadge ? 45 : 12;
+      const max = isBadge ? 220 : 220;
       const suffix = isBadge ? '%' : 'px';
 
       html = `
         ${buildTrayHeader(`حجم ${getLayerLabel()}`, 'a-large-small')}
         <div class="px-slider-row">
-          <button type="button" class="px-step-btn" data-px-step="size:-2">-</button>
+          <button type="button" class="px-step-btn" data-px-step="size:-3">-</button>
           <input type="range" class="px-slider" data-px-slider="active-size" min="${min}" max="${max}" value="${val}">
-          <button type="button" class="px-step-btn" data-px-step="size:2">+</button>
+          <button type="button" class="px-step-btn" data-px-step="size:3">+</button>
           <span class="px-slider-val" data-px-val="active-size">${val}${suffix}</span>
         </div>
       `;
@@ -1092,7 +1218,55 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 5) لون النص أو الشارة
+    // 5) نمط الخط وتباعد الحروف (سميك / عادي / مائل / تسطير / تباعد)
+    else if (activeTool === 'txt-style') {
+      const w = activeExtraTitle ? activeExtraTitle.fontWeight : st.headlineWeight || '800';
+      const it = activeExtraTitle ? activeExtraTitle.italic : Boolean(st.headlineItalic);
+      const ul = activeExtraTitle ? activeExtraTitle.underline : Boolean(st.headlineUnderline);
+      const ls = activeExtraTitle ? activeExtraTitle.letterSpacing || 0 : st.headlineLetterSpacing || 0;
+
+      html = `
+        ${buildTrayHeader('نمط الخط وتباعد الحروف', 'bold')}
+        <div class="px-h-rail">
+          <button type="button" class="px-chip ${w === '400' ? 'is-active' : ''}" data-px-txt-style="w:400">عادي</button>
+          <button type="button" class="px-chip ${w === '700' ? 'is-active' : ''}" data-px-txt-style="w:700">سميك</button>
+          <button type="button" class="px-chip ${w === '800' ? 'is-active' : ''}" data-px-txt-style="w:800">عريض</button>
+          <button type="button" class="px-chip ${it ? 'is-active' : ''}" data-px-txt-style="italic">${iconHtml(
+        'italic',
+        'hp-icon hp-icon-sm'
+      )}<span>مائل</span></button>
+          <button type="button" class="px-chip ${ul ? 'is-active' : ''}" data-px-txt-style="underline">${iconHtml(
+        'underline',
+        'hp-icon hp-icon-sm'
+      )}<span>تسطير</span></button>
+        </div>
+        <div class="px-slider-row">
+          <span class="px-slider-lbl">تباعد</span>
+          <input type="range" class="px-slider" data-px-slider="txt-ls" min="-4" max="24" value="${ls}">
+          <span class="px-slider-val" data-px-val="txt-ls">${ls}px</span>
+        </div>
+      `;
+    }
+
+    // 6) تقويس النص العربي المتصل (Curve / Arch)
+    else if (activeTool === 'txt-curve') {
+      const curveVal = activeExtraTitle ? activeExtraTitle.curve || 0 : st.headlineCurve || 0;
+      html = `
+        ${buildTrayHeader(
+          'تقويس النص العربي',
+          'spline',
+          `<button type="button" class="px-prop-mini-btn" data-px-reset-curve>مستقيم (0)</button>`
+        )}
+        <div class="px-slider-row">
+          <button type="button" class="px-step-btn" data-px-step="curve:-8">-</button>
+          <input type="range" class="px-slider" data-px-slider="txt-curve" min="-100" max="100" value="${curveVal}">
+          <button type="button" class="px-step-btn" data-px-step="curve:8">+</button>
+          <span class="px-slider-val" data-px-val="txt-curve">${curveVal}°</span>
+        </div>
+      `;
+    }
+
+    // 7) لون النص أو الشارة
     else if (activeTool === 'txt-color') {
       const curColor =
         selectedLayer === 'badge'
@@ -1117,7 +1291,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 6) خلفية خلف النص (كبسولة ملونة)
+    // 8) خلفية خلف النص
     else if (activeTool === 'txt-bg') {
       const curBg = activeExtraTitle ? activeExtraTitle.bgColor : st.headlineBgColor;
       html = `
@@ -1143,7 +1317,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 7) حدود النص (Stroke)
+    // 9) حدود النص (Stroke حتى 16)
     else if (activeTool === 'txt-stroke') {
       const sw = activeExtraTitle ? activeExtraTitle.strokeWidth : st.headlineStroke;
       const sc = activeExtraTitle ? activeExtraTitle.strokeColor : st.headlineStrokeColor;
@@ -1151,11 +1325,11 @@ export async function renderDesignerView(container, params = {}) {
         ${buildTrayHeader('حدود الحروف (Stroke)', 'square-dashed')}
         <div class="px-slider-row">
           <span class="px-slider-lbl">السماكة</span>
-          <input type="range" class="px-slider" data-px-slider="txt-stroke" min="0" max="10" step="0.5" value="${sw}">
+          <input type="range" class="px-slider" data-px-slider="txt-stroke" min="0" max="16" step="0.5" value="${sw}">
           <span class="px-slider-val" data-px-val="txt-stroke">${sw}</span>
         </div>
         <div class="px-h-rail">
-          ${COLOR_SWATCHES.slice(0, 6)
+          ${COLOR_SWATCHES.slice(0, 7)
             .map(
               (hex) =>
                 `<button type="button" class="px-swatch ${
@@ -1167,7 +1341,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 8) الظل (Text / Element Shadow)
+    // 10) الظل والتجسيم (نعومة + إزاحة X/Y للنصوص)
     else if (activeTool === 'txt-shadow' || activeTool === 'el-shadow') {
       const blurVal = activeExtraTitle
         ? activeExtraTitle.shadowBlur
@@ -1176,18 +1350,35 @@ export async function renderDesignerView(container, params = {}) {
         : selectedLayer === 'logo'
         ? st.logoShadowBlur
         : st.headlineShadowBlur;
+      const offX = activeExtraTitle
+        ? activeExtraTitle.shadowOffsetX || 0
+        : st.headlineShadowOffsetX || 0;
+      const offY = activeExtraTitle
+        ? activeExtraTitle.shadowOffsetY ?? 4
+        : st.headlineShadowOffsetY ?? 4;
 
       html = `
         ${buildTrayHeader('الظل والتجسيم', 'sun')}
         <div class="px-slider-row">
-          <span class="px-slider-lbl">نعومة الظل</span>
-          <input type="range" class="px-slider" data-px-slider="active-shadow" min="0" max="36" value="${blurVal}">
+          <span class="px-slider-lbl">النعومة</span>
+          <input type="range" class="px-slider" data-px-slider="active-shadow" min="0" max="48" value="${blurVal}">
           <span class="px-slider-val" data-px-val="active-shadow">${blurVal}</span>
         </div>
+        ${
+          activeTool === 'txt-shadow'
+            ? `
+              <div class="px-slider-row">
+                <span class="px-slider-lbl">إزاحة X/Y</span>
+                <input type="range" class="px-slider" data-px-slider="shadow-x" min="-28" max="28" value="${offX}" title="إزاحة أفقية">
+                <input type="range" class="px-slider" data-px-slider="shadow-y" min="-28" max="28" value="${offY}" title="إزاحة عمودية">
+              </div>
+            `
+            : ''
+        }
       `;
     }
 
-    // 9) المحاذاة وتباعد الأسطر
+    // 11) المحاذاة وتباعد الأسطر
     else if (activeTool === 'txt-align') {
       const curAlign = activeExtraTitle ? activeExtraTitle.align : st.textAlign;
       const lh = activeExtraTitle ? activeExtraTitle.lineHeight : st.headlineLineHeight;
@@ -1213,13 +1404,13 @@ export async function renderDesignerView(container, params = {}) {
         </div>
         <div class="px-slider-row">
           <span class="px-slider-lbl">الأسطر</span>
-          <input type="range" class="px-slider" data-px-slider="txt-lh" min="1.05" max="1.95" step="0.05" value="${lh}">
+          <input type="range" class="px-slider" data-px-slider="txt-lh" min="0.9" max="2.2" step="0.05" value="${lh}">
           <span class="px-slider-val" data-px-val="txt-lh">${lh}</span>
         </div>
       `;
     }
 
-    // 10) التدوير (والقلب للعناصر)
+    // 12) التدوير والقلب
     else if (activeTool === 'txt-rotate' || activeTool === 'el-rotate') {
       const cur = getLayerScaleAndRot(selectedLayer || 'headline');
       html = `
@@ -1257,25 +1448,25 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 11) التحريك الدقيق والتوسيط النسبي (PixelLab Position & Relative Position)
+    // 13) التحريك الدقيق والتوسيط
     else if (activeTool === 'pos-nudge') {
       html = `
         ${buildTrayHeader(`تحريك وتوسيط: ${getLayerLabel()}`, 'move')}
         <div class="px-nudge-row">
           <div class="px-nudge-pad">
-            <button type="button" class="px-step-btn" data-px-nudge="0:-2" aria-label="أعلى">${iconHtml(
+            <button type="button" class="px-step-btn" data-px-nudge="0:-1" aria-label="أعلى">${iconHtml(
               'arrow-up',
               'hp-icon hp-icon-sm'
             )}</button>
-            <button type="button" class="px-step-btn" data-px-nudge="0:2" aria-label="أسفل">${iconHtml(
+            <button type="button" class="px-step-btn" data-px-nudge="0:1" aria-label="أسفل">${iconHtml(
               'arrow-down',
               'hp-icon hp-icon-sm'
             )}</button>
-            <button type="button" class="px-step-btn" data-px-nudge="2:0" aria-label="يمين">${iconHtml(
+            <button type="button" class="px-step-btn" data-px-nudge="1:0" aria-label="يمين">${iconHtml(
               'arrow-right',
               'hp-icon hp-icon-sm'
             )}</button>
-            <button type="button" class="px-step-btn" data-px-nudge="-2:0" aria-label="يسار">${iconHtml(
+            <button type="button" class="px-step-btn" data-px-nudge="-1:0" aria-label="يسار">${iconHtml(
               'arrow-left',
               'hp-icon hp-icon-sm'
             )}</button>
@@ -1289,7 +1480,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 12) شفافية الطبقة النشطة
+    // 14) شفافية الطبقة
     else if (activeTool === 'layer-opacity') {
       let op = 100;
       if (selectedLayer === 'headline') op = st.headlineOpacity ?? 100;
@@ -1303,13 +1494,13 @@ export async function renderDesignerView(container, params = {}) {
         ${buildTrayHeader(`شفافية ${getLayerLabel()}`, 'droplet')}
         <div class="px-slider-row">
           <span class="px-slider-lbl">الوضوح</span>
-          <input type="range" class="px-slider" data-px-slider="active-opacity" min="10" max="100" value="${op}">
+          <input type="range" class="px-slider" data-px-slider="active-opacity" min="5" max="100" value="${op}">
           <span class="px-slider-val" data-px-val="active-opacity">${op}%</span>
         </div>
       `;
     }
 
-    // 13) تخصيص شارة عاجل
+    // 15) شارة عاجل
     else if (activeTool === 'badge-ctrl') {
       html = `
         ${buildTrayHeader(
@@ -1336,65 +1527,68 @@ export async function renderDesignerView(container, params = {}) {
         </div>
         <div class="px-slider-row">
           <span class="px-slider-lbl">الحجم</span>
-          <input type="range" class="px-slider" data-px-slider="badgeScale" min="55" max="165" value="${st.badgeScale}">
+          <input type="range" class="px-slider" data-px-slider="badgeScale" min="45" max="220" value="${st.badgeScale}">
           <span class="px-slider-val" data-px-val="badgeScale">${st.badgeScale}%</span>
         </div>
       `;
     }
 
-    // 14) إضافة أشكال هندسية (PixelLab Shapes)
+    // 16) الأشكال الهندسية الموسّعة (مستطيل، كبسولة، دائرة، خط، مثلث، نجمة، سهم)
     else if (activeTool === 'el-shapes') {
       html = `
         ${buildTrayHeader('إضافة شكل هندسي للوحة', 'shapes')}
         <div class="px-h-rail">
-          <button type="button" class="px-chip is-active" data-px-add-shape="rect">مربع / مستطيل</button>
-          <button type="button" class="px-chip" data-px-add-shape="pill">كبسولة شريطية</button>
+          <button type="button" class="px-chip is-active" data-px-add-shape="rect">مستطيل</button>
+          <button type="button" class="px-chip" data-px-add-shape="pill">كبسولة</button>
           <button type="button" class="px-chip" data-px-add-shape="circle">دائرة</button>
           <button type="button" class="px-chip" data-px-add-shape="line">خط فاصل</button>
+          <button type="button" class="px-chip" data-px-add-shape="triangle">مثلث</button>
+          <button type="button" class="px-chip" data-px-add-shape="star">نجمة</button>
+          <button type="button" class="px-chip" data-px-add-shape="arrow">سهم</button>
         </div>
       `;
     }
 
-    // 15) حجم العنصر (الشعار / الصورة المفرغة / الشكل)
+    // 17) حجم العنصر (بحدود موسّعة حتى 1400px للصورة و 900px للشعار)
     else if (activeTool === 'el-size') {
       if (activeExtraShape) {
         html = `
           ${buildTrayHeader('أبعاد الشكل الهندسي', 'scaling')}
           <div class="px-slider-row">
             <span class="px-slider-lbl">العرض</span>
-            <input type="range" class="px-slider" data-px-slider="shape-w" min="4" max="100" value="${activeExtraShape.widthPercent}">
+            <input type="range" class="px-slider" data-px-slider="shape-w" min="2" max="120" value="${activeExtraShape.widthPercent}">
             <span class="px-slider-val" data-px-val="shape-w">${activeExtraShape.widthPercent}%</span>
           </div>
           <div class="px-slider-row">
             <span class="px-slider-lbl">الارتفاع</span>
-            <input type="range" class="px-slider" data-px-slider="shape-h" min="1" max="100" value="${activeExtraShape.heightPercent}">
+            <input type="range" class="px-slider" data-px-slider="shape-h" min="1" max="120" value="${activeExtraShape.heightPercent}">
             <span class="px-slider-val" data-px-val="shape-h">${activeExtraShape.heightPercent}%</span>
           </div>
         `;
       } else {
         const isImg = Boolean(activeExtraImg);
         const val = isImg ? activeExtraImg.size : st.logoSize;
-        const max = isImg ? 820 : 460;
+        const max = isImg ? 1400 : 900;
         html = `
           ${buildTrayHeader(`حجم ${isImg ? activeExtraImg.label : 'شعار الموقع'}`, 'scaling')}
           <div class="px-slider-row">
-            <button type="button" class="px-step-btn" data-px-step="size:-10">-</button>
-            <input type="range" class="px-slider" data-px-slider="el-size" min="44" max="${max}" value="${val}">
-            <button type="button" class="px-step-btn" data-px-step="size:10">+</button>
+            <button type="button" class="px-step-btn" data-px-step="size:-14">-</button>
+            <input type="range" class="px-slider" data-px-slider="el-size" min="32" max="${max}" value="${val}">
+            <button type="button" class="px-step-btn" data-px-step="size:14">+</button>
             <span class="px-slider-val" data-px-val="el-size">${val}px</span>
           </div>
         `;
       }
     }
 
-    // 16) إطار العنصر أو جعله مفرغاً PNG شفافاً
+    // 18) إطار العنصر أو مفرغ شفاف
     else if (activeTool === 'el-style') {
       if (activeExtraShape) {
         html = `
           ${buildTrayHeader('استدارة زوايا الشكل', 'frame')}
           <div class="px-slider-row">
             <span class="px-slider-lbl">الزوايا</span>
-            <input type="range" class="px-slider" data-px-slider="shape-rad" min="0" max="120" value="${activeExtraShape.radius}">
+            <input type="range" class="px-slider" data-px-slider="shape-rad" min="0" max="160" value="${activeExtraShape.radius}">
             <span class="px-slider-val" data-px-val="shape-rad">${activeExtraShape.radius}</span>
           </div>
         `;
@@ -1417,7 +1611,7 @@ export async function renderDesignerView(container, params = {}) {
       }
     }
 
-    // 17) لون وحدود الشكل أو الصورة
+    // 19) لون وحدود العنصر
     else if (activeTool === 'el-color') {
       const curColor = activeExtraShape
         ? activeExtraShape.fillColor
@@ -1444,13 +1638,13 @@ export async function renderDesignerView(container, params = {}) {
         </div>
         <div class="px-slider-row">
           <span class="px-slider-lbl">الإطار</span>
-          <input type="range" class="px-slider" data-px-slider="el-border" min="0" max="16" value="${bw}">
+          <input type="range" class="px-slider" data-px-slider="el-border" min="0" max="24" value="${bw}">
           <span class="px-slider-val" data-px-val="el-border">${bw}px</span>
         </div>
       `;
     }
 
-    // 18) ألوان وتدرّج الخلفية
+    // 20) ألوان وتدرّج الخلفية
     else if (activeTool === 'bg-color') {
       html = `
         ${buildTrayHeader('ألوان وتدرّج الخلفية', 'palette')}
@@ -1473,7 +1667,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 19) إطار الصورة الخلفية
+    // 21) إطار الصورة الخلفية
     else if (activeTool === 'bg-frame') {
       html = `
         ${buildTrayHeader('شكل إطار الصورة الخلفية', 'layout-panel-top')}
@@ -1496,7 +1690,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 20) تعتيم الخلفية لوضوح النصوص
+    // 22) تعتيم النص
     else if (activeTool === 'bg-overlay') {
       html = `
         ${buildTrayHeader('طبقة التعتيم لوضوح النصوص', 'contrast')}
@@ -1523,7 +1717,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 21) شريط الهوية السفلي
+    // 23) شريط الهوية السفلي
     else if (activeTool === 'bg-brand') {
       html = `
         ${buildTrayHeader(
@@ -1550,7 +1744,7 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 22) فلاتر الصور الجاهزة
+    // 24) فلاتر الصور السريعة
     else if (activeTool === 'fx-presets') {
       html = `
         ${buildTrayHeader('فلاتر الصور السريعة', 'wand-2')}
@@ -1565,30 +1759,30 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 23) إضاءة وتباين الصورة
+    // 25) الإضاءة والتباين
     else if (activeTool === 'fx-light') {
       html = `
         ${buildTrayHeader('الإضاءة والتباين', 'sun-medium')}
         <div class="px-slider-row">
           <span class="px-slider-lbl">الإضاءة</span>
-          <input type="range" class="px-slider" data-px-slider="photoBrightness" min="40" max="175" value="${st.photoBrightness}">
+          <input type="range" class="px-slider" data-px-slider="photoBrightness" min="25" max="220" value="${st.photoBrightness}">
           <span class="px-slider-val" data-px-val="photoBrightness">${st.photoBrightness}%</span>
         </div>
         <div class="px-slider-row">
           <span class="px-slider-lbl">التباين</span>
-          <input type="range" class="px-slider" data-px-slider="photoContrast" min="50" max="185" value="${st.photoContrast}">
+          <input type="range" class="px-slider" data-px-slider="photoContrast" min="30" max="220" value="${st.photoContrast}">
           <span class="px-slider-val" data-px-val="photoContrast">${st.photoContrast}%</span>
         </div>
       `;
     }
 
-    // 24) التشبّع والأبيض والأسود والدفء
+    // 26) التشبّع والأبيض والأسود
     else if (activeTool === 'fx-color') {
       html = `
-        ${buildTrayHeader('تشبّع الألوان والدفء', 'droplets')}
+        ${buildTrayHeader('تشبّع الألوان والأبيض والأسود', 'droplets')}
         <div class="px-slider-row">
           <span class="px-slider-lbl">التشبّع</span>
-          <input type="range" class="px-slider" data-px-slider="photoSaturation" min="0" max="200" value="${st.photoSaturation}">
+          <input type="range" class="px-slider" data-px-slider="photoSaturation" min="0" max="250" value="${st.photoSaturation}">
           <span class="px-slider-val" data-px-val="photoSaturation">${st.photoSaturation}%</span>
         </div>
         <div class="px-slider-row">
@@ -1599,30 +1793,30 @@ export async function renderDesignerView(container, params = {}) {
       `;
     }
 
-    // 25) التعتيم الجانبي والضبابية
+    // 27) الحواف الداكنة والضبابية
     else if (activeTool === 'fx-vignette') {
       html = `
         ${buildTrayHeader('الحواف الداكنة والضبابية', 'aperture')}
         <div class="px-slider-row">
           <span class="px-slider-lbl">الحواف</span>
-          <input type="range" class="px-slider" data-px-slider="photoVignette" min="0" max="85" value="${st.photoVignette}">
+          <input type="range" class="px-slider" data-px-slider="photoVignette" min="0" max="90" value="${st.photoVignette}">
           <span class="px-slider-val" data-px-val="photoVignette">${st.photoVignette}%</span>
         </div>
         <div class="px-slider-row">
           <span class="px-slider-lbl">ضبابية</span>
-          <input type="range" class="px-slider" data-px-slider="photoBlur" min="0" max="14" step="0.5" value="${st.photoBlur}">
+          <input type="range" class="px-slider" data-px-slider="photoBlur" min="0" max="22" step="0.5" value="${st.photoBlur}">
           <span class="px-slider-val" data-px-val="photoBlur">${st.photoBlur}px</span>
         </div>
       `;
     }
 
-    // 26) زوم وتدوير وقلب الصورة الخلفية
+    // 28) زوم الصورة وتدويرها وقلبها (بحدود موسّعة 25%–450%)
     else if (activeTool === 'fx-photo-pos') {
       html = `
         ${buildTrayHeader('تكبير وتدوير وقلب الصورة', 'crop')}
         <div class="px-slider-row">
           <span class="px-slider-lbl">التكبير</span>
-          <input type="range" class="px-slider" data-px-slider="photoScale" min="60" max="260" value="${st.photoScale}">
+          <input type="range" class="px-slider" data-px-slider="photoScale" min="25" max="450" value="${st.photoScale}">
           <span class="px-slider-val" data-px-val="photoScale">${st.photoScale}%</span>
         </div>
         <div class="px-h-rail">
@@ -1650,8 +1844,35 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 8. درج الطبقات الجانبي الزجاجي (PixelLab Layers Manager)
+  // 8. درج الطبقات الجانبي الزجاجي (مع ترتيب للأعلى/الأسفل وإخفاء وقفل)
   // ===========================================================================
+
+  const reorderLayerInArray = (key, direction) => {
+    let arr = null;
+    let id = '';
+    if (key.startsWith('extra:')) {
+      arr = editorState.extraTitles;
+      id = key.slice(6);
+    } else if (key.startsWith('img:')) {
+      arr = editorState.extraImages;
+      id = key.slice(4);
+    } else if (key.startsWith('shape:')) {
+      arr = editorState.extraShapes;
+      id = key.slice(6);
+    }
+    if (!Array.isArray(arr) || arr.length < 2) return;
+
+    const idx = arr.findIndex((item) => item.id === id);
+    if (idx < 0) return;
+    const targetIdx = direction === 'up' ? idx + 1 : idx - 1;
+    if (targetIdx < 0 || targetIdx >= arr.length) return;
+
+    const [moved] = arr.splice(idx, 1);
+    arr.splice(targetIdx, 0, moved);
+    pushHistoryNow();
+    renderLayersDrawerUI();
+    scheduleCanvasRedraw();
+  };
 
   const renderLayersDrawerUI = () => {
     const backdrop = container.querySelector('[data-px-layers-backdrop]');
@@ -1662,7 +1883,6 @@ export async function renderDesignerView(container, params = {}) {
 
     const rows = [];
 
-    // الترتيب من الطبقة الأعلى بصرياً إلى الأسفل
     if (editorState.showLogo || editorState.logoSrc) {
       rows.push({
         key: 'logo',
@@ -1672,30 +1892,34 @@ export async function renderDesignerView(container, params = {}) {
         visible: Boolean(editorState.showLogo),
         locked: Boolean(editorState.logoLocked),
         deletable: false,
+        reorderable: false,
       });
     }
 
-    for (let i = (editorState.extraTitles || []).length - 1; i >= 0; i -= 1) {
-      const t = editorState.extraTitles[i];
+    const titlesArr = editorState.extraTitles || [];
+    for (let i = titlesArr.length - 1; i >= 0; i -= 1) {
+      const t = titlesArr[i];
       rows.push({
         key: `extra:${t.id}`,
-        name: String(t.text || '').trim().slice(0, 26) || `نص إضافي ${i + 1}`,
+        name: String(t.text || '').trim().slice(0, 24) || `نص إضافي ${i + 1}`,
         sub: `نص • ${t.fontSize}px`,
         icon: 'type',
         visible: t.visible !== false,
         locked: Boolean(t.locked),
         deletable: true,
+        reorderable: titlesArr.length > 1,
       });
     }
 
     rows.push({
       key: 'headline',
-      name: String(editorState.headlineText || '').trim().slice(0, 26) || 'العنوان الرئيسي',
+      name: String(editorState.headlineText || '').trim().slice(0, 24) || 'العنوان الرئيسي',
       sub: `العنوان الأساسي • ${editorState.fontSize}px`,
       icon: 'heading',
       visible: editorState.showHeadline !== false,
       locked: Boolean(editorState.headlineLocked),
       deletable: false,
+      reorderable: false,
     });
 
     if (String(editorState.badgeText || '').trim()) {
@@ -1707,11 +1931,13 @@ export async function renderDesignerView(container, params = {}) {
         visible: editorState.showBadge !== false,
         locked: Boolean(editorState.badgeLocked),
         deletable: false,
+        reorderable: false,
       });
     }
 
-    for (let i = (editorState.extraImages || []).length - 1; i >= 0; i -= 1) {
-      const im = editorState.extraImages[i];
+    const imgsArr = editorState.extraImages || [];
+    for (let i = imgsArr.length - 1; i >= 0; i -= 1) {
+      const im = imgsArr[i];
       rows.push({
         key: `img:${im.id}`,
         name: im.label || `صورة مفرغة ${i + 1}`,
@@ -1720,31 +1946,35 @@ export async function renderDesignerView(container, params = {}) {
         visible: im.visible !== false,
         locked: Boolean(im.locked),
         deletable: true,
+        reorderable: imgsArr.length > 1,
       });
     }
 
-    for (let i = (editorState.extraShapes || []).length - 1; i >= 0; i -= 1) {
-      const sh = editorState.extraShapes[i];
+    const shapesArr = editorState.extraShapes || [];
+    for (let i = shapesArr.length - 1; i >= 0; i -= 1) {
+      const sh = shapesArr[i];
       rows.push({
         key: `shape:${sh.id}`,
         name: sh.label || `شكل ${i + 1}`,
-        sub: `شكل هندسي`,
+        sub: 'شكل هندسي',
         icon: 'shapes',
         visible: sh.visible !== false,
         locked: Boolean(sh.locked),
         deletable: true,
+        reorderable: shapesArr.length > 1,
       });
     }
 
-    if (photoSrc) {
+    if (photoSrc || getSelectedTemplate().photo?.defaultImageUrl) {
       rows.push({
         key: 'photo',
         name: 'الصورة الخلفية',
-        sub: editorState.photoFrame === 'none' ? 'مخفية' : 'خلفية القالب',
+        sub: editorState.photoFrame === 'none' ? 'مخفية' : 'خلفية التصميم',
         icon: 'image',
         visible: editorState.photoFrame !== 'none',
         locked: Boolean(editorState.photoLocked),
-        deletable: true,
+        deletable: Boolean(photoSrc),
+        reorderable: false,
       });
     }
 
@@ -1765,6 +1995,18 @@ export async function renderDesignerView(container, params = {}) {
               </div>
             </div>
             <div class="px-layer-actions">
+              ${
+                r.reorderable
+                  ? `
+                    <button type="button" class="px-layer-btn" data-px-layer-move="up:${escapeAttr(
+                      r.key
+                    )}" title="تقديم للأمام">${iconHtml('chevron-up', 'hp-icon hp-icon-sm')}</button>
+                    <button type="button" class="px-layer-btn" data-px-layer-move="down:${escapeAttr(
+                      r.key
+                    )}" title="إرجاع للخلف">${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}</button>
+                  `
+                  : ''
+              }
               <button type="button" class="px-layer-btn ${
                 r.visible ? 'is-on' : ''
               }" data-px-layer-vis="${escapeAttr(r.key)}" title="${
@@ -1791,24 +2033,70 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 9. النوافذ السفلية الزجاجية (إضافة + / حفظ وتصدير / تحرير النص / خبر / JSON)
+  // 9. النوافذ السفلية الزجاجية (إضافة / حفظ وتصدير / مشاريع سحابية / قالب فريق / منشورات)
   // ===========================================================================
 
-  const openSheet = async (sheetName) => {
+  const loadCloudProjects = async () => {
+    isLoadingProjects = true;
+    projectsNotice = '';
+    if (activeSheet === 'projects') renderSheetUI();
+    const res = await listCloudDesignerProjects({ maxItems: 40 });
+    if (disposed) return;
+    isLoadingProjects = false;
+    cloudProjectsList = res.items || [];
+    projectsNotice = res.fromCloud ? '' : res.error || '';
+    if (activeSheet === 'projects') renderSheetUI();
+  };
+
+  const loadPostsForPicker = async () => {
+    if (recentPostsCache || isLoadingPosts) return;
+    isLoadingPosts = true;
+    if (activeSheet === 'news') renderSheetUI();
+    try {
+      recentPostsCache = await listStudioPosts({ maxItems: 30 });
+    } catch {
+      recentPostsCache = [];
+    } finally {
+      isLoadingPosts = false;
+      if (!disposed && activeSheet === 'news') renderSheetUI();
+    }
+  };
+
+  const openSheet = async (sheetName, opts = {}) => {
     activeSheet = sheetName || '';
+
+    if (activeSheet === 'save-project') {
+      const defName =
+        currentProjectName ||
+        String(editorState.headlineText || '').trim().slice(0, 42) ||
+        getSelectedTemplate().name;
+      saveProjDraft = {
+        name: defName,
+        isSharedWithTeam: currentProjectShared,
+        overwriteExisting: Boolean(currentProjectId),
+      };
+    } else if (activeSheet === 'save-tpl') {
+      const cur = getSelectedTemplate();
+      saveTplDraft = {
+        name:
+          String(editorState.headlineText || '').trim().slice(0, 36) ||
+          `${cur.name} — معتمد`,
+        category: cur.category || 'عاجل',
+        description: cur.description || 'قالب معتمد من استوديو التصميم',
+        isPinned: true,
+        includePhoto: Boolean(photoSrc || cur.photo?.defaultImageUrl),
+      };
+    } else if (activeSheet === 'news') {
+      postPickerMode = opts.mode || 'pull';
+      postPickerQuery = '';
+    }
+
     renderSheetUI();
 
-    if (activeSheet === 'news' && !recentPostsCache && !isLoadingPosts) {
-      isLoadingPosts = true;
-      renderSheetUI();
-      try {
-        recentPostsCache = await listStudioPosts({ maxItems: 25 });
-      } catch {
-        recentPostsCache = [];
-      } finally {
-        isLoadingPosts = false;
-        if (!disposed && activeSheet === 'news') renderSheetUI();
-      }
+    if (activeSheet === 'projects') {
+      await loadCloudProjects();
+    } else if (activeSheet === 'news') {
+      await loadPostsForPicker();
     }
   };
 
@@ -1845,7 +2133,7 @@ export async function renderDesignerView(container, params = {}) {
           </button>
           <button type="button" class="px-sheet-tile" data-px-sheet-op="add-shape">
             ${iconHtml('shapes', 'hp-icon')}
-            <span>شكل هندسي / شريط</span>
+            <span>شكل هندسي / سهم / نجمة</span>
           </button>
           <button type="button" class="px-sheet-tile" data-px-sheet-op="pick-bg-photo">
             ${iconHtml('image', 'hp-icon')}
@@ -1858,39 +2146,177 @@ export async function renderDesignerView(container, params = {}) {
         </div>
       `;
     } else if (activeSheet === 'export') {
-      title = 'حفظ وتصدير التصميم بجودة عالية';
-      icon = 'download';
+      title = 'حفظ سحابي، اعتماد قالب، وتصدير';
+      icon = 'cloud';
       body = `
         <div class="px-sheet-grid">
-          <button type="button" class="px-sheet-tile is-primary" data-px-sheet-op="download" ${
+          <button type="button" class="px-sheet-tile is-primary" data-px-sheet-op="open-save-project" ${
             isBusyExport ? 'disabled' : ''
           }>
-            ${iconHtml('download', 'hp-icon')}
-            <span>حفظ في المعرض (PNG)</span>
+            ${iconHtml('cloud', 'hp-icon')}
+            <span>${currentProjectId ? 'تحديث المشروع السحابي' : 'حفظ كمشروع سحابي'}</span>
           </button>
+
+          ${
+            canManageCloudTemplates
+              ? `
+                <button type="button" class="px-sheet-tile is-primary" data-px-sheet-op="open-save-tpl" ${
+                  isBusyExport ? 'disabled' : ''
+                }>
+                  ${iconHtml('cloud-upload', 'hp-icon')}
+                  <span>اعتماد كقالب للفريق</span>
+                </button>
+              `
+              : ''
+          }
+
           <button type="button" class="px-sheet-tile" data-px-sheet-op="send-notebook" ${
             isBusyExport ? 'disabled' : ''
           }>
             ${iconHtml('send', 'hp-icon')}
             <span>إرسال للدفتر الأبيض</span>
           </button>
+
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="apply-to-post" ${
+            isBusyExport ? 'disabled' : ''
+          }>
+            ${iconHtml('bookmark-check', 'hp-icon')}
+            <span>اعتماد كغلاف لمنشور</span>
+          </button>
+
+          <button type="button" class="px-sheet-tile" data-px-sheet-op="download" ${
+            isBusyExport ? 'disabled' : ''
+          }>
+            ${iconHtml('download', 'hp-icon')}
+            <span>حفظ في المعرض (PNG)</span>
+          </button>
+
           <button type="button" class="px-sheet-tile" data-px-sheet-op="share" ${
             isBusyExport ? 'disabled' : ''
           }>
             ${iconHtml('share-2', 'hp-icon')}
             <span>مشاركة فورية</span>
           </button>
-          <button type="button" class="px-sheet-tile" data-px-sheet-op="save-project">
-            ${iconHtml('folder-plus', 'hp-icon')}
-            <span>حفظ كمشروع (PLP)</span>
-          </button>
+
           <button type="button" class="px-sheet-tile" data-px-sheet-op="open-projects">
             ${iconHtml('folder-open', 'hp-icon')}
-            <span>مشاريعي المحفوظة</span>
+            <span>مشاريعي السحابية</span>
           </button>
+
           <button type="button" class="px-sheet-tile" data-px-sheet-op="open-json">
             ${iconHtml('code-2', 'hp-icon')}
             <span>قوالب JSON / Gemini</span>
+          </button>
+        </div>
+      `;
+    } else if (activeSheet === 'save-project') {
+      title = 'حفظ المشروع سحابياً (Firestore + R2)';
+      icon = 'cloud';
+      body = `
+        <div class="px-sheet-note">
+          يتم رفع صورة الخلفية والشعار والملصقات المفرغة تلقائياً إلى Cloudflare R2 ثم حفظ المشروع كاملاً في السحابة لتفتحه من أي جهاز بصوره وطبقاته.
+        </div>
+
+        <div class="px-field">
+          <label class="px-label" for="px-sp-name">اسم المشروع السحابي *</label>
+          <input id="px-sp-name" type="text" class="px-input" maxlength="72" value="${escapeAttr(
+            saveProjDraft.name
+          )}" placeholder="مثال: بطاقة خبر عاجل — التربة">
+        </div>
+
+        <div class="px-h-rail">
+          <button type="button" class="px-chip ${
+            saveProjDraft.isSharedWithTeam ? 'is-active' : ''
+          }" data-px-sp-toggle="shared">
+            ${iconHtml('link-2', 'hp-icon hp-icon-sm')}
+            <span>${
+              saveProjDraft.isSharedWithTeam ? 'مشترك مع الفريق' : 'مشاركة مع الفريق'
+            }</span>
+          </button>
+
+          ${
+            currentProjectId
+              ? `
+                <button type="button" class="px-chip ${
+                  saveProjDraft.overwriteExisting ? 'is-active' : ''
+                }" data-px-sp-toggle="overwrite">
+                  <span>${
+                    saveProjDraft.overwriteExisting
+                      ? 'تحديث النسخة الحالية'
+                      : 'حفظ كنسخة جديدة'
+                  }</span>
+                </button>
+              `
+              : ''
+          }
+        </div>
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-px-sheet-close>إلغاء</button>
+          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-sheet-op="commit-save-project" ${
+            isBusyExport ? 'disabled' : ''
+          }>
+            ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
+            <span>حفظ في السحابة الآن</span>
+          </button>
+        </div>
+      `;
+    } else if (activeSheet === 'save-tpl') {
+      title = 'اعتماد التصميم كقالب سحابي للفريق';
+      icon = 'cloud-upload';
+      body = `
+        <div class="px-sheet-note">
+          سيظهر هذا القالب فوراً لجميع أعضاء الفريق داخل «استوديو التصميم» والخطوة 3 في «الدفتر الأبيض» مع صورته ومواضع نصوصه.
+        </div>
+
+        <div class="px-field">
+          <label class="px-label" for="px-st-name">اسم القالب *</label>
+          <input id="px-st-name" type="text" class="px-input" maxlength="64" value="${escapeAttr(
+            saveTplDraft.name
+          )}" placeholder="مثال: قالب تصريح رسمي — حجرية برس">
+        </div>
+
+        <div class="px-field">
+          <label class="px-label" for="px-st-cat">التصنيف</label>
+          <select id="px-st-cat" class="px-select">
+            ${TEMPLATE_CATEGORIES.map(
+              (c) =>
+                `<option value="${escapeAttr(c)}" ${
+                  saveTplDraft.category === c ? 'selected' : ''
+                }>${escapeHtml(c)}</option>`
+            ).join('')}
+          </select>
+        </div>
+
+        <div class="px-field">
+          <label class="px-label" for="px-st-desc">وصف مختصر (اختياري)</label>
+          <input id="px-st-desc" type="text" class="px-input" maxlength="160" value="${escapeAttr(
+            saveTplDraft.description
+          )}" placeholder="متى يستخدم المحررون هذا القالب؟">
+        </div>
+
+        <div class="px-h-rail">
+          <button type="button" class="px-chip ${
+            saveTplDraft.includePhoto ? 'is-active' : ''
+          }" data-px-st-toggle="includePhoto">
+            ${iconHtml('image', 'hp-icon hp-icon-sm')}
+            <span>تضمين صورة الخلفية في القالب</span>
+          </button>
+          <button type="button" class="px-chip ${
+            saveTplDraft.isPinned ? 'is-active' : ''
+          }" data-px-st-toggle="isPinned">
+            ${iconHtml('pin', 'hp-icon hp-icon-sm')}
+            <span>تثبيت في مقدمة القوالب</span>
+          </button>
+        </div>
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-px-sheet-close>إلغاء</button>
+          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-sheet-op="commit-save-tpl" ${
+            isBusyExport ? 'disabled' : ''
+          }>
+            ${iconHtml('check', 'hp-icon hp-icon-sm')}
+            <span>رفع واعتماد القالب للفريق</span>
           </button>
         </div>
       `;
@@ -1929,53 +2355,130 @@ export async function renderDesignerView(container, params = {}) {
         </div>
       `;
     } else if (activeSheet === 'news') {
-      title = 'سحب عنوان وصورة من خبر جاهز';
-      icon = 'newspaper';
+      const isApplyMode = postPickerMode === 'apply-cover';
+      title = isApplyMode
+        ? 'اختر المنشور لاعتماد هذا التصميم غلافاً له'
+        : 'سحب عنوان وصورة من خبر جاهز';
+      icon = isApplyMode ? 'bookmark-check' : 'newspaper';
+
       if (isLoadingPosts) {
-        body = '<div style="padding:20px;text-align:center;color:var(--hp-ink-muted);">جارٍ جلب أحدث المنشورات...</div>';
+        body =
+          '<div style="padding:20px;text-align:center;color:var(--hp-ink-muted);">جارٍ جلب أحدث المنشورات...</div>';
       } else if (!Array.isArray(recentPostsCache) || recentPostsCache.length === 0) {
-        body = '<div style="padding:18px;text-align:center;color:var(--hp-ink-muted);">لا توجد منشورات متاحة حالياً.</div>';
+        body =
+          '<div style="padding:18px;text-align:center;color:var(--hp-ink-muted);">لا توجد منشورات متاحة حالياً.</div>';
       } else {
-        body = recentPostsCache
-          .slice(0, 14)
-          .map(
-            (p) => `
-              <div class="px-list-row">
-                <div class="px-list-info">
-                  <span class="px-list-title">${escapeHtml(p.title || 'منشور بدون عنوان')}</span>
-                  <span class="px-list-sub">${escapeHtml(p.sectionName)} • ${escapeHtml(
-              formatRelativeTimeAr(p.updatedAt || p.createdAt)
-            )}</span>
+        const q = postPickerQuery.trim().toLowerCase();
+        const filtered = recentPostsCache
+          .filter((p) => {
+            if (!q) return true;
+            return (
+              p.title.toLowerCase().includes(q) ||
+              p.sectionName.toLowerCase().includes(q)
+            );
+          })
+          .slice(0, 18);
+
+        body = `
+          <input id="px-post-search" type="search" class="px-input" value="${escapeAttr(
+            postPickerQuery
+          )}" placeholder="ابحث بعنوان المنشور..." autocomplete="off">
+          ${
+            isApplyMode && linkedPostId
+              ? `
+                <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-apply-post="${escapeAttr(
+                  linkedPostId
+                )}">
+                  ${iconHtml('check', 'hp-icon hp-icon-sm')}
+                  <span>اعتماد للمنشور المرتبط: ${escapeHtml(
+                    linkedPostTitle.slice(0, 28) || 'المنشور الحالي'
+                  )}</span>
+                </button>
+              `
+              : ''
+          }
+          ${filtered
+            .map(
+              (p) => `
+                <div class="px-list-row">
+                  <div class="px-list-info">
+                    <span class="px-list-title">${escapeHtml(p.title || 'منشور بدون عنوان')}</span>
+                    <span class="px-list-sub">${escapeHtml(p.sectionName)} • ${escapeHtml(
+                formatRelativeTimeAr(p.updatedAt || p.createdAt) || 'الآن'
+              )}</span>
+                  </div>
+                  ${
+                    isApplyMode
+                      ? `<button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-apply-post="${escapeAttr(
+                          p.id
+                        )}">اعتماد غلاف</button>`
+                      : `<button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-px-pull-post="${escapeAttr(
+                          p.id
+                        )}">سحب</button>`
+                  }
                 </div>
-                <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-px-pull-post="${escapeAttr(
-                  p.id
-                )}">سحب</button>
-              </div>
-            `
-          )
-          .join('');
+              `
+            )
+            .join('')}
+        `;
       }
     } else if (activeSheet === 'projects') {
-      title = 'مشاريعي المحفوظة (PLP محلي)';
+      title = 'مشاريعي السحابية (متاحة من كل أجهزتك)';
       icon = 'folder-open';
-      const list = readSavedProjects();
+
       body = `
-        <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-sheet-op="save-project">
-          ${iconHtml('folder-plus', 'hp-icon hp-icon-sm')}
-          <span>حفظ التصميم الحالي كمشروع جديد</span>
-        </button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+          <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-sheet-op="open-save-project">
+            ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
+            <span>حفظ التصميم الحالي في السحابة</span>
+          </button>
+          <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-px-sheet-op="refresh-projects">
+            ${iconHtml('rotate-ccw', 'hp-icon hp-icon-sm')}
+            <span>تحديث</span>
+          </button>
+        </div>
+
         ${
-          list.length === 0
-            ? '<div style="padding:16px;text-align:center;color:var(--hp-ink-muted);">لم تحفظ أي مشاريع بعد.</div>'
-            : list
-                .map(
-                  (pr) => `
-                    <div class="px-list-row">
-                      <div class="px-list-info">
-                        <span class="px-list-title">${escapeHtml(pr.name)}</span>
-                        <span class="px-list-sub">${escapeHtml(formatRelativeTimeAr(pr.savedAt))}</span>
+          projectsNotice
+            ? `<div class="px-sheet-note" style="color:var(--hp-danger);">${escapeHtml(
+                projectsNotice
+              )}</div>`
+            : ''
+        }
+
+        ${
+          isLoadingProjects
+            ? '<div style="padding:20px;text-align:center;color:var(--hp-ink-muted);">جارٍ تحميل مشاريعك من السحابة...</div>'
+            : cloudProjectsList.length === 0
+            ? '<div style="padding:18px;text-align:center;color:var(--hp-ink-muted);">لا توجد مشاريع سحابية محفوظة بعد.</div>'
+            : cloudProjectsList
+                .map((pr) => {
+                  const thumb = pr.thumbnailUrl || pr.photoUrl || '';
+                  const isCurrent = pr.id === currentProjectId;
+                  return `
+                    <div class="px-proj-card ${isCurrent ? 'is-current' : ''}">
+                      <span class="px-proj-thumb">
+                        ${
+                          thumb
+                            ? `<img src="${escapeAttr(thumb)}" alt="" loading="lazy">`
+                            : iconHtml('image', 'hp-icon')
+                        }
+                      </span>
+                      <div class="px-proj-body">
+                        <span class="px-proj-title">${escapeHtml(pr.name)}</span>
+                        <div class="px-proj-meta">
+                          <span class="px-proj-badge ${
+                            pr.source === 'cloud' ? 'is-cloud' : ''
+                          }">${pr.source === 'cloud' ? 'سحابي' : 'نسخة محلية'}</span>
+                          ${
+                            pr.isSharedWithTeam
+                              ? '<span class="px-proj-badge">مشترك</span>'
+                              : ''
+                          }
+                          <span>${escapeHtml(formatRelativeTimeAr(pr.savedAt) || 'الآن')}</span>
+                        </div>
                       </div>
-                      <div style="display:flex;gap:5px;">
+                      <div style="display:flex;gap:5px;flex-shrink:0;">
                         <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-px-load-proj="${escapeAttr(
                           pr.id
                         )}">فتح</button>
@@ -1984,8 +2487,8 @@ export async function renderDesignerView(container, params = {}) {
                         )}" title="حذف">${iconHtml('trash-2', 'hp-icon hp-icon-sm')}</button>
                       </div>
                     </div>
-                  `
-                )
+                  `;
+                })
                 .join('')
         }
       `;
@@ -2009,7 +2512,7 @@ export async function renderDesignerView(container, params = {}) {
           <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-px-json-op="preview">معاينة على اللوحة</button>
           ${
             canManageCloudTemplates
-              ? '<button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-json-op="save-cloud">حفظ القالب للفريق</button>'
+              ? '<button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-px-json-op="save-cloud">حفظ القالب في السحابة</button>'
               : ''
           }
         </div>
@@ -2042,7 +2545,7 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 10. إجراءات التصدير (بإخفاء إطار التحديد التفاعلي تلقائياً قبل الحفظ)
+  // 10. عمليات الحفظ السحابي، اعتماد القالب، والتصدير للدفتر والمنشورات
   // ===========================================================================
 
   const renderCleanCanvasForExport = async () => {
@@ -2052,6 +2555,179 @@ export async function renderDesignerView(container, params = {}) {
       selectedLayerKey: '',
     });
     return canvas;
+  };
+
+  const commitCloudProjectSave = async (btn = null) => {
+    if (isBusyExport) return;
+    const name = String(saveProjDraft.name || '').trim();
+    if (!name) {
+      showToast('اكتب اسماً للمشروع أولاً.', { type: 'warning' });
+      return;
+    }
+
+    isBusyExport = true;
+    cloudSyncStatus = 'syncing';
+    renderHudUI();
+    if (btn instanceof HTMLButtonElement) setButtonBusy(btn, true, 'جارٍ الرفع...');
+
+    try {
+      const cleanCanvas = await renderCleanCanvasForExport();
+      const targetId = saveProjDraft.overwriteExisting ? currentProjectId : '';
+      const res = await saveCloudDesignerProject({
+        projectId: targetId,
+        name,
+        templateId: selectedTemplateId,
+        editorState,
+        photoSrc: photoSrc || getSelectedTemplate().photo?.defaultImageUrl || '',
+        canvas: cleanCanvas,
+        isSharedWithTeam: saveProjDraft.isSharedWithTeam,
+        linkedPostId,
+      });
+
+      if (disposed) return;
+
+      // استبدال الروابط المؤقتة في الذاكرة بروابط R2 الدائمة لمنع إعادة الرفع مستقبلاً
+      photoSrc = res.photoUrl;
+      editorState = cloneState(res.editorState);
+      currentProjectId = res.id;
+      currentProjectName = name;
+      currentProjectShared = Boolean(saveProjDraft.isSharedWithTeam);
+      cloudSyncStatus = 'synced';
+
+      openSheet('');
+      renderHudUI();
+      showToast(
+        res.uploadedAssetsCount > 0
+          ? `تم رفع ${res.uploadedAssetsCount} صورة وحفظ المشروع سحابياً بنجاح.`
+          : 'تم حفظ المشروع سحابياً بنجاح.',
+        { type: 'success', duration: 3600 }
+      );
+    } catch (err) {
+      cloudSyncStatus = 'dirty';
+      if (!disposed) {
+        renderHudUI();
+        showToast(err?.message || 'تعذّر حفظ المشروع سحابياً.', { type: 'error', duration: 5500 });
+      }
+    } finally {
+      isBusyExport = false;
+      if (!disposed) {
+        if (btn instanceof HTMLButtonElement) setButtonBusy(btn, false);
+        scheduleCanvasRedraw();
+      }
+    }
+  };
+
+  const commitCloudTemplateSave = async (btn = null) => {
+    if (isBusyExport) return;
+    const name = String(saveTplDraft.name || '').trim();
+    if (!name) {
+      showToast('اكتب اسماً للقالب أولاً.', { type: 'warning' });
+      return;
+    }
+
+    isBusyExport = true;
+    cloudSyncStatus = 'syncing';
+    renderHudUI();
+    if (btn instanceof HTMLButtonElement) setButtonBusy(btn, true, 'جارٍ الرفع...');
+
+    try {
+      const cleanCanvas = await renderCleanCanvasForExport();
+      const effectivePhoto = photoSrc || getSelectedTemplate().photo?.defaultImageUrl || '';
+      const hydrated = await hydrateDesignerAssetsToCloud(
+        editorState,
+        saveTplDraft.includePhoto ? effectivePhoto : ''
+      );
+
+      if (saveTplDraft.includePhoto && hydrated.photoUrl) {
+        photoSrc = hydrated.photoUrl;
+      }
+      editorState = cloneState(hydrated.editorState);
+
+      const tplJson = exportTemplateJsonFromState(getSelectedTemplate(), editorState, {
+        name,
+        category: saveTplDraft.category,
+        description: saveTplDraft.description,
+        isPinned: saveTplDraft.isPinned,
+        defaultPhotoUrl: saveTplDraft.includePhoto ? hydrated.photoUrl : '',
+      });
+
+      const saved = await saveCustomTemplate(tplJson, {
+        photoSrc: saveTplDraft.includePhoto ? hydrated.photoUrl : '',
+        canvas: cleanCanvas,
+      });
+
+      if (disposed) return;
+
+      jsonPreviewTemplate = null;
+      allTemplates = [saved, ...allTemplates.filter((t) => t.id !== saved.id)];
+      templateSearchIndex.updateItems(allTemplates);
+      selectedTemplateId = saved.id;
+      cloudSyncStatus = currentProjectId ? 'dirty' : 'synced';
+
+      openSheet('');
+      renderHudUI();
+      if (activeCat === 'templates' && activeTool === 'tpl-list') renderPropTrayUI();
+      showToast(`تم رفع واعتماد القالب «${saved.name}» في السحابة للفريق بنجاح.`, {
+        type: 'success',
+        duration: 4500,
+      });
+    } catch (err) {
+      cloudSyncStatus = 'dirty';
+      if (!disposed) {
+        renderHudUI();
+        showToast(err?.message || 'تعذّر اعتماد القالب السحابي.', { type: 'error', duration: 6000 });
+      }
+    } finally {
+      isBusyExport = false;
+      if (!disposed) {
+        if (btn instanceof HTMLButtonElement) setButtonBusy(btn, false);
+        scheduleCanvasRedraw();
+      }
+    }
+  };
+
+  const handleApplyCoverToPost = async (targetPostId, btn = null) => {
+    if (!targetPostId || isBusyExport) return;
+    isBusyExport = true;
+    if (btn instanceof HTMLButtonElement) setButtonBusy(btn, true, 'جارٍ الاعتماد...');
+
+    try {
+      const canvas = await renderCleanCanvasForExport();
+      if (!canvas) return;
+      const uploaded = await uploadCanvasImage(canvas, {
+        folder: 'posts/covers',
+        fileName: `${targetPostId}-cover.webp`,
+        quality: 0.93,
+      });
+
+      const actor = appState.getState().auth;
+      await fb.updateDoc(fb.doc(fb.db, POSTS_COLLECTION, targetPostId), {
+        coverImageUrl: uploaded.url,
+        coverImageKey: uploaded.key || '',
+        coverImageSha256: uploaded.sha256 || '',
+        updatedByUid: actor?.user?.uid || '',
+        updatedByName: actor?.staff?.displayName || ORG_INFO.defaultAuthorName,
+        updatedAt: fb.serverTimestamp(),
+      });
+
+      if (disposed) return;
+      linkedPostId = targetPostId;
+      openSheet('');
+      showToast('تم رفع التصميم واعتماده كغلاف رسمي للمنشور بنجاح.', {
+        type: 'success',
+        duration: 4200,
+      });
+    } catch (err) {
+      if (!disposed) {
+        showToast(err?.message || 'تعذّر اعتماد الغلاف للمنشور.', { type: 'error', duration: 5000 });
+      }
+    } finally {
+      isBusyExport = false;
+      if (!disposed) {
+        if (btn instanceof HTMLButtonElement) setButtonBusy(btn, false);
+        scheduleCanvasRedraw();
+      }
+    }
   };
 
   const handleDownload = async (btn = null) => {
@@ -2145,44 +2821,15 @@ export async function renderDesignerView(container, params = {}) {
     }
   };
 
-  const handleSaveProject = async () => {
-    const defName =
-      String(editorState.headlineText || '').trim().slice(0, 36) ||
-      `${getSelectedTemplate().name}`;
-    const name = await promptModal({
-      title: 'حفظ كمشروع (PLP محلي)',
-      icon: 'folder-plus',
-      label: 'اسم المشروع لاستعادته بكل طبقاته لاحقاً',
-      defaultValue: defName,
-      required: true,
-      confirmText: 'حفظ',
-      cancelText: 'إلغاء',
-    });
-    if (!name || disposed) return;
-
-    const list = readSavedProjects();
-    list.unshift({
-      id: `proj-${Date.now().toString(36)}`,
-      name: name.trim().slice(0, 60),
-      templateId: selectedTemplateId,
-      editorState: cloneState(editorState),
-      photoUrl: /^https?:\/\//i.test(photoSrc) ? photoSrc : '',
-      savedAt: Date.now(),
-    });
-    writeSavedProjects(list);
-    showToast('تم حفظ المشروع في «مشاريعي المحفوظة».', { type: 'success' });
-    if (activeSheet === 'projects') renderSheetUI();
-  };
-
   // ===========================================================================
-  // 11. إجراءات الطبقات (إضافة / تكرار / حذف / توسيط)
+  // 11. إجراءات الطبقات والقوالب
   // ===========================================================================
 
   const addNewTextLayer = () => {
     const count = (editorState.extraTitles || []).length;
     const item = createExtraTitleLayer({
       text: `نص جديد ${count + 1}`,
-      yPercent: clamp(32 + count * 9, 14, 78),
+      yPercent: clamp(32 + count * 9, 12, 82),
       color: editorState.textColor || '#ffffff',
     });
     editorState.extraTitles = [...(editorState.extraTitles || []), item];
@@ -2194,13 +2841,22 @@ export async function renderDesignerView(container, params = {}) {
   };
 
   const addNewShapeLayer = (kind = 'rect') => {
-    const labels = { rect: 'مستطيل', pill: 'كبسولة', circle: 'دائرة', line: 'خط فاصل' };
+    const labels = {
+      rect: 'مستطيل',
+      pill: 'كبسولة',
+      circle: 'دائرة',
+      line: 'خط فاصل',
+      triangle: 'مثلث',
+      star: 'نجمة',
+      arrow: 'سهم',
+    };
+    const isSquareLike = kind === 'circle' || kind === 'star' || kind === 'triangle';
     const item = createExtraShapeLayer({
       kind,
       label: labels[kind] || 'شكل هندسي',
       fillColor: editorState.accentColor || '#d91b3e',
-      widthPercent: kind === 'circle' ? 28 : kind === 'line' ? 74 : 48,
-      heightPercent: kind === 'circle' ? 28 : kind === 'line' ? 2 : 14,
+      widthPercent: isSquareLike ? 28 : kind === 'line' ? 74 : 46,
+      heightPercent: isSquareLike ? 28 : kind === 'line' ? 2 : 14,
       radius: kind === 'rect' ? 22 : 99,
     });
     editorState.extraShapes = [...(editorState.extraShapes || []), item];
@@ -2217,7 +2873,7 @@ export async function renderDesignerView(container, params = {}) {
       const copy = createExtraTitleLayer({
         ...orig,
         id: undefined,
-        yPercent: clamp((orig.yPercent || 44) + 8, 6, 90),
+        yPercent: clamp((orig.yPercent || 44) + 8, 5, 92),
       });
       editorState.extraTitles = [...editorState.extraTitles, copy];
       pushHistoryNow();
@@ -2228,8 +2884,8 @@ export async function renderDesignerView(container, params = {}) {
       const copy = createExtraImageLayer({
         ...orig,
         id: undefined,
-        xPercent: clamp((orig.xPercent || 50) + 6, 6, 94),
-        yPercent: clamp((orig.yPercent || 35) + 6, 6, 94),
+        xPercent: clamp((orig.xPercent || 50) + 6, 4, 96),
+        yPercent: clamp((orig.yPercent || 35) + 6, 4, 96),
       });
       editorState.extraImages = [...editorState.extraImages, copy];
       pushHistoryNow();
@@ -2240,7 +2896,7 @@ export async function renderDesignerView(container, params = {}) {
       const copy = createExtraShapeLayer({
         ...orig,
         id: undefined,
-        yPercent: clamp((orig.yPercent || 50) + 8, 6, 94),
+        yPercent: clamp((orig.yPercent || 50) + 8, 4, 96),
       });
       editorState.extraShapes = [...editorState.extraShapes, copy];
       pushHistoryNow();
@@ -2252,7 +2908,7 @@ export async function renderDesignerView(container, params = {}) {
         fontFamily: editorState.fontFamily,
         color: editorState.textColor,
         align: editorState.textAlign,
-        yPercent: clamp((editorState.textYPercent || 62) - 12, 8, 86),
+        yPercent: clamp((editorState.textYPercent || 62) - 12, 6, 88),
       });
       editorState.extraTitles = [...(editorState.extraTitles || []), copy];
       pushHistoryNow();
@@ -2303,20 +2959,22 @@ export async function renderDesignerView(container, params = {}) {
     const prevLogoShow = editorState.showLogo;
     const prevLogoSrc = editorState.logoSrc;
     const prevLogoShape = editorState.logoShape;
-    const prevExtras = editorState.extraTitles || [];
-    const prevImgs = editorState.extraImages || [];
-    const prevShapes = editorState.extraShapes || [];
 
     editorState = buildDefaultEditorStateForTemplate(found, {
       title: prevTitle,
       source: prevSub,
     });
-    editorState.showLogo = prevLogoShow || editorState.showLogo;
-    if (prevLogoSrc) editorState.logoSrc = prevLogoSrc;
-    editorState.logoShape = prevLogoShape || 'none';
-    editorState.extraTitles = prevExtras;
-    editorState.extraImages = prevImgs;
-    editorState.extraShapes = prevShapes;
+
+    // إذا كان القالب السحابي يحوي صورة خلفية معتمدة، نطبقها مباشرة ليرى المحرر القالب كاملاً
+    if (found.photo?.defaultImageUrl) {
+      photoSrc = found.photo.defaultImageUrl;
+    }
+
+    if (!found.logo?.visible && prevLogoShow) {
+      editorState.showLogo = true;
+      if (prevLogoSrc) editorState.logoSrc = prevLogoSrc;
+      editorState.logoShape = prevLogoShape || 'none';
+    }
 
     pushHistoryNow();
     renderHudUI();
@@ -2336,12 +2994,12 @@ export async function renderDesignerView(container, params = {}) {
           <button type="button" class="px-top-btn" data-px-top="exit" aria-label="خروج">
             ${iconHtml('chevron-right', 'hp-icon')}
           </button>
-          <button type="button" class="px-top-btn is-soft" data-px-top="add" title="إضافة نص أو صورة مفرغة أو شعار أو شكل">
+          <button type="button" class="px-top-btn is-soft" data-px-top="add" title="إضافة عنصر">
             ${iconHtml('plus', 'hp-icon hp-icon-sm')}
             <span>إضافة</span>
           </button>
-          <button type="button" class="px-top-btn is-primary" data-px-top="export" title="حفظ وتصدير ومشاركة">
-            ${iconHtml('download', 'hp-icon hp-icon-sm')}
+          <button type="button" class="px-top-btn is-primary" data-px-top="export" title="حفظ سحابي وتصدير">
+            ${iconHtml('cloud', 'hp-icon hp-icon-sm')}
             <span>حفظ</span>
           </button>
         </div>
@@ -2410,7 +3068,7 @@ export async function renderDesignerView(container, params = {}) {
           <div class="px-drawer-head">
             <span class="px-drawer-title">
               ${iconHtml('layers', 'hp-icon hp-icon-sm')}
-              <span>إدارة الطبقات</span>
+              <span>إدارة وترتيب الطبقات</span>
             </span>
             <button type="button" class="px-top-btn" data-px-layers-close aria-label="إغلاق">
               ${iconHtml('x', 'hp-icon hp-icon-sm')}
@@ -2464,8 +3122,34 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
+    if (target.id === 'px-post-search' && target instanceof HTMLInputElement) {
+      postPickerQuery = target.value;
+      renderSheetUI();
+      const reopened = container.querySelector('#px-post-search');
+      if (reopened instanceof HTMLInputElement) {
+        reopened.focus();
+        reopened.setSelectionRange(reopened.value.length, reopened.value.length);
+      }
+      return;
+    }
+
     if (target.id === 'px-json-box' && target instanceof HTMLTextAreaElement) {
       jsonDraft = target.value;
+      return;
+    }
+
+    if (target.id === 'px-sp-name' && target instanceof HTMLInputElement) {
+      saveProjDraft.name = target.value;
+      return;
+    }
+
+    if (target.id === 'px-st-name' && target instanceof HTMLInputElement) {
+      saveTplDraft.name = target.value;
+      return;
+    }
+
+    if (target.id === 'px-st-desc' && target instanceof HTMLInputElement) {
+      saveTplDraft.description = target.value;
       return;
     }
 
@@ -2516,6 +3200,22 @@ export async function renderDesignerView(container, params = {}) {
           editorState.fontSize = val;
           if (valBadge) valBadge.textContent = `${val}px`;
         }
+      } else if (sliderKey === 'txt-ls') {
+        if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.letterSpacing = val;
+        } else {
+          editorState.headlineLetterSpacing = val;
+        }
+        if (valBadge) valBadge.textContent = `${val}px`;
+      } else if (sliderKey === 'txt-curve') {
+        if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) t.curve = val;
+        } else {
+          editorState.headlineCurve = val;
+        }
+        if (valBadge) valBadge.textContent = `${val}°`;
       } else if (sliderKey === 'txt-stroke') {
         if (selectedLayer.startsWith('extra:')) {
           const t = findExtraTitle(selectedLayer.slice(6));
@@ -2537,6 +3237,17 @@ export async function renderDesignerView(container, params = {}) {
           editorState.headlineShadowBlur = val;
         }
         if (valBadge) valBadge.textContent = String(val);
+      } else if (sliderKey === 'shadow-x' || sliderKey === 'shadow-y') {
+        if (selectedLayer.startsWith('extra:')) {
+          const t = findExtraTitle(selectedLayer.slice(6));
+          if (t) {
+            if (sliderKey === 'shadow-x') t.shadowOffsetX = val;
+            else t.shadowOffsetY = val;
+          }
+        } else {
+          if (sliderKey === 'shadow-x') editorState.headlineShadowOffsetX = val;
+          else editorState.headlineShadowOffsetY = val;
+        }
       } else if (sliderKey === 'txt-lh') {
         if (selectedLayer.startsWith('extra:')) {
           const t = findExtraTitle(selectedLayer.slice(6));
@@ -2611,6 +3322,11 @@ export async function renderDesignerView(container, params = {}) {
 
   const onChange = (event) => {
     const target = event.target;
+    if (target instanceof HTMLSelectElement && target.id === 'px-st-cat') {
+      saveTplDraft.category = target.value;
+      return;
+    }
+
     if (!(target instanceof HTMLInputElement) || target.type !== 'file') return;
     const file = target.files?.[0];
     target.value = '';
@@ -2625,13 +3341,15 @@ export async function renderDesignerView(container, params = {}) {
       editorState.bgTransparent = false;
       pushHistoryNow();
       selectLayerAndSync('photo');
-      showToast('تم تحميل الصورة الخلفية — اسحبها أو كبّرها بإصبعين.', { type: 'success' });
+      showToast('تم تحميل الصورة الخلفية — وستُرفع تلقائياً إلى السحابة عند الحفظ.', {
+        type: 'success',
+      });
     } else if (target.id === 'px-png-layer-file') {
       const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 22) || 'صورة مفرغة';
       const item = createExtraImageLayer({
         label: cleanName,
         src: url,
-        shape: 'none', // مفرغة PNG بشفافية 100% افتراضياً
+        shape: 'none',
         size: 320,
       });
       editorState.extraImages = [...(editorState.extraImages || []), item];
@@ -2641,10 +3359,10 @@ export async function renderDesignerView(container, params = {}) {
     } else if (target.id === 'px-logo-file') {
       editorState.logoSrc = url;
       editorState.showLogo = true;
-      editorState.logoShape = 'none'; // إزالة أي مربع أبيض ليظهر الشعار المفرغ صافياً 100%
+      editorState.logoShape = 'none';
       pushHistoryNow();
       selectLayerAndSync('logo', { switchCategory: true });
-      showToast('تم رفع الشعار المفرغ بنجاح — حرّكه وكبّره بإصبعيك.', { type: 'success' });
+      showToast('تم رفع الشعار المفرغ — حرّكه وكبّره بإصبعيك.', { type: 'success' });
     }
   };
 
@@ -2684,11 +3402,22 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
-    // 3) أزرار شريط HUD فوق اللوحة
+    // 3) شريط HUD فوق اللوحة (بما فيه الحفظ السحابي السريع)
     const hudBtn = el.closest('[data-px-hud]');
     if (hudBtn instanceof HTMLButtonElement) {
       const op = hudBtn.getAttribute('data-px-hud');
-      if (op === 'edit') openSheet('edit-text');
+      if (op === 'quick-cloud-save') {
+        if (currentProjectId && currentProjectName) {
+          saveProjDraft = {
+            name: currentProjectName,
+            isSharedWithTeam: currentProjectShared,
+            overwriteExisting: true,
+          };
+          await commitCloudProjectSave();
+        } else {
+          await openSheet('save-project');
+        }
+      } else if (op === 'edit') openSheet('edit-text');
       else if (op === 'dup') duplicateSelectedLayer();
       else if (op === 'center' && selectedLayer) {
         setLayerCoords(selectedLayer, 50, 50);
@@ -2741,7 +3470,8 @@ export async function renderDesignerView(container, params = {}) {
           );
         } else if (tid === 'act-dup-layer') duplicateSelectedLayer();
         else if (tid === 'act-del-layer') deleteOrHideLayer(selectedLayer);
-        else if (tid === 'act-pull-news') openSheet('news');
+        else if (tid === 'act-save-tpl') openSheet('save-tpl');
+        else if (tid === 'act-pull-news') openSheet('news', { mode: 'pull' });
         else if (tid === 'act-projects') openSheet('projects');
         else if (tid === 'act-json') openSheet('json');
         else if (tid === 'act-pin-tpl') {
@@ -2751,7 +3481,7 @@ export async function renderDesignerView(container, params = {}) {
             t.id === tplId ? { ...t, userPinned: pinned, isPinned: Boolean(t.adminPinned || pinned) } : t
           );
           templateSearchIndex.updateItems(allTemplates);
-          showToast(pinned ? 'تم تثبيت القالب.' : 'تم إلغاء تثبيت القالب.', { type: 'info' });
+          showToast(pinned ? 'تم تثبيت القالب.' : 'تم إلغاء التثبيت.', { type: 'info' });
         } else if (tid === 'act-reset-tpl') {
           const prevTitle = editorState.headlineText;
           editorState = buildDefaultEditorStateForTemplate(getSelectedTemplate(), { title: prevTitle });
@@ -2774,23 +3504,48 @@ export async function renderDesignerView(container, params = {}) {
           pushHistoryNow();
           renderPropTrayUI();
           scheduleCanvasRedraw();
-          showToast('تم تصفير جميع الفلاتر وتعديلات الصورة.', { type: 'info' });
+          showToast('تم تصفير الفلاتر وتعديلات الصورة.', { type: 'info' });
         }
         return;
       }
 
-      // فتح أو إغلاق درج الخصائص المدمج للأداة
       activeTool = activeTool === tid ? '' : tid;
       renderToolsStripUI();
       renderPropTrayUI();
       return;
     }
 
-    // 6) إغلاق درج الخصائص (زر تم)
+    // 6) إغلاق درج الخصائص وحذف قالب سحابي
     if (el.closest('[data-px-tray-close]')) {
       activeTool = '';
       renderToolsStripUI();
       renderPropTrayUI();
+      return;
+    }
+
+    if (el.closest('[data-px-del-cloud-tpl]')) {
+      const cur = getSelectedTemplate();
+      if (cur.source !== 'custom' || !canManageCloudTemplates) return;
+      const ok = await confirmModal({
+        title: 'حذف القالب السحابي',
+        icon: 'trash-2',
+        tone: 'danger',
+        message: `سيتم حذف القالب «${cur.name}» من مكتبة الفريق نهائياً. هل أنت متأكد؟`,
+        confirmText: 'حذف نهائي',
+        cancelText: 'إلغاء',
+      });
+      if (!ok || disposed) return;
+      try {
+        await deleteCustomTemplate(cur.id);
+        allTemplates = allTemplates.filter((t) => t.id !== cur.id);
+        templateSearchIndex.updateItems(allTemplates);
+        selectedTemplateId = allTemplates[0]?.id || '';
+        renderPropTrayUI();
+        scheduleCanvasRedraw();
+        showToast('تم حذف القالب السحابي بنجاح.', { type: 'info' });
+      } catch (err) {
+        showToast(err?.message || 'تعذّر حذف القالب.', { type: 'error' });
+      }
       return;
     }
 
@@ -2804,7 +3559,7 @@ export async function renderDesignerView(container, params = {}) {
     const sizeAttr = el.closest('[data-px-size]')?.getAttribute('data-px-size');
     if (sizeAttr) {
       const [w, h] = sizeAttr.split('x').map((n) => Number(n));
-      if (w >= 480 && h >= 480) {
+      if (w >= 320 && h >= 320) {
         editorState.canvasWidth = w;
         editorState.canvasHeight = h;
         pushHistoryNow();
@@ -2815,16 +3570,71 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
+    if (el.closest('[data-px-apply-custom-size]')) {
+      const wInp = container.querySelector('#px-custom-w');
+      const hInp = container.querySelector('#px-custom-h');
+      const w = clamp(Number(wInp?.value) || 1080, 320, 3000);
+      const h = clamp(Number(hInp?.value) || 1080, 320, 3000);
+      editorState.canvasWidth = Math.round(w);
+      editorState.canvasHeight = Math.round(h);
+      pushHistoryNow();
+      renderPropTrayUI();
+      fitCanvasToStage();
+      scheduleCanvasRedraw();
+      return;
+    }
+
     const stepAttr = el.closest('[data-px-step]')?.getAttribute('data-px-step');
     if (stepAttr) {
       const [kind, deltaStr] = stepAttr.split(':');
       const delta = Number(deltaStr);
       const key = selectedLayer || 'headline';
-      const cur = getLayerScaleAndRot(key);
-      if (kind === 'size') {
-        setLayerScaleAndRot(key, cur.size + delta, cur.rot);
-      } else if (kind === 'rot') {
-        setLayerScaleAndRot(key, cur.size, cur.rot + delta);
+      if (kind === 'curve') {
+        if (key.startsWith('extra:')) {
+          const t = findExtraTitle(key.slice(6));
+          if (t) t.curve = clamp((t.curve || 0) + delta, -100, 100);
+        } else {
+          editorState.headlineCurve = clamp((editorState.headlineCurve || 0) + delta, -100, 100);
+        }
+      } else {
+        const cur = getLayerScaleAndRot(key);
+        if (kind === 'size') setLayerScaleAndRot(key, cur.size + delta, cur.rot);
+        else if (kind === 'rot') setLayerScaleAndRot(key, cur.size, cur.rot + delta);
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    const txtStyleAttr = el.closest('[data-px-txt-style]')?.getAttribute('data-px-txt-style');
+    if (txtStyleAttr) {
+      const extra = selectedLayer.startsWith('extra:')
+        ? findExtraTitle(selectedLayer.slice(6))
+        : null;
+      if (txtStyleAttr.startsWith('w:')) {
+        const w = txtStyleAttr.slice(2);
+        if (extra) extra.fontWeight = w;
+        else editorState.headlineWeight = w;
+      } else if (txtStyleAttr === 'italic') {
+        if (extra) extra.italic = !extra.italic;
+        else editorState.headlineItalic = !editorState.headlineItalic;
+      } else if (txtStyleAttr === 'underline') {
+        if (extra) extra.underline = !extra.underline;
+        else editorState.headlineUnderline = !editorState.headlineUnderline;
+      }
+      pushHistoryNow();
+      renderPropTrayUI();
+      scheduleCanvasRedraw();
+      return;
+    }
+
+    if (el.closest('[data-px-reset-curve]')) {
+      if (selectedLayer.startsWith('extra:')) {
+        const t = findExtraTitle(selectedLayer.slice(6));
+        if (t) t.curve = 0;
+      } else {
+        editorState.headlineCurve = 0;
       }
       pushHistoryNow();
       renderPropTrayUI();
@@ -2875,7 +3685,9 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
-    const strokeCol = el.closest('[data-px-set-stroke-color]')?.getAttribute('data-px-set-stroke-color');
+    const strokeCol = el
+      .closest('[data-px-set-stroke-color]')
+      ?.getAttribute('data-px-set-stroke-color');
     if (strokeCol) {
       if (selectedLayer.startsWith('extra:')) {
         const t = findExtraTitle(selectedLayer.slice(6));
@@ -3073,7 +3885,17 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
-    // 8) إجراءات درج الطبقات الجانبي
+    // 8) إجراءات درج الطبقات الجانبي (بما فيها الترتيب للأعلى/الأسفل)
+    const moveAttr = el.closest('[data-px-layer-move]')?.getAttribute('data-px-layer-move');
+    if (moveAttr) {
+      event.stopPropagation();
+      const sep = moveAttr.indexOf(':');
+      if (sep > 0) {
+        reorderLayerInArray(moveAttr.slice(sep + 1), moveAttr.slice(0, sep));
+      }
+      return;
+    }
+
     const visKey = el.closest('[data-px-layer-vis]')?.getAttribute('data-px-layer-vis');
     if (visKey) {
       event.stopPropagation();
@@ -3134,7 +3956,26 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
-    // 9) إجراءات النوافذ السفلية (إضافة + / تصدير / تحرير النص / خبر / مشاريع / JSON)
+    // 9) تبديلات نماذج الحفظ السحابي واعتماد القالب
+    const spToggle = el.closest('[data-px-sp-toggle]')?.getAttribute('data-px-sp-toggle');
+    if (spToggle) {
+      if (spToggle === 'shared') saveProjDraft.isSharedWithTeam = !saveProjDraft.isSharedWithTeam;
+      else if (spToggle === 'overwrite') {
+        saveProjDraft.overwriteExisting = !saveProjDraft.overwriteExisting;
+      }
+      renderSheetUI();
+      return;
+    }
+
+    const stToggle = el.closest('[data-px-st-toggle]')?.getAttribute('data-px-st-toggle');
+    if (stToggle) {
+      if (stToggle === 'includePhoto') saveTplDraft.includePhoto = !saveTplDraft.includePhoto;
+      else if (stToggle === 'isPinned') saveTplDraft.isPinned = !saveTplDraft.isPinned;
+      renderSheetUI();
+      return;
+    }
+
+    // 10) إجراءات النوافذ السفلية
     const sheetOpBtn = el.closest('[data-px-sheet-op]');
     if (sheetOpBtn instanceof HTMLButtonElement) {
       const op = sheetOpBtn.getAttribute('data-px-sheet-op');
@@ -3159,20 +4000,29 @@ export async function renderDesignerView(container, params = {}) {
         openSheet('');
         container.querySelector('#px-bg-photo-file')?.click();
       } else if (op === 'pull-news') {
-        await openSheet('news');
+        await openSheet('news', { mode: 'pull' });
+      } else if (op === 'apply-to-post') {
+        await openSheet('news', { mode: 'apply-cover' });
       } else if (op === 'download') {
         await handleDownload(sheetOpBtn);
       } else if (op === 'share') {
         await handleShare(sheetOpBtn);
       } else if (op === 'send-notebook') {
         await handleSendToNotebook(sheetOpBtn);
-      } else if (op === 'save-project') {
-        openSheet('');
-        await handleSaveProject();
+      } else if (op === 'open-save-project') {
+        await openSheet('save-project');
+      } else if (op === 'commit-save-project') {
+        await commitCloudProjectSave(sheetOpBtn);
+      } else if (op === 'open-save-tpl') {
+        await openSheet('save-tpl');
+      } else if (op === 'commit-save-tpl') {
+        await commitCloudTemplateSave(sheetOpBtn);
       } else if (op === 'open-projects') {
-        openSheet('projects');
+        await openSheet('projects');
+      } else if (op === 'refresh-projects') {
+        await loadCloudProjects();
       } else if (op === 'open-json') {
-        openSheet('json');
+        await openSheet('json');
       } else if (op === 'commit-text') {
         const mainEl = container.querySelector('#px-edit-main');
         const subEl = container.querySelector('#px-edit-sub');
@@ -3198,11 +4048,21 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
+    // اعتماد الغلاف لمنشور موجود مباشرة
+    const applyPostBtn = el.closest('[data-px-apply-post]');
+    if (applyPostBtn instanceof HTMLButtonElement) {
+      const pid = applyPostBtn.getAttribute('data-px-apply-post') || '';
+      await handleApplyCoverToPost(pid, applyPostBtn);
+      return;
+    }
+
     // سحب منشور جاهز
     const pullId = el.closest('[data-px-pull-post]')?.getAttribute('data-px-pull-post');
     if (pullId && Array.isArray(recentPostsCache)) {
       const p = recentPostsCache.find((x) => x.id === pullId);
       if (p) {
+        linkedPostId = p.id;
+        linkedPostTitle = p.title || '';
         editorState.headlineText = p.title || editorState.headlineText;
         editorState.subtitleText = p.sourceLabel || p.sectionName || editorState.subtitleText;
         if (p.isBreaking) {
@@ -3223,31 +4083,60 @@ export async function renderDesignerView(container, params = {}) {
       return;
     }
 
-    // فتح وحذف مشروع محلي
+    // فتح وحذف مشروع سحابي
     const loadProjId = el.closest('[data-px-load-proj]')?.getAttribute('data-px-load-proj');
     if (loadProjId) {
-      const pr = readSavedProjects().find((x) => x.id === loadProjId);
+      const pr = cloudProjectsList.find((x) => x.id === loadProjId);
       if (pr?.editorState) {
         if (pr.templateId && allTemplates.some((t) => t.id === pr.templateId)) {
           selectedTemplateId = pr.templateId;
         }
         editorState = cloneState(pr.editorState);
-        if (pr.photoUrl) photoSrc = pr.photoUrl;
+        photoSrc = pr.photoUrl || '';
+        currentProjectId = pr.source === 'cloud' ? pr.id : '';
+        currentProjectName = pr.name || '';
+        currentProjectShared = Boolean(pr.isSharedWithTeam);
+        linkedPostId = pr.linkedPostId || '';
+        cloudSyncStatus = pr.source === 'cloud' ? 'synced' : 'dirty';
+
         openSheet('');
-        pushHistoryNow();
+        pushHistoryNow({ skipDirty: true });
         renderHudUI();
         fitCanvasToStage();
         scheduleCanvasRedraw();
-        showToast(`تم فتح المشروع «${pr.name}».`, { type: 'success' });
+        showToast(`تم فتح المشروع «${pr.name}» بكل طبقاته وصوره.`, { type: 'success' });
       }
       return;
     }
 
-    const delProjId = el.closest('[data-px-del-proj]')?.getAttribute('data-px-del-proj');
-    if (delProjId) {
-      const next = readSavedProjects().filter((x) => x.id !== delProjId);
-      writeSavedProjects(next);
-      renderSheetUI();
+    const delProjBtn = el.closest('[data-px-del-proj]');
+    if (delProjBtn instanceof HTMLButtonElement) {
+      const pid = delProjBtn.getAttribute('data-px-del-proj') || '';
+      const pr = cloudProjectsList.find((x) => x.id === pid);
+      if (!pr) return;
+      const ok = await confirmModal({
+        title: 'حذف المشروع السحابي',
+        icon: 'trash-2',
+        tone: 'danger',
+        message: `سيتم حذف مشروع «${pr.name}» نهائياً من السحابة. هل أنت متأكد؟`,
+        confirmText: 'حذف نهائي',
+        cancelText: 'إلغاء',
+      });
+      if (!ok || disposed) return;
+
+      try {
+        await deleteCloudDesignerProject(pid);
+        cloudProjectsList = cloudProjectsList.filter((x) => x.id !== pid);
+        if (currentProjectId === pid) {
+          currentProjectId = '';
+          cloudSyncStatus = 'dirty';
+          renderHudUI();
+        }
+        renderSheetUI();
+        showToast('تم حذف المشروع السحابي.', { type: 'info' });
+      } catch (err) {
+        showToast(err?.message || 'تعذّر حذف المشروع.', { type: 'error' });
+      }
       return;
     }
 
@@ -3258,7 +4147,9 @@ export async function renderDesignerView(container, params = {}) {
       if (op === 'copy-prompt') {
         await copyToClipboard(GEMINI_TEMPLATE_SPEC_PROMPT, 'تم نسخ أمر توليد قالب Gemini.');
       } else if (op === 'export-cur') {
-        const exported = exportTemplateJsonFromState(getSelectedTemplate(), editorState);
+        const exported = exportTemplateJsonFromState(getSelectedTemplate(), editorState, {
+          defaultPhotoUrl: /^https?:\/\//i.test(photoSrc) ? photoSrc : '',
+        });
         jsonDraft = JSON.stringify(exported, null, 2);
         renderSheetUI();
         await copyToClipboard(jsonDraft, 'تم توليد ونسخ كود JSON لتصميمك.');
@@ -3268,6 +4159,7 @@ export async function renderDesignerView(container, params = {}) {
           jsonPreviewTemplate = norm;
           const prevTitle = editorState.headlineText;
           editorState = buildDefaultEditorStateForTemplate(norm, { title: prevTitle });
+          if (norm.photo?.defaultImageUrl) photoSrc = norm.photo.defaultImageUrl;
           openSheet('');
           pushHistoryNow();
           fitCanvasToStage();
@@ -3281,9 +4173,13 @@ export async function renderDesignerView(container, params = {}) {
         openSheet('');
         scheduleCanvasRedraw();
       } else if (op === 'save-cloud') {
-        setButtonBusy(jsonOpBtn, true, 'حفظ...');
+        setButtonBusy(jsonOpBtn, true, 'جارٍ الحفظ...');
         try {
-          const saved = await saveCustomTemplate(jsonDraft);
+          const cleanCanvas = await renderCleanCanvasForExport();
+          const saved = await saveCustomTemplate(jsonDraft, {
+            photoSrc: /^https?:\/\//i.test(photoSrc) ? photoSrc : '',
+            canvas: cleanCanvas,
+          });
           if (disposed) return;
           jsonPreviewTemplate = null;
           allTemplates = [saved, ...allTemplates.filter((t) => t.id !== saved.id)];
@@ -3293,27 +4189,12 @@ export async function renderDesignerView(container, params = {}) {
           scheduleCanvasRedraw();
           showToast(`تم حفظ القالب «${saved.name}» في السحابة للفريق.`, { type: 'success' });
         } catch (err) {
-          if (!disposed) showToast(err?.message || 'تعذّر حفظ القالب.', { type: 'error' });
+          if (!disposed) {
+            showToast(err?.message || 'تعذّر حفظ القالب.', { type: 'error', duration: 5500 });
+          }
         } finally {
           if (!disposed) setButtonBusy(jsonOpBtn, false);
         }
-      } else if (op === 'delete-cloud') {
-        const cur = getSelectedTemplate();
-        if (cur.source !== 'custom') return;
-        const ok = await confirmModal({
-          title: 'حذف القالب السحابي',
-          icon: 'trash-2',
-          tone: 'danger',
-          message: `هل تريد حذف القالب «${cur.name}»؟`,
-          confirmText: 'حذف',
-          cancelText: 'إلغاء',
-        });
-        if (!ok || disposed) return;
-        await deleteCustomTemplate(cur.id);
-        allTemplates = allTemplates.filter((t) => t.id !== cur.id);
-        templateSearchIndex.updateItems(allTemplates);
-        selectedTemplateId = allTemplates[0]?.id || '';
-        scheduleCanvasRedraw();
       }
     }
   };
