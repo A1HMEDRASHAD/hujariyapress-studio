@@ -1,9 +1,11 @@
 // =============================================================================
 // النواة المعزولة والموجّه الرئيسي — استوديو حجرية برس (Hujariya Press)
-// إقلاع فوري بلا انتظار + وضع ملء الشاشة للدفتر والمونتاج وغرف المحادثة السرية
-// تفعيل المراحل 1 (الدفتر) + 2 (المنشورات) + 3 (غرفة الأخبار) + 4 (المونتاج)
-//             + 5 (ملفات القضايا والتغطيات الحية) + 6 (الكادر والصلاحيات)
-//             + 7 (المراسلات السرية + مركز الإشعارات والتعاميم وإشعارات الهاتف)
+// المنظومة المكتملة (المراحل 1 إلى 8):
+//   1: الدفتر الأبيض | 2: المنشورات والمراجعة | 3: غرفة الأخبار | 4: مونتاج الصور
+//   5: ملفات القضايا والتغطيات الحية | 6: الكادر والصلاحيات والحوكمة
+//   7: المراسلات السرية بملء الشاشة ومركز الإشعارات | 8: مركز المطور وحسابي والأمان
+//      وملاحظاتي الشخصية والدعم الفني والإحصائيات والتقارير
+// + قفل تلقائي بالبصمة الحقيقية للهاتف (WebAuthn) ورمز PIN + مزامنة إعدادات النظام
 // safeImport معزول + منع سباق الرسم + زر الرجوع للهاتف + حارس المسودات
 // صفر إيموجي — أيقونات هندسية عبر Lucide فقط
 // =============================================================================
@@ -60,13 +62,22 @@ let historyDepth = 0;
 let suppressNextPopstate = false;
 let popstateBusy = false;
 let swMessageListenerBound = false;
+let autoLockListenerBound = false;
+let lastHiddenAt = 0;
+let initialLockCheckedUid = '';
+let hydratedSettingsUid = '';
 let lastOnlineState = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
 
 // مقبضا الهيكل الرسمي (js/shell/header.js و js/shell/dock.js)
 let customHeaderRenderer = null;
 let customDockRenderer = null;
 
-// خريطة المسارات المبنية فعلياً (تمنع أي محاولة تحميل لمسار لم تُبنَ مرحلته بعد)
+// مفاتيح القفل بالبصمة الحقيقية للهاتف (مطابقة حرفياً لـ js/views/profile/profile.js)
+const BIO_CRED_PREFIX = 'hp_bio_cred_v1_';
+const BIO_AUTOLOCK_PREFIX = 'hp_bio_autolock_v1_';
+const AUTO_LOCK_BACKGROUND_GRACE_MS = 60000; // 60 ثانية مهلة ذكية لتجنب القفل عند رفع الصور
+
+// خريطة المسارات المبنية بالكامل (جميع المراحل 1 إلى 8)
 const BUILT_ROUTE_MODULES = Object.freeze({
   dashboard: '../views/dashboard/dashboard.js',
   notebook: '../views/notebook/notebook.js',
@@ -81,9 +92,22 @@ const BUILT_ROUTE_MODULES = Object.freeze({
   messages: '../views/chat/chat.js',
   alerts: '../views/notifications/notifications.js',
   notifications: '../views/notifications/notifications.js',
+  developer: '../views/developer/developer.js',
+  settings: '../views/developer/developer.js',
+  dev: '../views/developer/developer.js',
+  profile: '../views/profile/profile.js',
+  account: '../views/profile/profile.js',
+  security: '../views/profile/profile.js',
+  notes: '../views/notes/notes.js',
+  my_notes: '../views/notes/notes.js',
+  support: '../views/support/support.js',
+  tickets: '../views/support/support.js',
+  analytics: '../views/analytics/analytics.js',
+  reports: '../views/analytics/analytics.js',
+  stats: '../views/analytics/analytics.js',
 });
 
-// تعريفات احتياطية للمسارات المبنية في حال اختلاف التسمية داخل constants.js
+// تعريفات احتياطية للمسارات في حال اختلاف التسمية داخل constants.js
 const FALLBACK_ROUTE_DEFS = Object.freeze({
   chat: {
     id: 'chat',
@@ -125,6 +149,90 @@ const FALLBACK_ROUTE_DEFS = Object.freeze({
     icon: 'bell',
     phase: 7,
   },
+  developer: {
+    id: 'developer',
+    title: 'مركز المطور وإعدادات المنظومة',
+    icon: 'terminal',
+    phase: 8,
+    developerOnly: true,
+  },
+  settings: {
+    id: 'settings',
+    title: 'مركز المطور وإعدادات المنظومة',
+    icon: 'terminal',
+    phase: 8,
+    developerOnly: true,
+  },
+  dev: {
+    id: 'dev',
+    title: 'مركز المطور وإعدادات المنظومة',
+    icon: 'terminal',
+    phase: 8,
+    developerOnly: true,
+  },
+  profile: {
+    id: 'profile',
+    title: 'حسابي والأمان',
+    icon: 'user-cog',
+    phase: 8,
+  },
+  account: {
+    id: 'account',
+    title: 'حسابي والأمان',
+    icon: 'user-cog',
+    phase: 8,
+  },
+  security: {
+    id: 'security',
+    title: 'حسابي والأمان',
+    icon: 'user-cog',
+    phase: 8,
+  },
+  notes: {
+    id: 'notes',
+    title: 'ملاحظاتي الشخصية',
+    icon: 'sticky-note',
+    phase: 8,
+  },
+  my_notes: {
+    id: 'my_notes',
+    title: 'ملاحظاتي الشخصية',
+    icon: 'sticky-note',
+    phase: 8,
+  },
+  support: {
+    id: 'support',
+    title: 'مركز الدعم الفني',
+    icon: 'life-buoy',
+    phase: 8,
+  },
+  tickets: {
+    id: 'tickets',
+    title: 'مركز الدعم الفني',
+    icon: 'life-buoy',
+    phase: 8,
+  },
+  analytics: {
+    id: 'analytics',
+    title: 'الإحصائيات والتقارير',
+    icon: 'bar-chart-3',
+    phase: 8,
+    requiredPermission: 'canViewAnalytics',
+  },
+  reports: {
+    id: 'reports',
+    title: 'الإحصائيات والتقارير',
+    icon: 'bar-chart-3',
+    phase: 8,
+    requiredPermission: 'canViewAnalytics',
+  },
+  stats: {
+    id: 'stats',
+    title: 'الإحصائيات والتقارير',
+    icon: 'bar-chart-3',
+    phase: 8,
+    requiredPermission: 'canViewAnalytics',
+  },
 });
 
 const ROUTE_ALIASES = Object.freeze({
@@ -134,18 +242,336 @@ const ROUTE_ALIASES = Object.freeze({
   messages: ['messages', 'chat', 'secret_chat'],
   alerts: ['alerts', 'notifications'],
   notifications: ['notifications', 'alerts'],
+  developer: ['developer', 'settings', 'dev'],
+  settings: ['developer', 'settings', 'dev'],
+  dev: ['developer', 'settings', 'dev'],
+  profile: ['profile', 'account', 'security'],
+  account: ['profile', 'account', 'security'],
+  security: ['profile', 'account', 'security'],
+  notes: ['notes', 'my_notes'],
+  my_notes: ['notes', 'my_notes'],
+  support: ['support', 'tickets'],
+  tickets: ['support', 'tickets'],
+  analytics: ['analytics', 'reports', 'stats'],
+  reports: ['analytics', 'reports', 'stats'],
+  stats: ['analytics', 'reports', 'stats'],
 });
 
 const CHAT_ROUTE_IDS = new Set(['chat', 'secret_chat', 'secret-chat', 'messages']);
+const DEV_ROUTE_IDS = new Set(['developer', 'settings', 'dev']);
+const ANALYTICS_ROUTE_IDS = new Set(['analytics', 'reports', 'stats']);
 
 // المسارات التي تفتح افتراضياً بوضع ملء الشاشة (تُخفي البانر العلوي لصالح مساحة العمل)
 const FULLSCREEN_ROUTES = new Set(['notebook', 'designer']);
 
 // المرحلة الحالية المكتملة في البناء
-const ACTIVE_BUILT_PHASE = 7;
+const ACTIVE_BUILT_PHASE = 8;
 
 // =============================================================================
-// 1. إدارة وضع ملء الشاشة وإشعار الشريط السفلي المتكيّف
+// 1. محرك القفل التلقائي ببصمة الهاتف الحقيقية (WebAuthn) ورمز PIN
+// =============================================================================
+
+function getStoredBioCredId(uid) {
+  try {
+    return window.localStorage.getItem(`${BIO_CRED_PREFIX}${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function isBioAutoLockEnabled(uid) {
+  try {
+    return window.localStorage.getItem(`${BIO_AUTOLOCK_PREFIX}${uid}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function base64UrlToUint8Array(base64Url) {
+  const pad = '='.repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  const buf = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function verifyDeviceBiometricsForLock(uid) {
+  const credId = getStoredBioCredId(uid);
+  if (!credId || !window.PublicKeyCredential || typeof navigator.credentials?.get !== 'function') {
+    throw new Error('البصمة غير مهيّأة على هذا الجهاز.');
+  }
+
+  const challenge = new Uint8Array(32);
+  crypto.getRandomValues(challenge);
+
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge,
+      rpId: window.location.hostname,
+      allowCredentials: [
+        {
+          id: base64UrlToUint8Array(credId),
+          type: 'public-key',
+          transports: ['internal'],
+        },
+      ],
+      userVerification: 'required',
+      timeout: 60000,
+    },
+  });
+
+  if (!assertion) {
+    throw new Error('لم يكتمل التحقق ببصمة الهاتف.');
+  }
+  return true;
+}
+
+function removeStudioLockOverlay() {
+  const existing = document.getElementById('hp-studio-lock-overlay');
+  if (existing) existing.remove();
+  delete document.body.dataset.studioLocked;
+}
+
+function maybeTriggerStudioAutoLock(state = getState()) {
+  if (!isActiveStaff(state)) return;
+  if (document.getElementById('hp-studio-lock-overlay')) return;
+
+  const staff = state.auth?.staff || {};
+  const user = state.auth?.user || {};
+  const uid = user.uid || staff.uid || '';
+  if (!uid || !isBioAutoLockEnabled(uid)) return;
+
+  const hasBioOnDevice = Boolean(staff.passkeyEnabled && getStoredBioCredId(uid));
+  const hasPin = Boolean(staff.pinHash && staff.pinSalt);
+  if (!hasBioOnDevice && !hasPin) return;
+
+  const displayName = staff.displayName || user.displayName || 'عضو الكادر';
+  const pinHash = String(staff.pinHash || '');
+  const pinSalt = String(staff.pinSalt || '');
+
+  document.body.dataset.studioLocked = 'on';
+
+  const overlay = document.createElement('div');
+  overlay.id = 'hp-studio-lock-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.style.cssText = [
+    'position:fixed',
+    'inset:0',
+    'z-index:9999',
+    'display:flex',
+    'align-items:center',
+    'justify-content:center',
+    'padding:20px',
+    'background:linear-gradient(165deg,rgba(255,248,249,0.97) 0%,rgba(255,228,233,0.97) 100%)',
+    'backdrop-filter:blur(26px)',
+    '-webkit-backdrop-filter:blur(26px)',
+  ].join(';');
+
+  overlay.innerHTML = `
+    <div style="width:min(100%,390px);border-radius:32px;padding:26px 20px;background:rgba(255,255,255,0.96);border:1px solid rgba(225,29,72,0.22);box-shadow:0 24px 60px -12px rgba(30,14,22,0.24);display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">
+      <span style="width:66px;height:66px;border-radius:23px;background:linear-gradient(145deg,#fb4b6a,#e11d48);color:#fff;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 12px 26px -6px rgba(225,29,72,0.46);">
+        ${iconHtml(hasBioOnDevice ? 'fingerprint' : 'lock', 'hp-icon hp-icon-lg')}
+      </span>
+
+      <div>
+        <h2 style="font-family:var(--hp-font-heading);font-size:1.15rem;font-weight:800;color:#1e161d;">
+          الاستوديو مقفل أمنياً
+        </h2>
+        <p style="font-size:0.82rem;color:#87717f;margin-top:4px;">
+          أهلاً ${escapeHtml(displayName)} — تحقّق ببصمة هاتفك للمتابعة
+        </p>
+      </div>
+
+      ${
+        hasBioOnDevice
+          ? `
+            <button
+              type="button"
+              style="width:100%;height:46px;border-radius:23px;border:0;background:linear-gradient(145deg,#fb4b6a,#e11d48,#be123c);color:#fff;font-family:var(--hp-font-heading);font-size:0.86rem;font-weight:800;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;box-shadow:0 10px 22px -5px rgba(225,29,72,0.45);"
+              data-boot-lock-op="bio"
+            >
+              ${iconHtml('fingerprint', 'hp-icon')}
+              <span>فتح ببصمة الهاتف / الوجه</span>
+            </button>
+          `
+          : ''
+      }
+
+      ${
+        hasPin
+          ? `
+            <div style="width:100%;display:flex;gap:8px;margin-top:4px;">
+              <input
+                type="password"
+                inputmode="numeric"
+                maxlength="6"
+                style="flex:1;height:44px;border-radius:16px;border:1px solid rgba(225,29,72,0.24);background:#fff;padding:0 12px;text-align:center;letter-spacing:6px;font-family:var(--hp-font-mono);font-size:0.95rem;font-weight:800;color:#1e161d;direction:ltr;"
+                placeholder="رمز PIN"
+                data-boot-lock-pin
+              >
+              <button
+                type="button"
+                style="height:44px;padding:0 16px;border-radius:16px;border:1px solid rgba(225,29,72,0.22);background:#ffe4e6;color:#e11d48;font-family:var(--hp-font-heading);font-size:0.82rem;font-weight:800;cursor:pointer;"
+                data-boot-lock-op="pin"
+              >
+                فتح
+              </button>
+            </div>
+          `
+          : ''
+      }
+
+      <div data-boot-lock-err style="font-size:0.78rem;font-weight:800;color:#dc2626;min-height:18px;"></div>
+
+      <button
+        type="button"
+        style="border:0;background:transparent;color:#87717f;font-family:var(--hp-font-heading);font-size:0.75rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:5px;"
+        data-boot-lock-op="logout"
+      >
+        ${iconHtml('log-out', 'hp-icon hp-icon-sm')}
+        <span>تسجيل الخروج من هذا الحساب</span>
+      </button>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  renderIcons(overlay);
+
+  const setErr = (msg) => {
+    const el = overlay.querySelector('[data-boot-lock-err]');
+    if (el) el.textContent = msg || '';
+  };
+
+  const unlock = () => {
+    removeStudioLockOverlay();
+  };
+
+  const attemptBio = async () => {
+    setErr('');
+    try {
+      await verifyDeviceBiometricsForLock(uid);
+      unlock();
+    } catch (err) {
+      setErr(
+        err?.name === 'NotAllowedError'
+          ? 'تم إلغاء التحقق بالبصمة؛ حاول مجدداً أو استخدم رمز PIN.'
+          : err?.message || 'تعذّر التحقق بالبصمة.'
+      );
+    }
+  };
+
+  const attemptPin = async () => {
+    const inp = overlay.querySelector('[data-boot-lock-pin]');
+    const entered = inp instanceof HTMLInputElement ? inp.value.trim() : '';
+    if (!entered) {
+      setErr('أدخل رمز PIN أولاً.');
+      return;
+    }
+    const computed = await sha256Hex(`${pinSalt}:${entered}:${uid}`);
+    if (computed === pinHash) {
+      unlock();
+    } else {
+      setErr('رمز PIN غير صحيح؛ حاول مجدداً.');
+      if (inp instanceof HTMLInputElement) {
+        inp.value = '';
+        inp.focus();
+      }
+    }
+  };
+
+  overlay.addEventListener('click', async (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest('[data-boot-lock-op]') : null;
+    if (!(btn instanceof HTMLButtonElement)) return;
+    const op = btn.getAttribute('data-boot-lock-op');
+    if (op === 'bio') {
+      await attemptBio();
+    } else if (op === 'pin') {
+      await attemptPin();
+    } else if (op === 'logout') {
+      removeStudioLockOverlay();
+      await logoutStudio();
+    }
+  });
+
+  const pinInput = overlay.querySelector('[data-boot-lock-pin]');
+  if (pinInput instanceof HTMLInputElement) {
+    pinInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        attemptPin();
+      }
+    });
+  }
+
+  if (hasBioOnDevice) {
+    window.setTimeout(attemptBio, 260);
+  }
+}
+
+function installAutoLockVisibilityListener() {
+  if (autoLockListenerBound) return;
+  autoLockListenerBound = true;
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      lastHiddenAt = Date.now();
+      return;
+    }
+
+    if (
+      document.visibilityState === 'visible' &&
+      lastHiddenAt > 0 &&
+      Date.now() - lastHiddenAt >= AUTO_LOCK_BACKGROUND_GRACE_MS
+    ) {
+      lastHiddenAt = 0;
+      maybeTriggerStudioAutoLock(getState());
+    }
+  });
+}
+
+// =============================================================================
+// 2. مزامنة إعدادات المنظومة السحابية والخطوط العربية في الخلفية
+// =============================================================================
+
+async function hydrateSystemSettingsQuietly(uid) {
+  if (!uid || hydratedSettingsUid === uid) return;
+  hydratedSettingsUid = uid;
+
+  const res = await safeImport('../services/system-service.js', {
+    label: 'خدمة إعدادات المنظومة',
+    quietIfMissing: true,
+  });
+  if (!res.ok) return;
+
+  try {
+    if (typeof res.module.loadAllSystemSettings === 'function') {
+      const settings = await res.module.loadAllSystemSettings();
+      if (
+        settings?.fonts?.length &&
+        typeof res.module.injectCustomFontsIntoDocument === 'function'
+      ) {
+        res.module.injectCustomFontsIntoDocument(settings.fonts);
+      }
+    }
+  } catch {
+    // لا يعطّل عمل الاستوديو عند ضعف الشبكة
+  }
+}
+
+// =============================================================================
+// 3. إدارة وضع ملء الشاشة وإشعار الشريط السفلي المتكيّف
 // =============================================================================
 
 /**
@@ -188,7 +614,7 @@ function getRouteDefinition(routeId) {
 }
 
 // =============================================================================
-// 2. التحميل الكسول المعزول مع كسر ذاكرة الفشل عند إعادة المحاولة (safeImport)
+// 4. التحميل الكسول المعزول مع كسر ذاكرة الفشل عند إعادة المحاولة (safeImport)
 // =============================================================================
 
 function appendRetryBust(modulePath) {
@@ -282,7 +708,7 @@ async function ensureShellRenderersLoaded() {
 }
 
 // =============================================================================
-// 3. تسجيل عامل الخدمة المحصّن بصمت بعد اكتمال الإقلاع
+// 5. تسجيل عامل الخدمة المحصّن بصمت بعد اكتمال الإقلاع
 // =============================================================================
 
 function pingServiceWorkerVersion(worker) {
@@ -367,7 +793,7 @@ function registerServiceWorkerDeferred() {
 }
 
 // =============================================================================
-// 4. تحليل المسارات، التحقق من الصلاحيات، وبناء الروابط
+// 6. تحليل المسارات، التحقق من الصلاحيات، وبناء الروابط
 // =============================================================================
 
 function parseRouteFromHash(rawHash = window.location.hash) {
@@ -413,8 +839,9 @@ export function canAccessRoute(routeIdOrDef, state = getState()) {
 
   if (!routeDef || !isActiveStaff(state)) return false;
 
-  if (routeDef.developerOnly && !isDeveloper(state)) {
-    return false;
+  // مركز المطور محصور بمطور المنصة فقط
+  if (routeDef.developerOnly || DEV_ROUTE_IDS.has(routeDef.id)) {
+    return isDeveloper(state);
   }
 
   // استوديو مونتاج الصور المستقل محصور بالمطور والإدارة ومن يُمنح صلاحيته فقط
@@ -433,6 +860,15 @@ export function canAccessRoute(routeIdOrDef, state = getState()) {
       isDeveloper(state) ||
       isAdmin(state) ||
       hasPermission('canDelegatePermissions', state)
+    );
+  }
+
+  // الإحصائيات والتقارير التحريرية
+  if (ANALYTICS_ROUTE_IDS.has(routeDef.id)) {
+    return (
+      isDeveloper(state) ||
+      isAdmin(state) ||
+      hasPermission('canViewAnalytics', state)
     );
   }
 
@@ -457,7 +893,7 @@ export function canAccessRoute(routeIdOrDef, state = getState()) {
 }
 
 // =============================================================================
-// 5. إدارة شريط الطوارئ والهيكل (البانر العلوي والشريط السفلي المتكيّف)
+// 7. إدارة شريط الطوارئ والهيكل (البانر العلوي والشريط السفلي المتكيّف)
 // =============================================================================
 
 export function registerShellRenderers({ header = null, dock = null } = {}) {
@@ -650,11 +1086,10 @@ function unmountStudioChrome() {
 }
 
 // =============================================================================
-// 6. شاشة الانتظار النظيفة للأقسام المجدولة في المرحلة الأخيرة (المرحلة 8)
+// 8. شاشة احتياطية نظيفة لأي مسار غير معرّف ولوحة عزل الأخطاء
 // =============================================================================
 
 function renderPhaseHubView(container, routeDef) {
-  const targetPhase = routeDef?.phase || ACTIVE_BUILT_PHASE + 1;
   const routeIcon = routeDef?.icon || 'layers';
 
   container.innerHTML = `
@@ -665,16 +1100,16 @@ function renderPhaseHubView(container, routeDef) {
         </span>
 
         <span class="hp-badge hp-badge-crimson">
-          ${iconHtml('clock', 'hp-icon hp-icon-sm')}
-          <span>مجدول في المرحلة ${escapeHtml(String(targetPhase))}</span>
+          ${iconHtml('compass', 'hp-icon hp-icon-sm')}
+          <span>الإصدار المكتمل — المرحلة ${escapeHtml(String(ACTIVE_BUILT_PHASE))}</span>
         </span>
 
         <h1 style="font-size:1.18rem;font-weight:800;">
-          قسم «${escapeHtml(routeDef?.title || 'القسم المطلوب')}» قيد التجهيز
+          المسار المطلوب غير متاح حالياً
         </h1>
 
         <p style="font-size:0.86rem;color:var(--hp-ink-secondary);max-width:420px;line-height:1.6;">
-          سيتم تفعيل هذا القسم بالكامل ضمن المرحلة النهائية دون المساس بالأقسام الجاهزة حالياً.
+          يمكنك العودة إلى غرفة الأخبار أو الانتقال مباشرة إلى أي قسم من أقسام الاستوديو.
         </p>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px;">
@@ -711,10 +1146,6 @@ function renderPhaseHubView(container, routeDef) {
     container.removeEventListener('click', onViewClick);
   };
 }
-
-// =============================================================================
-// 7. لوحة عزل الأخطاء للشاشات الفرعية
-// =============================================================================
 
 function renderIsolatedRouteError(container, routeDef, importError) {
   const isOnDashboard = routeDef?.id === 'dashboard';
@@ -768,7 +1199,7 @@ function renderIsolatedRouteError(container, routeDef, importError) {
 }
 
 // =============================================================================
-// 8. المحرك الرئيسي لعرض الشاشات مع منع التداخل والتحميل الهادئ
+// 9. المحرك الرئيسي لعرض الشاشات مع منع التداخل والتحميل الهادئ
 // =============================================================================
 
 function cleanupActiveView() {
@@ -804,6 +1235,9 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
 
   // 1) شاشة الدخول عند عدم المصادقة أو التجميد
   if (!isActiveStaff(state)) {
+    initialLockCheckedUid = '';
+    hydratedSettingsUid = '';
+    removeStudioLockOverlay();
     setFullscreenMode(false);
     dispatchRouteLifecycleEvent('hp:route-will-change', { routeId: 'login', params: {} });
     cleanupActiveView();
@@ -813,6 +1247,16 @@ async function renderCurrentRoute({ forceReload = false, retryBust = false } = {
     document.title = `بوابة الدخول | ${ORG_INFO.studioName}`;
     activeCleanup = renderLoginView(mainEl);
     return;
+  }
+
+  // مزامنة إعدادات المنظومة السحابية والخطوط والقفل التلقائي بالبصمة مرة واحدة عند الدخول
+  const activeUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
+  if (activeUid) {
+    hydrateSystemSettingsQuietly(activeUid);
+    if (initialLockCheckedUid !== activeUid) {
+      initialLockCheckedUid = activeUid;
+      maybeTriggerStudioAutoLock(state);
+    }
   }
 
   // 2) تثبيت الهيكل الرسمي مرة واحدة
@@ -914,7 +1358,7 @@ export function reloadCurrentView({ retryBust = false } = {}) {
 }
 
 // =============================================================================
-// 9. التنقل الآمن، حارس المسودات، ودعم زر الرجوع الفعلي في الهاتف
+// 10. التنقل الآمن، حارس المسودات، ودعم زر الرجوع الفعلي في الهاتف
 // =============================================================================
 
 async function confirmLeaveIfUnsaved() {
@@ -1056,7 +1500,7 @@ function installHistoryNavigationListener() {
 }
 
 // =============================================================================
-// 10. نقطة الإقلاع الرئيسية السريعة للاستوديو (Instant Bootstrap)
+// 11. نقطة الإقلاع الرئيسية السريعة للاستوديو (Instant Bootstrap)
 // =============================================================================
 
 async function bootstrapStudio() {
@@ -1071,6 +1515,7 @@ async function bootstrapStudio() {
     initDiagnostics();
     installExternalLinkGuard();
     installHistoryNavigationListener();
+    installAutoLockVisibilityListener();
     applyEmergencyToDom(getState().settings.emergency);
 
     const fromHash = parseRouteFromHash(window.location.hash);
