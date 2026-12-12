@@ -1,6 +1,6 @@
 // =============================================================================
 // الشريط السفلي الزجاجي العصري المتكيّف على مستوى النظام — استوديو حجرية برس
-// هوية One UI + Apple Liquid Glass — كبسولة زجاجية بمؤشر منزلق زنبركي ناعم
+// هوية زجاجية نهارية انسيابية (Liquid Glass Squircle) — أيقونات صافية بدون نصوص
 // تنقل نظيف مباشر (بلا زر «المزيد») + ظهور «المراسلات» وعدّادها اللحظي للمخوّلين فقط
 // توافق كامل مع الدفتر الأبيض والشاشات الفرعية (طيّ، لوحة منبثقة، preserveFocus، scroll)
 // صفر إيموجي — أيقونات Lucide فقط
@@ -169,7 +169,7 @@ export function setDockHidden(hidden) {
 }
 
 // =============================================================================
-// 2. بناء عناصر التنقل الرئيسية النظيفة (مفلترة بالصلاحيات وبلا زر «المزيد»)
+// 2. بناء عناصر التنقل الرئيسية النظيفة (أيقونات صافية + فلترة بالصلاحيات)
 // =============================================================================
 
 function buildPrimaryDockItems(state) {
@@ -208,12 +208,12 @@ function buildPrimaryDockItems(state) {
     },
   ];
 
-  // استوديو المونتاج للمخوّلين به، أو «مباشر» لمن لا يملك صلاحية المونتاج
+  // استوديو المونتاج الصحفي (أيقونة الطبقات الاحترافية)، أو «مباشر» لمن لا يملك صلاحية المونتاج
   if (canOpenDesigner) {
     items.push({
       id: 'designer',
-      label: 'مونتاج',
-      icon: 'image',
+      label: 'استوديو المونتاج',
+      icon: 'layers',
       badge: 0,
       liveDot: false,
     });
@@ -231,7 +231,7 @@ function buildPrimaryDockItems(state) {
   if (canOpenChat) {
     items.push({
       id: chatRouteId,
-      label: 'المراسلات',
+      label: 'المراسلات السرية',
       icon: 'message-circle',
       badge: unreadChat,
       liveDot: false,
@@ -268,16 +268,16 @@ function buildDefaultDockHtml(state) {
       return `
         <button
           type="button"
-          class="hp-dock-item ${isActive ? 'is-active' : ''}"
+          class="hp-dock-item is-icon-only ${isActive ? 'is-active' : ''}"
           data-dock-id="${escapeAttr(item.id)}"
           aria-label="${escapeAttr(item.label)}"
+          title="${escapeAttr(item.label)}"
           aria-current="${isActive ? 'page' : 'false'}"
         >
           <span class="hp-dock-item-icon">
             ${iconHtml(item.icon, 'hp-icon')}
             ${badgeHtml}
           </span>
-          <span class="hp-dock-item-label">${escapeHtml(item.label)}</span>
         </button>
       `;
     })
@@ -285,8 +285,8 @@ function buildDefaultDockHtml(state) {
 
   return `
     <div class="hp-dock-shell hp-dock-wrap">
-      <div class="hp-dock-capsule">
-        <nav class="hp-dock-nav" data-dock-nav aria-label="التنقل الرئيسي للاستوديو">
+      <div class="hp-dock-capsule is-pure-icons">
+        <nav class="hp-dock-nav is-pure-icons" data-dock-nav aria-label="التنقل الرئيسي للاستوديو">
           <span class="hp-dock-indicator" data-dock-indicator aria-hidden="true"></span>
           ${buttonsHtml}
         </nav>
@@ -587,7 +587,7 @@ export function renderStudioDock(dockHost) {
       .map((i) => `${i.id}:${i.badge}:${i.liveDot ? 1 : 0}`)
       .join('|');
 
-    // عند بقاء عناصر الشريط كما هي، نبدّل الحالة النشطة فقط لتنزلق الكبسولة القرمزية بسلاسة
+    // عند بقاء عناصر الشريط كما هي، نبدّل الحالة النشطة فقط لينزلق المؤشر القرمزي بسلاسة
     if (renderedMode === 'default' && nextSignature === lastNavSignature) {
       dockHost.querySelectorAll('[data-dock-id]').forEach((btn) => {
         const id = btn.getAttribute('data-dock-id');
@@ -653,8 +653,8 @@ export function renderStudioDock(dockHost) {
 
     const relX = (clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
     const relY = (clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
-    const pullX = Math.max(-4, Math.min(4, relX * 4));
-    const pullY = Math.max(-3, Math.min(3, relY * 3));
+    const pullX = Math.max(-3.5, Math.min(3.5, relX * 3.5));
+    const pullY = Math.max(-2.5, Math.min(2.5, relY * 2.5));
 
     item.style.setProperty('--mag-x', `${pullX.toFixed(2)}px`);
     item.style.setProperty('--mag-y', `${pullY.toFixed(2)}px`);
