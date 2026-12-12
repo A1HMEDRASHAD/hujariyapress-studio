@@ -1,7 +1,8 @@
 // =============================================================================
 // شاشة «مركز المطور وإعدادات المنظومة» — استوديو حجرية برس (Hujariya Press)
 // 6 تبويبات: الهوية والشعارات + مكتبة القوالب وإخفاء الافتراضي + الأقسام
-//            + الخطوط العربية + الطوارئ والإعلانات + النطاقات و VAPID والمراسلات
+//            + الخطوط العربية (رفع محلي مباشر إلى R2 + معاينة حية)
+//            + الطوارئ والإعلانات + النطاقات و VAPID والمراسلات
 // هوية نهارية زجاجية عصرية (One UI + Liquid Glass) — صفر إيموجي — Lucide فقط
 // =============================================================================
 
@@ -26,6 +27,8 @@ import {
 } from '../../core/ui.js';
 import {
   EMERGENCY_THEMES,
+  deleteUploadedFontAsset,
+  injectCustomFontsIntoDocument,
   loadAllSystemSettings,
   saveAdsSettings,
   saveBrandingSettings,
@@ -33,6 +36,7 @@ import {
   saveFontsSettings,
   savePublicSiteAndFlags,
   saveSectionsSettings,
+  uploadSystemFontFile,
   uploadSystemImageFile,
 } from '../../services/system-service.js';
 import {
@@ -99,6 +103,13 @@ function ensureSystemStylesheet() {
 function getEmergencyColor(themeId) {
   const found = EMERGENCY_THEMES.find((t) => t.id === themeId);
   return found ? found.color : '#dc2626';
+}
+
+function formatFontSizeLabel(bytes = 0) {
+  const num = Number(bytes) || 0;
+  if (num <= 0) return '';
+  if (num < 1024 * 1024) return `${Math.max(1, Math.round(num / 1024))} ك.ب`;
+  return `${(num / (1024 * 1024)).toFixed(1)} م.ب`;
 }
 
 // =============================================================================
@@ -206,6 +217,7 @@ export async function renderDeveloperView(container, params = {}) {
 
   let cloudTemplates = [];
   let newSecDraft = { name: '', id: '', icon: 'newspaper' };
+  let fontUploadLabel = '';
   let newFontDraft = { name: '', label: '', url: '' };
 
   // ===========================================================================
@@ -574,7 +586,7 @@ export async function renderDeveloperView(container, params = {}) {
                 <h3>لا توجد قوالب سحابية معتمدة بعد</h3>
                 <p>افتح استوديو مونتاج الصور، صمّم القالب بالصورة والمواضع المناسبة، ثم اضغط «حفظ» ← «اعتماد كقالب للفريق».</p>
                 <button type="button" class="sys-btn is-primary is-sm" data-dev-goto="designer">
-                  ${iconHtml('image', 'hp-icon hp-icon-sm')}
+                  ${iconHtml('layers', 'hp-icon hp-icon-sm')}
                   <span>فتح استوديو التصميم الآن</span>
                 </button>
               </div>
@@ -751,33 +763,78 @@ export async function renderDeveloperView(container, params = {}) {
   };
 
   const buildFontsTabHtml = () => {
-    const busy = busyKey === 'fonts';
+    const busy = busyKey === 'fonts' || busyKey === 'upload-font';
+    injectCustomFontsIntoDocument(draft.fonts);
+
     return `
+      <!-- بطاقة الرفع المحلي المباشر للخطوط إلى Cloudflare R2 -->
+      <section class="sys-panel">
+        <div class="sys-panel-head">
+          <div>
+            <h2 class="sys-panel-title">
+              ${iconHtml('upload-cloud', 'hp-icon hp-icon-sm')}
+              <span>رفع ملف خط مباشرة من هاتفك (تخزين سحابي على R2)</span>
+            </h2>
+            <p class="sys-panel-sub">
+              اختر ملف الخط (TTF أو OTF أو WOFF2 أو WOFF) من جهازك؛ سيُرفع إلى مخزنك السحابي ويُحفظ تلقائياً ليظهر فوراً في استوديو المونتاج والموقع العام.
+            </p>
+          </div>
+        </div>
+
+        <div class="sys-field">
+          <label class="sys-label" for="dev-fnt-upload-label">اسم الخط الظاهر للمصممين (اختياري)</label>
+          <input
+            id="dev-fnt-upload-label"
+            type="text"
+            class="sys-input"
+            maxlength="64"
+            value="${escapeAttr(fontUploadLabel)}"
+            placeholder="مثال: خط الجزيرة العريض (إن تركته فارغاً يُستخدم اسم الملف)"
+          >
+        </div>
+
+        <button
+          type="button"
+          class="sys-btn is-primary"
+          style="width:100%;height:46px;"
+          data-dev-upload-font
+          ${busy ? 'disabled' : ''}
+        >
+          ${iconHtml('upload', 'hp-icon hp-icon-sm')}
+          <span>${
+            busyKey === 'upload-font'
+              ? 'جارٍ رفع وتثبيت الخط على R2...'
+              : 'اختيار ورفع ملف خط من جهازك (TTF / OTF / WOFF2)'
+          }</span>
+        </button>
+      </section>
+
+      <!-- قائمة الخطوط المثبّتة مع معاينة حية + إضافات Google Fonts السريعة -->
       <section class="sys-panel">
         <div class="sys-panel-head">
           <div>
             <h2 class="sys-panel-title">
               ${iconHtml('type', 'hp-icon hp-icon-sm')}
-              <span>الخطوط العربية المخصّصة (للمونتاج والموقع)</span>
+              <span>الخطوط العربية المخصّصة المثبّتة (${draft.fonts.length})</span>
             </h2>
             <p class="sys-panel-sub">
-              تعمل خطوط «الإسكندرية» و«المراعي» بشكل افتراضي مدمج، ويمكنك إضافة أي خطوط عربية إضافية لتظهر تلقائياً داخل استوديو مونتاج الصور.
+              خطوط «الإسكندرية» و«المراعي» مدمجة افتراضياً، وكل خط ترفعه أو تضيفه هنا يتوفّر لكامل الفريق.
             </p>
           </div>
-          <button type="button" class="sys-btn is-primary" data-dev-save="fonts" ${
+          <button type="button" class="sys-btn is-soft" data-dev-save="fonts" ${
             busy ? 'disabled' : ''
           }>
             ${iconHtml('check', 'hp-icon hp-icon-sm')}
-            <span>حفظ الخطوط</span>
+            <span>حفظ التعديلات</span>
           </button>
         </div>
 
         <div class="sys-field">
-          <span class="sys-label">إضافة سريعة لأشهر الخطوط العربية الصحفية (Google Fonts)</span>
+          <span class="sys-label">إضافة سريعة من مكتبة Google Fonts</span>
           <div class="sys-tabs">
             ${QUICK_ARABIC_FONT_PRESETS.map((p, idx) => {
               const exists = draft.fonts.some(
-                (f) => f.name.toLowerCase() === p.name.toLowerCase()
+                (f) => String(f.name || '').toLowerCase() === p.name.toLowerCase()
               );
               return `
                 <button
@@ -795,72 +852,99 @@ export async function renderDeveloperView(container, params = {}) {
 
         ${
           draft.fonts.length === 0
-            ? '<p class="sys-panel-sub">لم تُضف خطوط مخصّصة بعد — اضغط أي خط سريع بالأعلى أو أضف رابط خط يدوياً بالأسفل.</p>'
+            ? '<p class="sys-panel-sub">لم تُرفع خطوط مخصّصة بعد — ارفع ملف خط من جهازك بالأعلى أو اختر خطاً سريعاً.</p>'
             : `
               <div class="sys-list">
                 ${draft.fonts
-                  .map(
-                    (f, idx) => `
-                      <div class="sys-item-row">
-                        <div class="sys-item-main">
+                  .map((f, idx) => {
+                    const isR2 = f.source === 'r2' || Boolean(f.key);
+                    const family = String(f.family || f.name || '').replace(/["'`;\\{}]/g, '');
+                    const extTag = f.ext ? String(f.ext).toUpperCase() : '';
+                    const sizeTag = formatFontSizeLabel(f.size);
+                    return `
+                      <div class="sys-item-row" style="align-items:flex-start;">
+                        <div class="sys-item-main" style="align-items:flex-start;">
                           <span class="sys-switch-icon">${iconHtml('type', 'hp-icon hp-icon-sm')}</span>
-                          <div style="min-width:0;">
+                          <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:4px;">
                             <div class="sys-item-title">${escapeHtml(f.label || f.name)}</div>
+                            <div
+                              style="font-family:'${escapeAttr(
+                                family
+                              )}',var(--hp-font-heading,sans-serif);font-size:0.95rem;font-weight:700;color:var(--hp-ink);line-height:1.5;padding:4px 8px;border-radius:10px;background:rgba(255,241,242,0.55);"
+                            >
+                              حجرية برس — معاينة حية للخط العربي في العناوين
+                            </div>
                             <div class="sys-item-meta">
-                              <span dir="ltr" style="font-family:var(--hp-font-mono);">${escapeHtml(
-                                f.name
-                              )}</span>
+                              <span class="sys-badge ${isR2 ? 'is-success' : 'is-info'}">
+                                ${isR2 ? 'مخزّن على R2' : 'رابط خارجي'}
+                              </span>
+                              ${extTag ? `<span class="sys-badge is-neutral">${escapeHtml(extTag)}</span>` : ''}
+                              ${sizeTag ? `<span>${escapeHtml(sizeTag)}</span>` : ''}
                             </div>
                           </div>
                         </div>
-                        <button type="button" class="sys-icon-btn is-danger" data-dev-del-font="${idx}" title="حذف الخط">
+                        <button
+                          type="button"
+                          class="sys-icon-btn is-danger"
+                          data-dev-del-font="${idx}"
+                          title="حذف الخط"
+                          ${busy ? 'disabled' : ''}
+                        >
                           ${iconHtml('trash-2', 'hp-icon hp-icon-sm')}
                         </button>
                       </div>
-                    `
-                  )
+                    `;
+                  })
                   .join('')}
               </div>
             `
         }
       </section>
 
+      <!-- خيار متقدم مطوي لإضافة خط عبر رابط خارجي عند الحاجة -->
       <section class="sys-panel">
-        <div class="sys-panel-head">
-          <h3 class="sys-panel-title">
-            ${iconHtml('link', 'hp-icon hp-icon-sm')}
-            <span>إضافة خط عبر رابط مباشر (CSS أو WOFF2)</span>
-          </h3>
-        </div>
+        <details>
+          <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;font-family:var(--hp-font-heading);font-size:0.86rem;font-weight:800;color:var(--hp-ink-secondary);">
+            <span style="display:inline-flex;align-items:center;gap:7px;">
+              ${iconHtml('link', 'hp-icon hp-icon-sm')}
+              <span>خيار متقدم: إضافة خط عبر رابط خارجي (CSS أو WOFF2)</span>
+            </span>
+            ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
+          </summary>
 
-        <div class="sys-two-cols">
-          <div class="sys-field">
-            <label class="sys-label" for="dev-fnt-name">الاسم البرمجي للخط (font-family) *</label>
-            <input id="dev-fnt-name" type="text" class="sys-input is-ltr" value="${escapeAttr(
-              newFontDraft.name
-            )}" placeholder="Cairo">
+          <div style="display:flex;flex-direction:column;gap:11px;margin-top:14px;">
+            <div class="sys-two-cols">
+              <div class="sys-field">
+                <label class="sys-label" for="dev-fnt-name">الاسم البرمجي (بالإنجليزي)</label>
+                <input id="dev-fnt-name" type="text" class="sys-input is-ltr" value="${escapeAttr(
+                  newFontDraft.name
+                )}" placeholder="AlJazeera">
+              </div>
+              <div class="sys-field">
+                <label class="sys-label" for="dev-fnt-label">الاسم الظاهر للمصممين</label>
+                <input id="dev-fnt-label" type="text" class="sys-input" value="${escapeAttr(
+                  newFontDraft.label
+                )}" placeholder="خط الجزيرة">
+              </div>
+            </div>
+
+            <div class="sys-field">
+              <label class="sys-label" for="dev-fnt-url">رابط الخط (Google Fonts CSS أو ملف خط مباشر) *</label>
+              <input id="dev-fnt-url" type="url" class="sys-input is-ltr" value="${escapeAttr(
+                newFontDraft.url
+              )}" placeholder="https://fonts.googleapis.com/css2?family=...">
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="sys-btn is-soft" data-dev-add-font ${
+                busy ? 'disabled' : ''
+              }>
+                ${iconHtml('plus', 'hp-icon hp-icon-sm')}
+                <span>إضافة وحفظ الخط</span>
+              </button>
+            </div>
           </div>
-          <div class="sys-field">
-            <label class="sys-label" for="dev-fnt-label">الاسم الظاهر للمصممين</label>
-            <input id="dev-fnt-label" type="text" class="sys-input" value="${escapeAttr(
-              newFontDraft.label
-            )}" placeholder="خط القاهرة العريض">
-          </div>
-        </div>
-
-        <div class="sys-field">
-          <label class="sys-label" for="dev-fnt-url">رابط الخط (Google Fonts CSS أو ملف WOFF2) *</label>
-          <input id="dev-fnt-url" type="url" class="sys-input is-ltr" value="${escapeAttr(
-            newFontDraft.url
-          )}" placeholder="https://fonts.googleapis.com/css2?family=...">
-        </div>
-
-        <div style="display:flex;justify-content:flex-end;">
-          <button type="button" class="sys-btn is-soft" data-dev-add-font>
-            ${iconHtml('plus', 'hp-icon hp-icon-sm')}
-            <span>إضافة الخط للقائمة</span>
-          </button>
-        </div>
+        </details>
       </section>
     `;
   };
@@ -1231,6 +1315,7 @@ export async function renderDeveloperView(container, params = {}) {
 
       <div style="display:flex;flex-direction:column;gap:14px;" data-dev-panel-host></div>
       <input type="file" id="dev-logo-file" accept="image/*" hidden>
+      <input type="file" id="dev-font-file" hidden>
     </div>
   `;
 
@@ -1239,7 +1324,7 @@ export async function renderDeveloperView(container, params = {}) {
   hydrateData();
 
   // ===========================================================================
-  // 6. معالجة الإدخال، رفع الشعارات، وحفظ كل قسم سحابياً
+  // 6. معالجة الإدخال، رفع الشعارات والخطوط، وحفظ كل قسم سحابياً
   // ===========================================================================
 
   const runSave = async (key, btn, fn, successMsg) => {
@@ -1276,6 +1361,8 @@ export async function renderDeveloperView(container, params = {}) {
       newSecDraft.name = t.value;
     } else if (t.id === 'dev-sec-id' && t instanceof HTMLInputElement) {
       newSecDraft.id = t.value;
+    } else if (t.id === 'dev-fnt-upload-label' && t instanceof HTMLInputElement) {
+      fontUploadLabel = t.value;
     } else if (t.id === 'dev-fnt-name' && t instanceof HTMLInputElement) {
       newFontDraft.name = t.value;
     } else if (t.id === 'dev-fnt-label' && t instanceof HTMLInputElement) {
@@ -1341,6 +1428,45 @@ export async function renderDeveloperView(container, params = {}) {
       } finally {
         busyKey = '';
         if (!disposed) renderActivePanelOnly();
+      }
+      return;
+    }
+
+    if (t instanceof HTMLInputElement && t.id === 'dev-font-file') {
+      const file = t.files?.[0];
+      t.value = '';
+      if (!file || busyKey) return;
+
+      busyKey = 'upload-font';
+      renderActivePanelOnly();
+
+      try {
+        const newFont = await uploadSystemFontFile(file, { label: fontUploadLabel });
+        if (disposed) return;
+
+        const nextFonts = [...draft.fonts, newFont];
+        const saved = await saveFontsSettings(nextFonts);
+        if (disposed) return;
+
+        draft.fonts = Array.isArray(saved.fonts) ? saved.fonts : nextFonts;
+        fontUploadLabel = '';
+        showToast(`تم رفع وتثبيت «${newFont.label}» سحابياً على R2 بنجاح.`, {
+          type: 'success',
+          duration: 4200,
+        });
+      } catch (err) {
+        if (!disposed) {
+          showToast(err?.message || 'تعذّر رفع ملف الخط إلى R2.', {
+            type: 'error',
+            duration: 5500,
+          });
+        }
+      } finally {
+        busyKey = '';
+        if (!disposed) {
+          renderTabsOnly();
+          renderActivePanelOnly();
+        }
       }
     }
   };
@@ -1535,14 +1661,20 @@ export async function renderDeveloperView(container, params = {}) {
       return;
     }
 
-    // 7) إدارة الخطوط العربية
+    // 7) إدارة الخطوط العربية (رفع محلي إلى R2 + Google Fonts + حذف نظيف)
+    if (el.closest('[data-dev-upload-font]')) {
+      if (busyKey) return;
+      container.querySelector('#dev-font-file')?.click();
+      return;
+    }
+
     const quickFontBtn = el.closest('[data-dev-quick-font]');
     if (quickFontBtn instanceof HTMLButtonElement) {
       const idx = Number(quickFontBtn.getAttribute('data-dev-quick-font'));
       const preset = QUICK_ARABIC_FONT_PRESETS[idx];
       if (!preset) return;
       const existingIdx = draft.fonts.findIndex(
-        (f) => f.name.toLowerCase() === preset.name.toLowerCase()
+        (f) => String(f.name || '').toLowerCase() === preset.name.toLowerCase()
       );
       if (existingIdx >= 0) {
         draft.fonts.splice(existingIdx, 1);
@@ -1553,6 +1685,7 @@ export async function renderDeveloperView(container, params = {}) {
           family: preset.name,
           label: preset.label,
           url: preset.url,
+          source: 'link',
         });
       }
       renderTabsOnly();
@@ -1563,32 +1696,80 @@ export async function renderDeveloperView(container, params = {}) {
     const delFontBtn = el.closest('[data-dev-del-font]');
     if (delFontBtn instanceof HTMLButtonElement) {
       const idx = Number(delFontBtn.getAttribute('data-dev-del-font'));
-      if (draft.fonts[idx]) {
-        draft.fonts.splice(idx, 1);
-        renderTabsOnly();
-        renderActivePanelOnly();
+      const targetFont = draft.fonts[idx];
+      if (!targetFont || busyKey) return;
+
+      const isR2 = targetFont.source === 'r2' || Boolean(targetFont.key);
+      if (isR2) {
+        const ok = await confirmModal({
+          title: 'حذف الخط المرفوع من R2',
+          icon: 'trash-2',
+          tone: 'danger',
+          message: `سيُزال خط «${targetFont.label || targetFont.name}» من الاستوديو والموقع العام ومخزن R2. هل تؤكد الحذف؟`,
+          confirmText: 'حذف الخط',
+          cancelText: 'إلغاء',
+        });
+        if (!ok || disposed) return;
+      }
+
+      busyKey = 'fonts';
+      renderActivePanelOnly();
+      try {
+        const nextFonts = draft.fonts.filter((_, i) => i !== idx);
+        const saved = await saveFontsSettings(nextFonts);
+        if (targetFont.key) {
+          await deleteUploadedFontAsset(targetFont.key);
+        }
+        if (!disposed) {
+          draft.fonts = Array.isArray(saved.fonts) ? saved.fonts : nextFonts;
+          showToast('تم حذف الخط وتحديث القائمة سحابياً.', { type: 'info' });
+        }
+      } catch (err) {
+        if (!disposed) {
+          showToast(err?.message || 'تعذّر حذف الخط.', { type: 'error' });
+        }
+      } finally {
+        busyKey = '';
+        if (!disposed) {
+          renderTabsOnly();
+          renderActivePanelOnly();
+        }
       }
       return;
     }
 
     if (el.closest('[data-dev-add-font]')) {
-      const name = newFontDraft.name.trim();
       const url = newFontDraft.url.trim();
-      if (!name || !url) {
-        showToast('أدخل الاسم البرمجي للخط ورابطه أولاً.', { type: 'warning' });
+      const label = newFontDraft.label.trim();
+      const name = newFontDraft.name.trim() || label;
+      if (!url || !name) {
+        showToast('أدخل اسم الخط ورابطه أولاً.', { type: 'warning' });
         return;
       }
-      draft.fonts.push({
-        id: `fnt_${Date.now().toString(36)}`,
-        name,
-        family: name,
-        label: newFontDraft.label.trim() || name,
-        url,
-      });
-      newFontDraft = { name: '', label: '', url: '' };
-      renderTabsOnly();
-      renderActivePanelOnly();
-      showToast('تمت إضافة الخط للقائمة — اضغط «حفظ الخطوط» للاعتماد.', { type: 'info' });
+
+      const nextFonts = [
+        ...draft.fonts,
+        {
+          id: `fnt_${Date.now().toString(36)}`,
+          name,
+          family: name,
+          label: label || name,
+          url,
+          source: 'link',
+        },
+      ];
+
+      await runSave(
+        'fonts',
+        el.closest('[data-dev-add-font]'),
+        async () => {
+          const saved = await saveFontsSettings(nextFonts);
+          draft.fonts = Array.isArray(saved.fonts) ? saved.fonts : nextFonts;
+          newFontDraft = { name: '', label: '', url: '' };
+          renderActivePanelOnly();
+        },
+        'تمت إضافة وحفظ الخط بنجاح.'
+      );
       return;
     }
 
@@ -1634,7 +1815,11 @@ export async function renderDeveloperView(container, params = {}) {
         await runSave(
           'fonts',
           saveBtn,
-          () => saveFontsSettings(draft.fonts),
+          async () => {
+            const saved = await saveFontsSettings(draft.fonts);
+            draft.fonts = Array.isArray(saved.fonts) ? saved.fonts : draft.fonts;
+            renderActivePanelOnly();
+          },
           'تم حفظ وحقن الخطوط العربية المخصّصة بنجاح.'
         );
       } else if (section === 'emergency') {
