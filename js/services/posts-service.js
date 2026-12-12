@@ -1,6 +1,7 @@
 // =============================================================================
 // خدمة المنشورات وغرفة المراجعة التحريرية — استوديو حجرية برس
 // حفظ ونشر وجدولة + مزامنة لحظية + عزل صامت + تثبيت وتمييز ومفضلة + إحصاءات
+// متوافقة بالكامل مع مصفوفة الصلاحيات الـ 14 والدفتر المطوّر
 // =============================================================================
 
 import {
@@ -13,6 +14,7 @@ import {
 } from '../config/constants.js';
 import * as fb from '../config/firebase-config.js';
 import {
+  canViewAllPosts,
   getState,
   hasPermission,
   isActiveStaff,
@@ -81,6 +83,8 @@ export function stripMarkdownToPlainText(markdown = '') {
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^>\s?/gm, '')
     .replace(/^[-*+]\s+/gm, '')
+    .replace(/^\d+\.\s+/gm, '')
+    .replace(/^---+$/gm, ' ')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
@@ -141,12 +145,12 @@ export function renderBodyToSafeHtml(markdownText = '') {
 
   const lines = raw.split('\n');
   const htmlParts = [];
-  let inList = false;
+  let listTag = '';
 
   const closeListIfOpen = () => {
-    if (inList) {
-      htmlParts.push('</ul>');
-      inList = false;
+    if (listTag) {
+      htmlParts.push(`</${listTag}>`);
+      listTag = '';
     }
   };
 
@@ -154,6 +158,13 @@ export function renderBodyToSafeHtml(markdownText = '') {
     const line = rawLine.trim();
     if (!line) {
       closeListIfOpen();
+      continue;
+    }
+
+    // فاصل أفقي
+    if (/^-{3,}$/.test(line)) {
+      closeListIfOpen();
+      htmlParts.push('<hr>');
       continue;
     }
 
@@ -192,11 +203,24 @@ export function renderBodyToSafeHtml(markdownText = '') {
 
     // قائمة نقطية
     if (line.startsWith('- ') || line.startsWith('* ')) {
-      if (!inList) {
+      if (listTag !== 'ul') {
+        closeListIfOpen();
         htmlParts.push('<ul>');
-        inList = true;
+        listTag = 'ul';
       }
       htmlParts.push(`<li>${renderInlineSafe(line.slice(2))}</li>`);
+      continue;
+    }
+
+    // قائمة مرقّمة
+    const olMatch = line.match(/^\d+\.\s+(.+)$/);
+    if (olMatch) {
+      if (listTag !== 'ol') {
+        closeListIfOpen();
+        htmlParts.push('<ol>');
+        listTag = 'ol';
+      }
+      htmlParts.push(`<li>${renderInlineSafe(olMatch[1])}</li>`);
       continue;
     }
 
@@ -241,7 +265,12 @@ export function canCurrentUserPinOrFeature(state = getState()) {
 
 export function canCurrentUserEditPost(post, state = getState()) {
   if (!post || !isActiveStaff(state)) return false;
-  if (canCurrentUserReviewPosts(state)) return true;
+  if (
+    canCurrentUserReviewPosts(state) ||
+    hasPermission('canEditOthersPosts', state)
+  ) {
+    return true;
+  }
 
   const uid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
   if (!uid || post.authorUid !== uid) return false;
@@ -253,7 +282,12 @@ export function canCurrentUserEditPost(post, state = getState()) {
 
 export function canCurrentUserDeletePost(post, state = getState()) {
   if (!post || !isActiveStaff(state)) return false;
-  if (isAdmin(state) || isDeveloper(state) || hasPermission('canDeletePosts', state)) {
+  if (
+    isAdmin(state) ||
+    isDeveloper(state) ||
+    hasPermission('canDeleteContent', state) ||
+    hasPermission('canDeletePosts', state)
+  ) {
     return true;
   }
 
@@ -410,7 +444,7 @@ export function normalizePostRecord(id, raw = {}) {
 }
 
 // =============================================================================
-// 3. القراءة الفردية والحفظ والنشر (مستخدمة في الدفتر الأبيض وغرفة المراجعة)
+// 3. القراءة الفردية والحفظ والنشر (مستخدمة في الدفتر المطوّر وغرفة المراجعة)
 // =============================================================================
 
 export async function getPostById(postId) {
@@ -504,7 +538,16 @@ export async function savePost(
   const sectionId = String(input.sectionId || 'local').trim();
   const governorateId = String(input.governorateId || '').trim();
   const stats = calculateReadingStats(title, lead, body);
-  const slug = existingPost?.slug || buildArabicSlug(title, cleanPostId);
+
+  // الحفاظ على رابط المادة المنشورة سابقاً لحماية الأرشفة، وتحديثه للمسودات فقط
+  const shouldKeepExistingSlug = Boolean(
+    existingPost?.slug &&
+      existingPost.status !== POST_STATUSES.DRAFT &&
+      !existingPost.slug.startsWith('news-')
+  );
+  const slug = shouldKeepExistingSlug
+    ? existingPost.slug
+    : buildArabicSlug(title, cleanPostId);
 
   const payload = {
     title,
@@ -585,12 +628,13 @@ export async function savePost(
 
 function filterAndSortPostsForCurrentUser(docs, state = getState()) {
   const canReview = canCurrentUserReviewPosts(state);
+  const allowAll = canViewAllPosts(state) || canReview;
   const currentUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
 
   const list = [];
   for (const d of docs) {
     const post = normalizePostRecord(d.id, d.data());
-    if (!canReview && post.authorUid !== currentUid) {
+    if (!allowAll && post.authorUid !== currentUid) {
       continue;
     }
     list.push(post);
@@ -614,7 +658,7 @@ function filterAndSortPostsForCurrentUser(docs, state = getState()) {
 
 export function subscribeStudioPosts({ onData, onError, maxItems = 150 } = {}) {
   const state = getState();
-  const canReview = canCurrentUserReviewPosts(state);
+  const allowAll = canViewAllPosts(state) || canCurrentUserReviewPosts(state);
   const currentUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
   const colRef = fb.collection(fb.db, POSTS_COLLECTION);
 
@@ -634,7 +678,7 @@ export function subscribeStudioPosts({ onData, onError, maxItems = 150 } = {}) {
         if (closed) return;
         if (allowFallback) {
           const fallbackQ =
-            !canReview && typeof fb.where === 'function' && currentUid
+            !allowAll && typeof fb.where === 'function' && currentUid
               ? fb.query(colRef, fb.where('authorUid', '==', currentUid), fb.limit(maxItems))
               : fb.query(colRef, fb.limit(maxItems));
           attachListener(fallbackQ, false);
@@ -646,7 +690,7 @@ export function subscribeStudioPosts({ onData, onError, maxItems = 150 } = {}) {
   };
 
   let primaryQuery;
-  if (!canReview && typeof fb.where === 'function' && currentUid) {
+  if (!allowAll && typeof fb.where === 'function' && currentUid) {
     primaryQuery = fb.query(
       colRef,
       fb.where('authorUid', '==', currentUid),
@@ -673,14 +717,14 @@ export function subscribeStudioPosts({ onData, onError, maxItems = 150 } = {}) {
 
 export async function listStudioPosts({ maxItems = 150 } = {}) {
   const state = getState();
-  const canReview = canCurrentUserReviewPosts(state);
+  const allowAll = canViewAllPosts(state) || canCurrentUserReviewPosts(state);
   const currentUid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
   const colRef = fb.collection(fb.db, POSTS_COLLECTION);
 
   let snap;
   try {
     const q =
-      !canReview && typeof fb.where === 'function' && currentUid
+      !allowAll && typeof fb.where === 'function' && currentUid
         ? fb.query(
             colRef,
             fb.where('authorUid', '==', currentUid),
@@ -691,7 +735,7 @@ export async function listStudioPosts({ maxItems = 150 } = {}) {
     snap = await fb.getDocs(q);
   } catch {
     const fallbackQ =
-      !canReview && typeof fb.where === 'function' && currentUid
+      !allowAll && typeof fb.where === 'function' && currentUid
         ? fb.query(colRef, fb.where('authorUid', '==', currentUid), fb.limit(maxItems))
         : fb.query(colRef, fb.limit(maxItems));
     snap = await fb.getDocs(fallbackQ);
