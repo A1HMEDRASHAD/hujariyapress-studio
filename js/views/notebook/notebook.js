@@ -1,7 +1,7 @@
 // =============================================================================
 // استوديو الدفتر المطوّر — استوديو حجرية برس (Hujariya Press)
 // الخطوة 1: دفتر أبيض حر بملء الشاشة للكتابة السريعة + أدوات تنسيق كاملة
-// الخطوة 2: تفاصيل مرتّبة بأولوية النشر + قوائم زجاجية مخصّصة (صفر قوائم متصفح)
+// الخطوة 2: تفاصيل مرنة واختيارية بالكامل + لوحة إدارة الأقسام والفروع للإدارة
 // الخطوة 3: محرر تصميم ثابت الشاشة بأسلوب PixelLab + Canva بلا قوالب مفروضة
 //           طبقات حرة + إطار زجاجي + أقنعة هندسية + موارد SVG عصرية + قوالب تشاركية
 //           تجاهل صامت للطبقات المقفلة عند اللمس + تحديث مباشر للقوالب
@@ -58,6 +58,11 @@ import {
   renderBodyToSafeHtml,
   savePost,
 } from '../../services/posts-service.js';
+import {
+  canCurrentUserDeleteSections,
+  canCurrentUserManageSections,
+  saveSectionsSettings,
+} from '../../services/system-service.js';
 import {
   downloadCanvasImage,
   ensureStudioFontReady,
@@ -181,8 +186,10 @@ function removeLocalDraft(key) {
   }
 }
 
-function createEmptyFormState(sections) {
-  const firstSection = sections[0] || DEFAULT_SECTIONS[0];
+/**
+ * حالة افتراضية مرنة بالكامل: لا تفرض قسماً ولا تصنيفاً فرعياً ولا محافظة.
+ */
+function createEmptyFormState() {
   return {
     postId: '',
     status: POST_STATUSES.DRAFT,
@@ -191,9 +198,9 @@ function createEmptyFormState(sections) {
     body: '',
     richBodyHtml: '',
     editorFontSize: 17,
-    sectionId: firstSection?.id || 'local',
-    subcategory: firstSection?.subcategories?.[0] || '',
-    governorateId: 'taiz',
+    sectionId: '',
+    subcategory: '',
+    governorateId: '',
     sourceLabel: '',
     tags: [],
     coverImageUrl: '',
@@ -408,7 +415,7 @@ function buildInitialEditorHtml(form) {
 }
 
 // =============================================================================
-// 3. مكونات النوافذ السفلية الزجاجية المخصّصة (بديل قوائم ونوافذ المتصفح)
+// 3. النوافذ السفلية الزجاجية المخصّصة + لوحة إدارة الأقسام والفروع الإدارية
 // =============================================================================
 
 function mountGlassSheet({ title = '', icon = 'sliders-horizontal', bodyHtml = '', footHtml = '' }) {
@@ -450,6 +457,8 @@ function mountGlassSheet({ title = '', icon = 'sliders-horizontal', bodyHtml = '
 
   const onEsc = (ev) => {
     if (ev.key === 'Escape') {
+      // عدم إغلاق هذه النافذة إذا كانت فوقها نافذة تأكيد (confirmModal / promptModal)
+      if (document.querySelector('#modal-root .hp-modal-backdrop')) return;
       backdrop.dispatchEvent(new CustomEvent('nb-sheet-dismiss'));
     }
   };
@@ -579,6 +588,478 @@ function openGlassPickerSheet({
     });
 
     backdrop.addEventListener('nb-sheet-dismiss', () => finish(null));
+  });
+}
+
+/**
+ * لوحة إدارة الأقسام والفروع المستقلة (للإدارة المخوّلة فقط — تعمل دون الحاجة لنشر منشور):
+ * - إنشاء وتعديل الأقسام والفروع للإدارة (المطور / مدير التحرير / صاحب صلاحية canManageSections).
+ * - حذف الأقسام والفروع محصور بحساب مطور المنصة فقط.
+ * - تأكيدات زجاجية صريحة قبل كل إضافة أو تعديل أو حذف أو حفظ.
+ */
+function openSectionsManagerSheet({ initialSections = [], canDelete = false } = {}) {
+  return new Promise((resolve) => {
+    const draftSections = initialSections.map((sec, idx) => ({
+      id: String(sec?.id || `sec_${Date.now().toString(36)}_${idx}`),
+      name: String(sec?.name || '').trim(),
+      icon: String(sec?.icon || 'folder').trim(),
+      visible: sec?.visible !== false,
+      order: idx,
+      subcategories: Array.isArray(sec?.subcategories)
+        ? sec.subcategories.map((s) => String(s || '').trim()).filter(Boolean)
+        : [],
+    }));
+
+    let hasUnsaved = false;
+    let isSaving = false;
+    let isConfirmingClose = false;
+
+    const { backdrop, close } = mountGlassSheet({
+      title: 'إدارة الأقسام والتصنيفات الفرعية',
+      icon: 'sliders-horizontal',
+      bodyHtml: `
+        <div class="nb-sheet-body" data-sec-mgr-body>
+          <div class="nb-sec-role-banner">
+            ${iconHtml(canDelete ? 'shield-check' : 'briefcase', 'hp-icon hp-icon-sm')}
+            <span>
+              ${
+                canDelete
+                  ? 'صلاحية مطور المنصة: يمكنك إنشاء وتعديل وحذف الأقسام والفروع وحفظها فوراً دون الحاجة لنشر أي منشور.'
+                  : 'صلاحية إدارية: يمكنك إنشاء أقسام وفروع جديدة وتعديل أسمائها وحفظها فوراً. الحذف محصور بمطور المنصة فقط.'
+              }
+            </span>
+          </div>
+
+          <div class="nb-sec-add-box">
+            <input
+              id="nb-new-sec-input"
+              type="text"
+              class="nb-input"
+              maxlength="48"
+              placeholder="اسم قسم جديد (مثل: التقنية، الثقافة، الاقتصاد...)"
+            >
+            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-sec-act="add-section">
+              ${iconHtml('plus', 'hp-icon hp-icon-sm')}
+              <span>إضافة قسم</span>
+            </button>
+          </div>
+
+          <div class="nb-sec-mgr-list" data-sec-mgr-list></div>
+        </div>
+      `,
+      footHtml: `
+        <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-sheet-close>إغلاق</button>
+        <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-sec-act="save-all">
+          ${iconHtml('save', 'hp-icon hp-icon-sm')}
+          <span>حفظ الإعدادات</span>
+        </button>
+      `,
+    });
+
+    const listEl = backdrop.querySelector('[data-sec-mgr-list]');
+    const newSecInput = backdrop.querySelector('#nb-new-sec-input');
+    const saveAllBtn = backdrop.querySelector('[data-sec-act="save-all"]');
+
+    const finish = (savedSections) => {
+      close(() => resolve(savedSections));
+    };
+
+    const syncSaveBtnState = () => {
+      if (!(saveAllBtn instanceof HTMLButtonElement)) return;
+      saveAllBtn.disabled = isSaving;
+    };
+
+    const renderList = () => {
+      if (!listEl) return;
+      if (draftSections.length === 0) {
+        listEl.innerHTML = `
+          <div class="nb-tpl-empty" style="padding:18px;">
+            <span>لا توجد أقسام حالياً؛ أضف قسماً جديداً من الحقل أعلاه.</span>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = draftSections
+        .map((sec, secIdx) => {
+          const subsHtml =
+            sec.subcategories.length > 0
+              ? sec.subcategories
+                  .map(
+                    (sub, subIdx) => `
+                      <span class="nb-sec-sub-chip">
+                        <span>${escapeHtml(sub)}</span>
+                        <button
+                          type="button"
+                          class="nb-sec-sub-act"
+                          data-sub-edit="${secIdx}:${subIdx}"
+                          title="تعديل اسم الفرع"
+                          aria-label="تعديل الفرع ${escapeAttr(sub)}"
+                        >${iconHtml('pencil', 'hp-icon hp-icon-sm')}</button>
+                        ${
+                          canDelete
+                            ? `
+                              <button
+                                type="button"
+                                class="nb-sec-sub-act is-danger"
+                                data-sub-del="${secIdx}:${subIdx}"
+                                title="حذف الفرع (للمطور فقط)"
+                                aria-label="حذف الفرع ${escapeAttr(sub)}"
+                              >${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+                            `
+                            : ''
+                        }
+                      </span>
+                    `
+                  )
+                  .join('')
+              : '<span style="font-size:0.73rem;color:var(--hp-ink-muted);">لا توجد فروع بعد — يمكنك إضافة فروع أو استخدام القسم مباشرة.</span>';
+
+          return `
+            <div class="nb-sec-item-card">
+              <div class="nb-sec-item-head">
+                <div class="nb-sec-item-title-wrap">
+                  <span class="nb-picker-ico" style="width:28px;height:28px;">${iconHtml('folder', 'hp-icon hp-icon-sm')}</span>
+                  <span class="nb-sec-item-name">${escapeHtml(sec.name)}</span>
+                  <span class="nb-sheet-badge">${sec.subcategories.length} فرع</span>
+                </div>
+                <div class="nb-sec-item-actions">
+                  <button
+                    type="button"
+                    class="nb-layer-btn"
+                    data-sec-edit="${secIdx}"
+                    title="تعديل اسم القسم"
+                    aria-label="تعديل اسم القسم ${escapeAttr(sec.name)}"
+                  >${iconHtml('pencil', 'hp-icon hp-icon-sm')}</button>
+                  ${
+                    canDelete
+                      ? `
+                        <button
+                          type="button"
+                          class="nb-layer-btn is-danger"
+                          data-sec-del="${secIdx}"
+                          title="حذف القسم نهائياً (للمطور فقط)"
+                          aria-label="حذف القسم ${escapeAttr(sec.name)}"
+                        >${iconHtml('trash-2', 'hp-icon hp-icon-sm')}</button>
+                      `
+                      : ''
+                  }
+                </div>
+              </div>
+
+              <div class="nb-sec-subs-wrap">${subsHtml}</div>
+
+              <div class="nb-sec-sub-add-row">
+                <input
+                  type="text"
+                  class="nb-sec-sub-input"
+                  maxlength="48"
+                  data-sub-input="${secIdx}"
+                  placeholder="أضف تصنيفاً فرعياً داخل «${escapeAttr(sec.name)}»..."
+                >
+                <button
+                  type="button"
+                  class="hp-btn hp-btn-soft hp-btn-sm"
+                  style="min-height:36px;padding:0 11px;"
+                  data-sub-add="${secIdx}"
+                >
+                  ${iconHtml('plus', 'hp-icon hp-icon-sm')}
+                  <span>فرع</span>
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      renderIcons(listEl);
+    };
+
+    renderList();
+    syncSaveBtnState();
+
+    const handleAddSection = async () => {
+      if (!(newSecInput instanceof HTMLInputElement)) return;
+      const cleanName = newSecInput.value.trim().slice(0, 48);
+      if (cleanName.length < 2) {
+        showToast('اكتب اسم القسم الجديد أولاً (حرفين على الأقل).', { type: 'warning' });
+        newSecInput.focus();
+        return;
+      }
+      if (draftSections.some((s) => s.name.toLowerCase() === cleanName.toLowerCase())) {
+        showToast('يوجد قسم مسجل بنفس هذا الاسم مسبقاً.', { type: 'warning' });
+        return;
+      }
+
+      const ok = await confirmModal({
+        title: 'تأكيد إضافة قسم جديد',
+        icon: 'folder-plus',
+        tone: 'info',
+        message: `هل أنت متأكد من إضافة القسم الجديد «${cleanName}» إلى قائمة أقسام المنصة؟`,
+        confirmText: 'نعم، إضافة القسم',
+        cancelText: 'إلغاء',
+      });
+      if (!ok) return;
+
+      draftSections.push({
+        id: `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanName,
+        icon: 'folder',
+        visible: true,
+        order: draftSections.length,
+        subcategories: [],
+      });
+      newSecInput.value = '';
+      hasUnsaved = true;
+      renderList();
+      showToast(`أُضيف القسم «${cleanName}»؛ اضغط «حفظ الإعدادات» لاعتماده سحابياً.`, {
+        type: 'info',
+        duration: 2800,
+      });
+    };
+
+    const handleAddSubcategory = async (secIdx) => {
+      const sec = draftSections[secIdx];
+      if (!sec) return;
+      const inp = backdrop.querySelector(`[data-sub-input="${secIdx}"]`);
+      if (!(inp instanceof HTMLInputElement)) return;
+      const cleanSub = inp.value.trim().slice(0, 48);
+      if (cleanSub.length < 2) {
+        showToast('اكتب اسم التصنيف الفرعي أولاً.', { type: 'warning' });
+        inp.focus();
+        return;
+      }
+      if (sec.subcategories.some((s) => s.toLowerCase() === cleanSub.toLowerCase())) {
+        showToast('هذا التصنيف الفرعي موجود بالفعل داخل القسم.', { type: 'warning' });
+        return;
+      }
+
+      const ok = await confirmModal({
+        title: 'تأكيد إضافة تصنيف فرعي',
+        icon: 'tag',
+        tone: 'info',
+        message: `هل أنت متأكد من إضافة التصنيف الفرعي «${cleanSub}» داخل قسم «${sec.name}»؟`,
+        confirmText: 'نعم، إضافة الفرع',
+        cancelText: 'إلغاء',
+      });
+      if (!ok) return;
+
+      sec.subcategories.push(cleanSub);
+      hasUnsaved = true;
+      renderList();
+      showToast(`أُضيف الفرع «${cleanSub}»؛ لا تنسَ الضغط على «حفظ الإعدادات».`, {
+        type: 'info',
+        duration: 2600,
+      });
+    };
+
+    backdrop.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      const target = ev.target;
+      if (target instanceof HTMLInputElement && target.id === 'nb-new-sec-input') {
+        ev.preventDefault();
+        handleAddSection();
+      } else if (target instanceof HTMLInputElement && target.hasAttribute('data-sub-input')) {
+        ev.preventDefault();
+        const idx = Number.parseInt(target.getAttribute('data-sub-input') || '-1', 10);
+        if (idx >= 0) handleAddSubcategory(idx);
+      }
+    });
+
+    backdrop.addEventListener('click', async (ev) => {
+      const target = ev.target instanceof Element ? ev.target : null;
+      if (!target || isSaving) return;
+
+      const secAct = target.closest('[data-sec-act]');
+      if (secAct instanceof HTMLButtonElement) {
+        const act = secAct.getAttribute('data-sec-act');
+        if (act === 'add-section') {
+          await handleAddSection();
+          return;
+        }
+        if (act === 'save-all') {
+          const ok = await confirmModal({
+            title: 'تأكيد حفظ إعدادات الأقسام والفروع',
+            icon: 'save',
+            tone: 'info',
+            message:
+              'هل أنت متأكد من حفظ هذه الإعدادات واعتمادها فوراً في الدفتر والموقع العام دون الحاجة لنشر منشور؟',
+            confirmText: 'نعم، حفظ الإعدادات',
+            cancelText: 'مراجعة',
+          });
+          if (!ok) return;
+
+          isSaving = true;
+          syncSaveBtnState();
+          setButtonBusy(secAct, true, 'جارٍ الحفظ...');
+          try {
+            const res = await saveSectionsSettings(draftSections);
+            hasUnsaved = false;
+            showToast('تم حفظ إعدادات الأقسام والفروع وتحديثها فوراً بنجاح.', {
+              type: 'success',
+              duration: 3800,
+            });
+            finish(res.sections || draftSections);
+          } catch (err) {
+            showToast(err?.message || 'تعذّر حفظ إعدادات الأقسام.', {
+              type: 'error',
+              duration: 5200,
+            });
+          } finally {
+            isSaving = false;
+            setButtonBusy(secAct, false);
+            syncSaveBtnState();
+          }
+          return;
+        }
+      }
+
+      const editSecBtn = target.closest('[data-sec-edit]');
+      if (editSecBtn instanceof HTMLButtonElement) {
+        const idx = Number.parseInt(editSecBtn.getAttribute('data-sec-edit') || '-1', 10);
+        const sec = draftSections[idx];
+        if (!sec) return;
+        const nextName = await promptModal({
+          title: 'تعديل اسم القسم',
+          icon: 'pencil',
+          label: 'الاسم الجديد للقسم',
+          defaultValue: sec.name,
+          placeholder: 'اكتب الاسم الجديد...',
+          required: true,
+          confirmText: 'متابعة',
+          cancelText: 'إلغاء',
+        });
+        const clean = typeof nextName === 'string' ? nextName.trim().slice(0, 48) : '';
+        if (!clean || clean === sec.name) return;
+
+        const ok = await confirmModal({
+          title: 'تأكيد تعديل اسم القسم',
+          icon: 'pencil',
+          tone: 'warning',
+          message: `هل أنت متأكد من تغيير اسم القسم من «${sec.name}» إلى «${clean}»؟`,
+          confirmText: 'تأكيد التعديل',
+          cancelText: 'إلغاء',
+        });
+        if (!ok) return;
+
+        sec.name = clean;
+        hasUnsaved = true;
+        renderList();
+        return;
+      }
+
+      const delSecBtn = target.closest('[data-sec-del]');
+      if (delSecBtn instanceof HTMLButtonElement && canDelete) {
+        const idx = Number.parseInt(delSecBtn.getAttribute('data-sec-del') || '-1', 10);
+        const sec = draftSections[idx];
+        if (!sec) return;
+        if (draftSections.length <= 1) {
+          showToast('يجب الإبقاء على قسم واحد على الأقل داخل القائمة.', { type: 'warning' });
+          return;
+        }
+        const ok = await confirmModal({
+          title: 'حذف القسم نهائياً (صلاحية المطور)',
+          icon: 'trash-2',
+          tone: 'danger',
+          message: `هل أنت متأكد من حذف القسم «${sec.name}» مع جميع تصنيفاته الفرعية؟ لن تُحذف المنشورات القديمة ولكن سيختفي القسم من القائمة.`,
+          confirmText: 'حذف القسم',
+          cancelText: 'إلغاء',
+        });
+        if (!ok) return;
+
+        draftSections.splice(idx, 1);
+        hasUnsaved = true;
+        renderList();
+        return;
+      }
+
+      const addSubBtn = target.closest('[data-sub-add]');
+      if (addSubBtn instanceof HTMLButtonElement) {
+        const idx = Number.parseInt(addSubBtn.getAttribute('data-sub-add') || '-1', 10);
+        if (idx >= 0) await handleAddSubcategory(idx);
+        return;
+      }
+
+      const editSubBtn = target.closest('[data-sub-edit]');
+      if (editSubBtn instanceof HTMLButtonElement) {
+        const [secIdx, subIdx] = (editSubBtn.getAttribute('data-sub-edit') || '')
+          .split(':')
+          .map((n) => Number.parseInt(n, 10));
+        const sec = draftSections[secIdx];
+        if (!sec || !sec.subcategories[subIdx]) return;
+        const oldSub = sec.subcategories[subIdx];
+
+        const nextSub = await promptModal({
+          title: `تعديل فرع داخل «${sec.name}»`,
+          icon: 'pencil',
+          label: 'الاسم الجديد للتصنيف الفرعي',
+          defaultValue: oldSub,
+          placeholder: 'اكتب الاسم الجديد...',
+          required: true,
+          confirmText: 'متابعة',
+          cancelText: 'إلغاء',
+        });
+        const clean = typeof nextSub === 'string' ? nextSub.trim().slice(0, 48) : '';
+        if (!clean || clean === oldSub) return;
+
+        const ok = await confirmModal({
+          title: 'تأكيد تعديل التصنيف الفرعي',
+          icon: 'pencil',
+          tone: 'warning',
+          message: `هل أنت متأكد من تعديل «${oldSub}» إلى «${clean}»؟`,
+          confirmText: 'تأكيد التعديل',
+          cancelText: 'إلغاء',
+        });
+        if (!ok) return;
+
+        sec.subcategories[subIdx] = clean;
+        hasUnsaved = true;
+        renderList();
+        return;
+      }
+
+      const delSubBtn = target.closest('[data-sub-del]');
+      if (delSubBtn instanceof HTMLButtonElement && canDelete) {
+        const [secIdx, subIdx] = (delSubBtn.getAttribute('data-sub-del') || '')
+          .split(':')
+          .map((n) => Number.parseInt(n, 10));
+        const sec = draftSections[secIdx];
+        if (!sec || !sec.subcategories[subIdx]) return;
+        const targetSub = sec.subcategories[subIdx];
+
+        const ok = await confirmModal({
+          title: 'حذف التصنيف الفرعي (صلاحية المطور)',
+          icon: 'trash-2',
+          tone: 'danger',
+          message: `هل أنت متأكد من حذف الفرع «${targetSub}» من قسم «${sec.name}»؟`,
+          confirmText: 'حذف الفرع',
+          cancelText: 'إلغاء',
+        });
+        if (!ok) return;
+
+        sec.subcategories.splice(subIdx, 1);
+        hasUnsaved = true;
+        renderList();
+      }
+    });
+
+    backdrop.addEventListener('nb-sheet-dismiss', async () => {
+      if (isSaving || isConfirmingClose) return;
+      if (hasUnsaved) {
+        isConfirmingClose = true;
+        const discard = await confirmModal({
+          title: 'تجاهل التعديلات غير المحفوظة؟',
+          icon: 'alert-triangle',
+          tone: 'warning',
+          message: 'أجريت تعديلات على الأقسام والفروع ولم تضغط «حفظ الإعدادات» بعد. هل تريد الإغلاق وتجاهلها؟',
+          confirmText: 'إغلاق بدون حفظ',
+          cancelText: 'العودة للحفظ',
+        });
+        isConfirmingClose = false;
+        if (!discard) return;
+      }
+      finish(null);
+    });
   });
 }
 
@@ -899,10 +1380,13 @@ export async function renderNotebookView(container, params = {}) {
   const staff = state.auth?.staff || {};
   const user = state.auth?.user || {};
   const currentUid = user.uid || staff.uid || '';
-  const sections =
-    Array.isArray(state.settings?.sections) && state.settings.sections.length > 0
-      ? state.settings.sections
-      : DEFAULT_SECTIONS;
+
+  // قراءة الأقسام الحية دائماً من الحالة المركزية لتنعكس التعديلات الإدارية فوراً
+  const getLiveSections = () => {
+    const live = getState().settings?.sections;
+    return Array.isArray(live) && live.length > 0 ? live : DEFAULT_SECTIONS;
+  };
+
   const suggestedSources =
     Array.isArray(state.settings?.suggestedSources) && state.settings.suggestedSources.length > 0
       ? state.settings.suggestedSources
@@ -912,10 +1396,16 @@ export async function renderNotebookView(container, params = {}) {
   const forceReview = isForceReviewActive(state);
   const allowBreaking = isAdmin(state) || hasPermission('canManageBreaking', state);
   const isAdminUser = isAdmin(state);
+  const canManageSections = canCurrentUserManageSections(state);
+  const canDeleteSections = canCurrentUserDeleteSections(state);
   const displayName = staff.displayName || user.displayName || ORG_INFO.defaultAuthorName;
 
   const targetPostId = String(params?.postId || params?.id || '').trim();
-  const form = createEmptyFormState(sections);
+  const form = createEmptyFormState();
+
+  const syncStudioViewportLock = () => {
+    document.body.classList.toggle('hp-notebook-studio-lock', currentStep === 3);
+  };
 
   const registerLocalObjectUrl = (file) => {
     const url = URL.createObjectURL(file);
@@ -965,9 +1455,9 @@ export async function renderNotebookView(container, params = {}) {
         form.lead = existing.lead || '';
         form.body = existing.body || '';
         form.richBodyHtml = '';
-        form.sectionId = existing.sectionId || form.sectionId;
+        form.sectionId = existing.sectionId || '';
         form.subcategory = existing.subcategory || '';
-        form.governorateId = existing.governorateId || 'taiz';
+        form.governorateId = existing.governorateId || '';
         form.sourceLabel = existing.sourceLabel || '';
         form.tags = normalizeTags(existing.tags);
         form.coverImageUrl = existing.coverImageUrl || '';
@@ -1039,9 +1529,16 @@ export async function renderNotebookView(container, params = {}) {
           ? recoveredDraft.richBodyHtml
           : form.richBodyHtml,
       editorFontSize: Number(recoveredDraft.editorFontSize) || 17,
-      sectionId: recoveredDraft.sectionId || form.sectionId,
-      subcategory: recoveredDraft.subcategory || form.subcategory,
-      governorateId: recoveredDraft.governorateId || form.governorateId,
+      sectionId:
+        typeof recoveredDraft.sectionId === 'string' ? recoveredDraft.sectionId : form.sectionId,
+      subcategory:
+        typeof recoveredDraft.subcategory === 'string'
+          ? recoveredDraft.subcategory
+          : form.subcategory,
+      governorateId:
+        typeof recoveredDraft.governorateId === 'string'
+          ? recoveredDraft.governorateId
+          : form.governorateId,
       sourceLabel: recoveredDraft.sourceLabel || form.sourceLabel,
       tags: normalizeTags(recoveredDraft.tags || form.tags),
       coverImageUrl: recoveredDraft.coverImageUrl || form.coverImageUrl,
@@ -1066,17 +1563,25 @@ export async function renderNotebookView(container, params = {}) {
     saveStateTone = 'dirty';
   }
 
-  // ضمان مطابقة التصنيف الفرعي للقسم النشط
-  const ensureValidSubcategory = () => {
-    const activeSec = sections.find((s) => s.id === form.sectionId) || sections[0];
-    const subs = Array.isArray(activeSec?.subcategories) ? activeSec.subcategories : [];
-    if (subs.length === 0) {
+  // التحقق من صلاحية القسم والفرع المختارين دون فرض أي قيمة افتراضية
+  const ensureValidOptionalClassification = () => {
+    const liveSections = getLiveSections();
+    if (!form.sectionId) {
       form.subcategory = '';
-    } else if (!subs.includes(form.subcategory)) {
-      form.subcategory = subs[0];
+      return;
+    }
+    const activeSec = liveSections.find((s) => s.id === form.sectionId);
+    if (!activeSec) {
+      form.sectionId = '';
+      form.subcategory = '';
+      return;
+    }
+    const subs = Array.isArray(activeSec.subcategories) ? activeSec.subcategories : [];
+    if (form.subcategory && !subs.includes(form.subcategory)) {
+      form.subcategory = '';
     }
   };
-  ensureValidSubcategory();
+  ensureValidOptionalClassification();
 
   // ===========================================================================
   // 5. الحفظ التلقائي وتحديث المؤشرات المصغّرة
@@ -1583,7 +2088,7 @@ export async function renderNotebookView(container, params = {}) {
           },
         ],
         pinnedEnd: [
-          { id: 'next-step', label: 'استوديو الصورة', icon: 'arrow-left', variant: 'primary' },
+          { id: 'next-step', label: 'التصميم', icon: 'arrow-left', variant: 'primary' },
         ],
         onAction: async (actionId, btn) => {
           if (actionId === 'prev-step') goToStep(1);
@@ -2418,22 +2923,66 @@ export async function renderNotebookView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 10. دوال رسم الأجزاء التفاعلية للخطوة 2 والخطوة 3 (درج PixelLab + الطبقات)
+  // 10. دوال رسم الأجزاء التفاعلية للخطوة 2 (اختيارية بالكامل) والخطوة 3
   // ===========================================================================
 
   const renderStep2PickersUI = () => {
-    const activeSec = sections.find((s) => s.id === form.sectionId) || sections[0];
-    const activeGov = YEMEN_GOVERNORATES.find((g) => g.id === form.governorateId);
+    const liveSections = getLiveSections();
+    const activeSec = form.sectionId ? liveSections.find((s) => s.id === form.sectionId) : null;
+    const activeSubs = Array.isArray(activeSec?.subcategories) ? activeSec.subcategories : [];
+    const activeGov = form.governorateId
+      ? YEMEN_GOVERNORATES.find((g) => g.id === form.governorateId)
+      : null;
+
+    const secBtn = container.querySelector('[data-nb-open-picker="section"]');
+    const subBtn = container.querySelector('[data-nb-open-picker="subcategory"]');
+    const govBtn = container.querySelector('[data-nb-open-picker="governorate"]');
+
+    const secClear = container.querySelector('[data-nb-clear-picker="section"]');
+    const subClear = container.querySelector('[data-nb-clear-picker="subcategory"]');
+    const govClear = container.querySelector('[data-nb-clear-picker="governorate"]');
 
     const secValEl = container.querySelector('[data-nb-val-section]');
+    const secSubEl = container.querySelector('[data-nb-sub-section]');
     const subValEl = container.querySelector('[data-nb-val-sub]');
+    const subHintEl = container.querySelector('[data-nb-sub-sub]');
     const govValEl = container.querySelector('[data-nb-val-gov]');
     const govSubEl = container.querySelector('[data-nb-sub-gov]');
 
-    if (secValEl) secValEl.textContent = activeSec?.name || 'اختر القسم';
-    if (subValEl) subValEl.textContent = form.subcategory || 'عام';
-    if (govValEl) govValEl.textContent = activeGov?.name || 'اختر المحافظة';
-    if (govSubEl) govSubEl.textContent = activeGov?.region ? `المنطقة ${activeGov.region}` : 'الميدان الجغرافي';
+    if (secBtn) secBtn.classList.toggle('is-unset', !activeSec);
+    if (secClear instanceof HTMLElement) secClear.hidden = !activeSec;
+    if (secValEl) secValEl.textContent = activeSec ? activeSec.name : 'عام (بدون قسم محدد)';
+    if (secSubEl) {
+      secSubEl.textContent = activeSec
+        ? activeSubs.length > 0
+          ? `${activeSubs.length} تصنيفات فرعية متاحة`
+          : 'اضغط للتغيير أو المسح'
+        : 'اختياري — اضغط للاختيار';
+    }
+
+    if (subBtn) subBtn.classList.toggle('is-unset', !form.subcategory);
+    if (subClear instanceof HTMLElement) subClear.hidden = !form.subcategory;
+    if (subValEl) {
+      subValEl.textContent = form.subcategory ? form.subcategory : 'عام (بدون فرع محدد)';
+    }
+    if (subHintEl) {
+      subHintEl.textContent = form.subcategory
+        ? `ضمن قسم ${activeSec?.name || ''}`
+        : !activeSec
+        ? 'اختياري — اختر قسماً لعرض فروعه'
+        : activeSubs.length > 0
+        ? `اختياري — اختر من فروع ${activeSec.name}`
+        : 'لا توجد فروع لهذا القسم حالياً';
+    }
+
+    if (govBtn) govBtn.classList.toggle('is-unset', !activeGov);
+    if (govClear instanceof HTMLElement) govClear.hidden = !activeGov;
+    if (govValEl) govValEl.textContent = activeGov ? activeGov.name : 'عام (بدون محافظة)';
+    if (govSubEl) {
+      govSubEl.textContent = activeGov
+        ? `المنطقة ${activeGov.region}`
+        : 'اختياري — للمواد التقنية والثقافية والعامة';
+    }
   };
 
   const renderTagsUI = () => {
@@ -2441,7 +2990,7 @@ export async function renderNotebookView(container, params = {}) {
     if (!wrap) return;
     if (form.tags.length === 0) {
       wrap.innerHTML =
-        '<span style="font-size:0.74rem;color:var(--hp-ink-muted);">لا توجد وسوم مضافة بعد.</span>';
+        '<span style="font-size:0.74rem;color:var(--hp-ink-muted);">لا توجد وسوم مضافة بعد (اختياري).</span>';
       return;
     }
     wrap.innerHTML = form.tags
@@ -2469,7 +3018,7 @@ export async function renderNotebookView(container, params = {}) {
     if (labelEl) {
       labelEl.textContent = hasSched
         ? formatSmartDateTimeAr(form.scheduledForIso)
-        : 'النشر الفوري (أو اضغط للجدولة بالتقويم الذكي)';
+        : 'النشر الفوري (أو اضغط للجدولة الاختيارية)';
     }
     if (subEl) {
       subEl.textContent = hasSched
@@ -3313,6 +3862,9 @@ export async function renderNotebookView(container, params = {}) {
   const renderCurrentStep = () => {
     if (disposed) return;
 
+    // تثبيت نافذة المتصفح جذرياً في الخطوة 3 وإلغاء القفل في الخطوتين 1 و 2
+    syncStudioViewportLock();
+
     const stepClass =
       currentStep === 2 ? 'is-step-details' : currentStep === 3 ? 'is-step-media' : '';
 
@@ -3409,7 +3961,7 @@ export async function renderNotebookView(container, params = {}) {
     }
 
     // -------------------------------------------------------------------------
-    // الخطوة 2: التفاصيل المرتّبة بأولوية الصحفي (قوائم زجاجية مخصّصة 100%)
+    // الخطوة 2: التفاصيل المرنة (كافة البيانات اختيارية + لوحة إدارة للإدارة فقط)
     // -------------------------------------------------------------------------
     else if (currentStep === 2) {
       const sourceChipsHtml = suggestedSources
@@ -3457,53 +4009,113 @@ export async function renderNotebookView(container, params = {}) {
           }
 
           <section class="nb-card">
-            <h2 class="nb-card-title">
-              ${iconHtml('layers', 'hp-icon hp-icon-sm')}
-              <span>التصنيف والميدان</span>
-            </h2>
+            <div class="nb-card-head">
+              <h2 class="nb-card-title">
+                ${iconHtml('layers', 'hp-icon hp-icon-sm')}
+                <span>التصنيف والميدان</span>
+              </h2>
+              ${
+                canManageSections
+                  ? `
+                    <button
+                      type="button"
+                      class="nb-admin-manage-btn"
+                      data-nb-action="manage-sections"
+                    >
+                      ${iconHtml('sliders-horizontal', 'hp-icon hp-icon-sm')}
+                      <span>إدارة الأقسام والفروع</span>
+                    </button>
+                  `
+                  : ''
+              }
+            </div>
+
+            <div class="nb-optional-hint">
+              ${iconHtml('sparkles', 'hp-icon hp-icon-sm')}
+              <span>جميع الحقول هنا اختيارية بالكامل؛ اختر فقط ما يناسب مادتك أو اتركها عامة.</span>
+            </div>
 
             <div class="nb-two-cols">
               <div class="nb-field">
-                <span class="nb-label">القسم الرئيسي</span>
-                <button type="button" class="nb-picker-trigger" data-nb-open-picker="section">
-                  <span class="nb-picker-main">
-                    <span class="nb-picker-ico">${iconHtml('folder', 'hp-icon hp-icon-sm')}</span>
-                    <span class="nb-picker-text">
-                      <span class="nb-picker-val" data-nb-val-section></span>
-                      <span class="nb-picker-sub">اضغط للتغيير</span>
+                <span class="nb-label">
+                  <span>القسم الرئيسي</span>
+                  <span class="nb-opt-tag">اختياري</span>
+                </span>
+                <div class="nb-picker-wrap">
+                  <button type="button" class="nb-picker-trigger" data-nb-open-picker="section">
+                    <span class="nb-picker-main">
+                      <span class="nb-picker-ico">${iconHtml('folder', 'hp-icon hp-icon-sm')}</span>
+                      <span class="nb-picker-text">
+                        <span class="nb-picker-val" data-nb-val-section></span>
+                        <span class="nb-picker-sub" data-nb-sub-section></span>
+                      </span>
                     </span>
-                  </span>
-                  ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
-                </button>
+                    ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+                  </button>
+                  <button
+                    type="button"
+                    class="nb-picker-clear-btn"
+                    data-nb-clear-picker="section"
+                    title="إلغاء القسم (عام)"
+                    aria-label="إلغاء القسم"
+                    hidden
+                  >${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+                </div>
               </div>
 
               <div class="nb-field">
-                <span class="nb-label">التصنيف الفرعي</span>
-                <button type="button" class="nb-picker-trigger" data-nb-open-picker="subcategory">
-                  <span class="nb-picker-main">
-                    <span class="nb-picker-ico">${iconHtml('tag', 'hp-icon hp-icon-sm')}</span>
-                    <span class="nb-picker-text">
-                      <span class="nb-picker-val" data-nb-val-sub></span>
-                      <span class="nb-picker-sub">ضمن القسم المختار</span>
+                <span class="nb-label">
+                  <span>التصنيف الفرعي</span>
+                  <span class="nb-opt-tag">اختياري</span>
+                </span>
+                <div class="nb-picker-wrap">
+                  <button type="button" class="nb-picker-trigger" data-nb-open-picker="subcategory">
+                    <span class="nb-picker-main">
+                      <span class="nb-picker-ico">${iconHtml('tag', 'hp-icon hp-icon-sm')}</span>
+                      <span class="nb-picker-text">
+                        <span class="nb-picker-val" data-nb-val-sub></span>
+                        <span class="nb-picker-sub" data-nb-sub-sub></span>
+                      </span>
                     </span>
-                  </span>
-                  ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
-                </button>
+                    ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+                  </button>
+                  <button
+                    type="button"
+                    class="nb-picker-clear-btn"
+                    data-nb-clear-picker="subcategory"
+                    title="إلغاء التصنيف الفرعي"
+                    aria-label="إلغاء التصنيف الفرعي"
+                    hidden
+                  >${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+                </div>
               </div>
             </div>
 
             <div class="nb-field">
-              <span class="nb-label">المحافظة اليمنية</span>
-              <button type="button" class="nb-picker-trigger" data-nb-open-picker="governorate">
-                <span class="nb-picker-main">
-                  <span class="nb-picker-ico">${iconHtml('map-pin', 'hp-icon hp-icon-sm')}</span>
-                  <span class="nb-picker-text">
-                    <span class="nb-picker-val" data-nb-val-gov></span>
-                    <span class="nb-picker-sub" data-nb-sub-gov></span>
+              <span class="nb-label">
+                <span>المحافظة اليمنية</span>
+                <span class="nb-opt-tag">اختياري</span>
+              </span>
+              <div class="nb-picker-wrap">
+                <button type="button" class="nb-picker-trigger" data-nb-open-picker="governorate">
+                  <span class="nb-picker-main">
+                    <span class="nb-picker-ico">${iconHtml('map-pin', 'hp-icon hp-icon-sm')}</span>
+                    <span class="nb-picker-text">
+                      <span class="nb-picker-val" data-nb-val-gov></span>
+                      <span class="nb-picker-sub" data-nb-sub-gov></span>
+                    </span>
                   </span>
-                </span>
-                ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
-              </button>
+                  ${iconHtml('chevron-left', 'hp-icon hp-icon-sm')}
+                </button>
+                <button
+                  type="button"
+                  class="nb-picker-clear-btn"
+                  data-nb-clear-picker="governorate"
+                  title="إلغاء المحافظة (عام)"
+                  aria-label="إلغاء المحافظة"
+                  hidden
+                >${iconHtml('x', 'hp-icon hp-icon-sm')}</button>
+              </div>
             </div>
           </section>
 
@@ -3590,7 +4202,10 @@ export async function renderNotebookView(container, params = {}) {
             </h2>
 
             <div class="nb-field">
-              <label class="nb-label" for="nb-source">المصدر التحريري</label>
+              <label class="nb-label" for="nb-source">
+                <span>المصدر التحريري</span>
+                <span class="nb-opt-tag">اختياري</span>
+              </label>
               <input
                 id="nb-source"
                 type="text"
@@ -3603,7 +4218,10 @@ export async function renderNotebookView(container, params = {}) {
             </div>
 
             <div class="nb-field">
-              <label class="nb-label" for="nb-tag-input">الوسوم (Tags)</label>
+              <label class="nb-label" for="nb-tag-input">
+                <span>الوسوم (Tags)</span>
+                <span class="nb-opt-tag">اختياري</span>
+              </label>
               <div class="nb-tag-row">
                 <input
                   id="nb-tag-input"
@@ -3649,7 +4267,7 @@ export async function renderNotebookView(container, params = {}) {
                 </div>
 
                 <div class="nb-field">
-                  <label class="nb-label" for="nb-review-note">ملاحظة داخلية لغرفة المراجعة</label>
+                  <label class="nb-label" for="nb-review-note">ملاحظة داخلية لغرفة المراجعة (اختياري)</label>
                   <input
                     id="nb-review-note"
                     type="text"
@@ -4119,28 +4737,56 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 2) القوائم الزجاجية المخصّصة في الخطوة 2 (صفر قوائم متصفح)
+    // 2) زر المسح السريع للحقول الاختيارية في الخطوة 2
+    const clearPickerBtn = targetEl.closest('[data-nb-clear-picker]');
+    if (clearPickerBtn instanceof HTMLButtonElement) {
+      const kind = clearPickerBtn.getAttribute('data-nb-clear-picker');
+      if (kind === 'section') {
+        form.sectionId = '';
+        form.subcategory = '';
+      } else if (kind === 'subcategory') {
+        form.subcategory = '';
+      } else if (kind === 'governorate') {
+        form.governorateId = '';
+      }
+      renderStep2PickersUI();
+      scheduleLocalAutosave();
+      return;
+    }
+
+    // 3) القوائم الزجاجية المخصّصة في الخطوة 2 (كافة الخيارات اختيارية بالكامل)
     const pickerBtn = targetEl.closest('[data-nb-open-picker]');
     if (pickerBtn instanceof HTMLButtonElement) {
       const kind = pickerBtn.getAttribute('data-nb-open-picker');
+      const liveSections = getLiveSections();
 
       if (kind === 'section') {
         const picked = await openGlassPickerSheet({
-          title: 'اختر القسم الرئيسي',
+          title: 'القسم الرئيسي (اختياري)',
           icon: 'folder',
           selectedValue: form.sectionId,
-          options: sections.map((s) => ({
-            value: s.id,
-            label: s.name,
-            sub:
-              Array.isArray(s.subcategories) && s.subcategories.length > 0
-                ? `${s.subcategories.length} تصنيفات فرعية`
-                : 'قسم عام',
-          })),
+          searchable: liveSections.length > 5,
+          searchPlaceholder: 'ابحث باسم القسم...',
+          options: [
+            {
+              value: '',
+              label: 'عام (بدون قسم محدد)',
+              sub: 'نشر مرن بدون ربط بقسم معيّن',
+              badge: 'اختياري',
+            },
+            ...liveSections.map((s) => ({
+              value: s.id,
+              label: s.name,
+              sub:
+                Array.isArray(s.subcategories) && s.subcategories.length > 0
+                  ? `${s.subcategories.length} تصنيفات فرعية`
+                  : 'قسم رئيسي بدون فروع',
+            })),
+          ],
         });
-        if (picked && !disposed) {
+        if (picked !== null && !disposed) {
           form.sectionId = picked;
-          ensureValidSubcategory();
+          ensureValidOptionalClassification();
           renderStep2PickersUI();
           scheduleLocalAutosave();
         }
@@ -4148,16 +4794,32 @@ export async function renderNotebookView(container, params = {}) {
       }
 
       if (kind === 'subcategory') {
-        const activeSec = sections.find((s) => s.id === form.sectionId) || sections[0];
-        const subs = Array.isArray(activeSec?.subcategories) ? activeSec.subcategories : [];
-        const options =
-          subs.length > 0
-            ? subs.map((sub) => ({ value: sub, label: sub }))
-            : [{ value: '', label: 'عام' }];
+        const activeSec = form.sectionId
+          ? liveSections.find((s) => s.id === form.sectionId)
+          : null;
+        if (!activeSec) {
+          showToast('اختر قسماً رئيسياً أولاً لعرض فروعه، أو اتركه عاماً.', {
+            type: 'info',
+            duration: 2800,
+          });
+          return;
+        }
+        const subs = Array.isArray(activeSec.subcategories) ? activeSec.subcategories : [];
+        const options = [
+          {
+            value: '',
+            label: 'عام (بدون فرع محدد)',
+            sub: `النشر تحت قسم «${activeSec.name}» مباشرة`,
+            badge: 'اختياري',
+          },
+          ...subs.map((sub) => ({ value: sub, label: sub })),
+        ];
         const picked = await openGlassPickerSheet({
-          title: `التصنيف الفرعي — ${activeSec?.name || ''}`,
+          title: `التصنيف الفرعي — ${activeSec.name}`,
           icon: 'tag',
           selectedValue: form.subcategory,
+          searchable: subs.length > 6,
+          searchPlaceholder: 'ابحث في الفروع...',
           options,
         });
         if (picked !== null && !disposed) {
@@ -4170,19 +4832,27 @@ export async function renderNotebookView(container, params = {}) {
 
       if (kind === 'governorate') {
         const picked = await openGlassPickerSheet({
-          title: 'اختر المحافظة اليمنية',
+          title: 'المحافظة اليمنية (اختياري)',
           icon: 'map-pin',
           selectedValue: form.governorateId,
           searchable: true,
           searchPlaceholder: 'ابحث باسم المحافظة...',
-          options: YEMEN_GOVERNORATES.map((g) => ({
-            value: g.id,
-            label: g.name,
-            sub: `المنطقة ${g.region}`,
-            badge: g.featured ? 'رئيسية' : '',
-          })),
+          options: [
+            {
+              value: '',
+              label: 'عام (بدون محافظة)',
+              sub: 'مناسب للمواد التقنية والثقافية والعامة',
+              badge: 'اختياري',
+            },
+            ...YEMEN_GOVERNORATES.map((g) => ({
+              value: g.id,
+              label: g.name,
+              sub: `المنطقة ${g.region}`,
+              badge: g.featured ? 'رئيسية' : '',
+            })),
+          ],
         });
-        if (picked && !disposed) {
+        if (picked !== null && !disposed) {
           form.governorateId = picked;
           renderStep2PickersUI();
           scheduleLocalAutosave();
@@ -4191,7 +4861,7 @@ export async function renderNotebookView(container, params = {}) {
       }
     }
 
-    // 3) تبويبات الاستوديو السفلية والفرعية في الخطوة 3
+    // 4) تبويبات الاستوديو السفلية والفرعية في الخطوة 3
     const studioNavBtn = targetEl.closest('[data-nb-studio-nav]');
     if (studioNavBtn instanceof HTMLButtonElement) {
       const nextTab = studioNavBtn.getAttribute('data-nb-studio-nav');
@@ -4213,7 +4883,7 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 4) أسهم التحريك الدقيق (Nudge)
+    // 5) أسهم التحريك الدقيق (Nudge)
     const nudgeBtn = targetEl.closest('[data-nb-nudge]');
     if (nudgeBtn instanceof HTMLButtonElement) {
       const layer = getSelectedLayer();
@@ -4225,7 +4895,7 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 5) القوالب السحابية: تطبيق، تثبيت، حذف/إخفاء ذكي
+    // 6) القوالب السحابية: تطبيق، تثبيت، حذف/إخفاء ذكي
     const applyTplBtn = targetEl.closest('[data-nb-apply-tpl]');
     if (applyTplBtn instanceof HTMLButtonElement) {
       const tpl = cloudTemplates.find((t) => t.id === applyTplBtn.getAttribute('data-nb-apply-tpl'));
@@ -4283,7 +4953,7 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 6) إجراءات لوحة الطبقات (تحديد، تحريك، قفل، إخفاء، حذف)
+    // 7) إجراءات لوحة الطبقات (تحديد، تحريك، قفل، إخفاء، حذف)
     const lUp = targetEl.closest('[data-nb-layer-up]');
     if (lUp instanceof HTMLButtonElement) {
       moveLayerInStack(lUp.getAttribute('data-nb-layer-up') || '', 'up');
@@ -4330,7 +5000,7 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 7) خصائص الخلفية والطبقات والأقنعة والإطار الزجاجي والموارد
+    // 8) خصائص الخلفية والطبقات والأقنعة والإطار الزجاجي والموارد
     const bgModeBtn = targetEl.closest('[data-nb-bg-mode]');
     if (bgModeBtn instanceof HTMLButtonElement) {
       studioScene.background.mode = bgModeBtn.getAttribute('data-nb-bg-mode') || 'gradient';
@@ -4431,7 +5101,7 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 8) إجراءات استوديو الخطوة 3 المركزية
+    // 9) إجراءات استوديو الخطوة 3 المركزية
     const stActBtn = targetEl.closest('[data-nb-studio-act]');
     if (stActBtn instanceof HTMLButtonElement) {
       const act = stActBtn.getAttribute('data-nb-studio-act');
@@ -4610,7 +5280,7 @@ export async function renderNotebookView(container, params = {}) {
       }
     }
 
-    // 9) رقائق المصادر وحذف الوسوم ومفاتيح التبديل في الخطوة 2
+    // 10) رقائق المصادر وحذف الوسوم ومفاتيح التبديل في الخطوة 2
     const sourceChip = targetEl.closest('[data-nb-source-chip]');
     if (sourceChip instanceof HTMLButtonElement) {
       const val = sourceChip.getAttribute('data-nb-source-chip') || '';
@@ -4672,10 +5342,24 @@ export async function renderNotebookView(container, params = {}) {
       }
     }
 
-    // 10) الإجراءات العامة للدفتر والتقويم الذكي
+    // 11) الإجراءات العامة للدفتر + لوحة إدارة الأقسام والفروع المستقلة
     const actionBtn = targetEl.closest('[data-nb-action]');
     if (actionBtn instanceof HTMLButtonElement) {
       const action = actionBtn.getAttribute('data-nb-action');
+
+      if (action === 'manage-sections') {
+        if (!canManageSections) return;
+        const saved = await openSectionsManagerSheet({
+          initialSections: getLiveSections(),
+          canDelete: canDeleteSections,
+        });
+        if (saved && !disposed) {
+          ensureValidOptionalClassification();
+          renderStep2PickersUI();
+          scheduleLocalAutosave();
+        }
+        return;
+      }
 
       if (action === 'exit-notebook') {
         await goBack('dashboard');
@@ -4741,8 +5425,8 @@ export async function renderNotebookView(container, params = {}) {
         }
 
         removeLocalDraft(localDraftKey);
-        Object.assign(form, createEmptyFormState(sections));
-        ensureValidSubcategory();
+        Object.assign(form, createEmptyFormState());
+        ensureValidOptionalClassification();
         localDraftKey = getLocalDraftKey(currentUid, '');
         studioScene = createEmptyStudioScene({ width: 1080, height: 1080 });
         studioHistory.reset(studioScene);
@@ -4763,7 +5447,7 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
-    // 11) النقر داخل الورقة البيضاء يعيد إظهار شريط الأدوات إذا كان مطوياً للتركيز
+    // 12) النقر داخل الورقة البيضاء يعيد إظهار شريط الأدوات إذا كان مطوياً للتركيز
     if (
       currentStep === 1 &&
       dockCollapsedForTyping &&
@@ -4784,6 +5468,7 @@ export async function renderNotebookView(container, params = {}) {
 
   return () => {
     disposed = true;
+    document.body.classList.remove('hp-notebook-studio-lock');
     if (autosaveTimer) window.clearTimeout(autosaveTimer);
     if (canvasRenderRaf) window.cancelAnimationFrame(canvasRenderRaf);
     for (const url of objectUrlsToRevoke) {
