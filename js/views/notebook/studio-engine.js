@@ -2,8 +2,9 @@
 // محرك التصميم الحر للدفتر (روح Canva داخل جسد PixelLab) — استوديو حجرية برس
 // المسار: js/views/notebook/studio-engine.js
 // خلفية متعددة الطبقات + إطار زجاجي ضبابي حقيقي + أقنعة هندسية + موارد SVG عصرية
+// + نظام الشعار المتكيّف مع كافة المقاسات + فحص الروابط الخارجية وتكييف أبعاد اللوحة
 // تقويس النص العربي المتصل + خطوط محاذاة مغناطيسية + سجل تراجع وإعادة (Undo/Redo)
-// صفر إيموجي — محسّن للعمل السلس على الهواتف
+// صفر إيموجي — محسّن للعمل السلس على الهواتف ووكلاء المهام
 // =============================================================================
 
 import {
@@ -17,7 +18,7 @@ import {
 export const STUDIO_SIZE_PRESETS = CANVAS_SIZE_PRESETS;
 
 // =============================================================================
-// 1. لوحات التدرجات العصرية، الأقنعة الهندسية، وإعدادات الإطار الزجاجي
+// 1. لوحات التدرجات، الأقنعة الهندسية، الإطار الزجاجي، ومواضع الشعار المتكيّف
 // =============================================================================
 
 export const MODERN_GRADIENT_PRESETS = Object.freeze([
@@ -46,6 +47,23 @@ export const GLASS_FRAME_TINTS = Object.freeze([
   { id: 'smoke', label: 'زجاج داكن', fill: 'rgba(20, 14, 24, 0.36)', border: 'rgba(255, 255, 255, 0.36)', glow: 'rgba(15, 10, 18, 0.24)' },
   { id: 'crimson', label: 'زجاج قرمزي', fill: 'rgba(225, 29, 72, 0.26)', border: 'rgba(255, 228, 230, 0.65)', glow: 'rgba(244, 63, 94, 0.32)' },
   { id: 'gold', label: 'زجاج ذهبي', fill: 'rgba(217, 119, 6, 0.22)', border: 'rgba(254, 243, 199, 0.65)', glow: 'rgba(245, 158, 11, 0.25)' },
+]);
+
+export const WATERMARK_POSITIONS = Object.freeze([
+  { id: 'top-right', label: 'أعلى اليمين' },
+  { id: 'top-left', label: 'أعلى اليسار' },
+  { id: 'top-center', label: 'أعلى الوسط' },
+  { id: 'bottom-right', label: 'أسفل اليمين' },
+  { id: 'bottom-left', label: 'أسفل اليسار' },
+  { id: 'bottom-center', label: 'أسفل الوسط' },
+]);
+
+export const WATERMARK_BACKDROPS = Object.freeze([
+  { id: 'none', label: 'شفاف' },
+  { id: 'glass-rounded', label: 'زجاجي ناعم' },
+  { id: 'glass-circle', label: 'زجاجي دائري' },
+  { id: 'solid-light', label: 'بطاقة بيضاء' },
+  { id: 'solid-dark', label: 'بطاقة داكنة' },
 ]);
 
 // =============================================================================
@@ -275,16 +293,39 @@ function loadVectorRasterImage(vectorId, color = '#ffffff') {
 }
 
 // =============================================================================
-// 3. مُنشئات المشهد والطبقات الحرة (بلا أي قالب احتياطي أو نص مفروض)
+// 3. مُنشئات المشهد، الشعار المتكيّف، والطبقات الحرة (بلا أي قالب مفروض)
 // =============================================================================
 
 function makeLayerId(prefix = 'lyr') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function createEmptyStudioScene({ width = 1080, height = 1080 } = {}) {
+export function createDefaultWatermark(overrides = {}) {
+  const raw = overrides && typeof overrides === 'object' ? overrides : {};
+  const validPos = WATERMARK_POSITIONS.some((p) => p.id === raw.position)
+    ? raw.position
+    : 'top-left';
+  const validBg = WATERMARK_BACKDROPS.some((b) => b.id === raw.backdrop)
+    ? raw.backdrop
+    : 'none';
+
   return {
-    version: 1,
+    enabled: Boolean(raw.enabled),
+    logoId: String(raw.logoId || '').trim(),
+    logoName: String(raw.logoName || '').trim(),
+    logoUrl: String(raw.logoUrl || '').trim(),
+    position: validPos,
+    sizePct: Math.max(6, Math.min(36, Number(raw.sizePct) || 15)),
+    marginPct: Math.max(1.5, Math.min(14, Number(raw.marginPct ?? 4.2))),
+    opacity: Math.max(15, Math.min(100, Number(raw.opacity ?? 94))),
+    backdrop: validBg,
+    shadow: raw.shadow !== false,
+  };
+}
+
+export function createEmptyStudioScene({ width = 1080, height = 1080, watermark = null } = {}) {
+  return {
+    version: 2,
     width: Math.max(320, Math.min(2400, Number(width) || 1080)),
     height: Math.max(320, Math.min(2400, Number(height) || 1080)),
     background: {
@@ -304,6 +345,7 @@ export function createEmptyStudioScene({ width = 1080, height = 1080 } = {}) {
       overlayStyle: 'bottom', // 'none' | 'bottom' | 'full' | 'top-bottom'
       overlayColor: '#120810',
     },
+    watermark: createDefaultWatermark(watermark || {}),
     layers: [],
   };
 }
@@ -421,6 +463,7 @@ export function normalizeStudioScene(raw) {
   const base = createEmptyStudioScene({
     width: raw?.width || 1080,
     height: raw?.height || 1080,
+    watermark: raw?.watermark || null,
   });
 
   if (!raw || typeof raw !== 'object') return base;
@@ -430,6 +473,8 @@ export function normalizeStudioScene(raw) {
     ...base.background,
     ...bg,
   };
+
+  base.watermark = createDefaultWatermark(raw.watermark || {});
 
   if (Array.isArray(raw.layers)) {
     base.layers = raw.layers
@@ -446,7 +491,7 @@ export function normalizeStudioScene(raw) {
 
 /**
  * تحميل قالب سحابي داخل الدفتر:
- * - القوالب التشاركية (`studioScene`): تُحمّل بطبقاتها وأقفالها وتدرجاتها كما هي (أسلوب Canva).
+ * - القوالب التشاركية (`studioScene`): تُحمّل بطبقاتها وأقفالها وشعارها المتكيّف كما هي.
  * - أي قالب آخر يعتمد على صورة: يُدرج كصورة خالصة فقط بلا أي نصوص افتراضية.
  */
 export function createSceneFromCloudTemplate(tpl) {
@@ -495,8 +540,133 @@ export function createSceneFromCloudTemplate(tpl) {
 }
 
 // =============================================================================
-// 4. سجل التراجع والإعادة (Undo / Redo Stack)
+// 4. تكييف مقاس اللوحة، فحص روابط الصور الخارجية (CORS)، وسجل التراجع
 // =============================================================================
+
+/**
+ * حساب أبعاد لوحة نظيفة متطابقة مع نسبة عرض/ارتفاع الصورة المختارة (بحد أقصى 1600px).
+ */
+export function computeAdaptiveCanvasDimensions(naturalW, naturalH, maxSide = 1600) {
+  const iw = Math.max(1, Number(naturalW) || 1080);
+  const ih = Math.max(1, Number(naturalH) || 1080);
+  const ratio = iw / ih;
+
+  let w = iw;
+  let h = ih;
+
+  if (Math.max(w, h) > maxSide) {
+    const scale = maxSide / Math.max(w, h);
+    w = Math.round(w * scale);
+    h = Math.round(h * scale);
+  }
+
+  // تكبير الصور الصغيرة جداً إلى حد واضح للطباعة والنشر مع حفظ النسبة
+  const minTarget = 720;
+  if (Math.max(w, h) < minTarget) {
+    const up = minTarget / Math.max(w, h);
+    w = Math.round(w * up);
+    h = Math.round(h * up);
+  }
+
+  // تقييد النسب المتطرفة جداً لحماية استقرار الذاكرة على الهاتف
+  w = Math.max(320, Math.min(2000, w));
+  h = Math.max(320, Math.min(2000, Math.round(w / Math.max(0.35, Math.min(3.2, ratio)))));
+
+  return { width: w, height: h };
+}
+
+function testImageCanvasExportable(img) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 2;
+    const ctx = c.getContext('2d');
+    if (!ctx) return false;
+    ctx.drawImage(img, 0, 0, 2, 2);
+    c.toDataURL('image/png');
+    c.width = 0;
+    c.height = 0;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadProbeImageWithTimeout(url, { useCors = false, timeoutMs = 12000 } = {}) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    if (useCors) img.crossOrigin = 'anonymous';
+
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = window.setTimeout(() => done(null), timeoutMs);
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
+    img.src = url;
+  });
+}
+
+/**
+ * فحص رابط صورة خارجية: التحقق من صلاحيته واستخراج أبعاده ومعرفة هل يسمح بتصدير Canvas (CORS).
+ */
+export async function probeExternalImageUrl(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!/^https?:\/\/[^\s]+$/i.test(url)) {
+    return {
+      ok: false,
+      url,
+      width: 0,
+      height: 0,
+      corsOk: false,
+      error: 'الرابط غير صالح؛ يجب أن يبدأ بـ https:// أو http://.',
+    };
+  }
+
+  // المحاولة 1: التحميل بوضع CORS للتحقق من قابلية التصدير وتطبيق الشعار فوقه
+  const corsImg = await loadProbeImageWithTimeout(url, { useCors: true, timeoutMs: 11000 });
+  if (corsImg) {
+    const w = corsImg.naturalWidth || corsImg.width || 1080;
+    const h = corsImg.naturalHeight || corsImg.height || 1080;
+    const exportable = testImageCanvasExportable(corsImg);
+    return {
+      ok: true,
+      url,
+      width: w,
+      height: h,
+      corsOk: exportable,
+      error: '',
+    };
+  }
+
+  // المحاولة 2: التحميل الاعتيادي (تظهر الصورة لكن المصدر يمنع تصديرها من Canvas)
+  const plainImg = await loadProbeImageWithTimeout(url, { useCors: false, timeoutMs: 11000 });
+  if (plainImg) {
+    return {
+      ok: true,
+      url,
+      width: plainImg.naturalWidth || plainImg.width || 1080,
+      height: plainImg.naturalHeight || plainImg.height || 1080,
+      corsOk: false,
+      error: '',
+    };
+  }
+
+  return {
+    ok: false,
+    url,
+    width: 0,
+    height: 0,
+    corsOk: false,
+    error: 'تعذّر تحميل الصورة من هذا الرابط؛ تأكد أنه رابط صورة مباشر (وليس صفحة مقال).',
+  };
+}
 
 export function createSceneHistory(initialScene, maxSteps = 35) {
   const stack = [cloneScene(initialScene)];
@@ -538,6 +708,7 @@ export function createSceneHistory(initialScene, maxSteps = 35) {
   };
 }
 
+// === [نهاية القسم 1 من 2 — الصق القسم 2 تحت هذا السطر مباشرة] ===
 // =============================================================================
 // 5. أدوات الهندسة، الأقنعة، الإطار الزجاجي الحقيقي، والنص العربي المقوّس
 // =============================================================================
@@ -681,7 +852,7 @@ function drawFrostedGlassPanel(
       snap.width = 0;
       snap.height = 0;
     } catch {
-      // استمرار بالطبقة الشفافة في حال قيود الذاكرة
+      // استمرار بالطبقة الشفافة في حال قيود الذاكرة أو CORS
     }
   }
 
@@ -918,7 +1089,132 @@ export function hitTestStudioHitBoxes(hitBoxes = [], canvasX, canvasY) {
 }
 
 // =============================================================================
-// 7. المحرك الرئيسي لرسم المشهد الكامل على Canvas
+// 7. رسم الشعار التلقائي المتكيّف مع كافة المقاسات والنسب (Adaptive Watermark)
+// =============================================================================
+
+async function drawAdaptiveWatermarkLayer(ctx, sourceCanvas, { W, H, watermark }) {
+  if (!watermark || !watermark.enabled || !watermark.logoUrl) return;
+
+  const logoImg = await loadImageCached(watermark.logoUrl);
+  if (!logoImg) return;
+
+  const iw = logoImg.naturalWidth || logoImg.width || 1;
+  const ih = logoImg.naturalHeight || logoImg.height || 1;
+  const ar = iw / ih;
+
+  const minSide = Math.min(W, H);
+  const scaleFactor = minSide / 1080;
+  const sizePct = Math.max(6, Math.min(36, Number(watermark.sizePct) || 15));
+  const marginPct = Math.max(1.5, Math.min(14, Number(watermark.marginPct ?? 4.2)));
+  const opacity = Math.max(0.15, Math.min(1, Number(watermark.opacity ?? 94) / 100));
+  const backdrop = String(watermark.backdrop || 'none');
+  const pos = String(watermark.position || 'top-left');
+
+  const baseTarget = Math.round((sizePct / 100) * minSide);
+  let drawW = baseTarget;
+  let drawH = baseTarget;
+
+  // تكييف ذكي يحترم أبعاد الشعار (مربع أو أفقي عريض أو عمودي) دون تشويه
+  if (ar > 1.32) {
+    const targetH = Math.max(20, Math.round(baseTarget * 0.74));
+    drawW = Math.min(Math.round(W * 0.44), Math.round(targetH * ar));
+    drawH = Math.max(16, Math.round(drawW / ar));
+  } else if (ar < 0.75) {
+    const targetW = Math.max(20, Math.round(baseTarget * 0.84));
+    drawH = Math.min(Math.round(H * 0.34), Math.round(targetW / ar));
+    drawW = Math.max(16, Math.round(drawH * ar));
+  } else {
+    const fit = Math.min(baseTarget / iw, baseTarget / ih);
+    drawW = Math.max(18, Math.round(iw * fit));
+    drawH = Math.max(18, Math.round(ih * fit));
+  }
+
+  let outerW = drawW;
+  let outerH = drawH;
+  const padX = Math.max(10, Math.round(minSide * 0.018));
+  const padY = Math.max(8, Math.round(minSide * 0.014));
+
+  if (backdrop === 'glass-circle') {
+    const circleSide = Math.round(Math.max(drawW, drawH) + padX * 2);
+    outerW = circleSide;
+    outerH = circleSide;
+  } else if (backdrop !== 'none') {
+    outerW = drawW + padX * 2;
+    outerH = drawH + padY * 2;
+  }
+
+  const marginPx = Math.round((marginPct / 100) * minSide);
+
+  let cx = marginPx + outerW / 2;
+  let cy = marginPx + outerH / 2;
+
+  if (pos === 'top-right') {
+    cx = W - marginPx - outerW / 2;
+    cy = marginPx + outerH / 2;
+  } else if (pos === 'top-center') {
+    cx = W / 2;
+    cy = marginPx + outerH / 2;
+  } else if (pos === 'bottom-left') {
+    cx = marginPx + outerW / 2;
+    cy = H - marginPx - outerH / 2;
+  } else if (pos === 'bottom-right') {
+    cx = W - marginPx - outerW / 2;
+    cy = H - marginPx - outerH / 2;
+  } else if (pos === 'bottom-center') {
+    cx = W / 2;
+    cy = H - marginPx - outerH / 2;
+  }
+
+  // ضمان بقاء الشعار داخل حدود الصورة دائماً مهما كانت النسبة
+  cx = Math.max(outerW / 2 + 8, Math.min(W - outerW / 2 - 8, cx));
+  cy = Math.max(outerH / 2 + 8, Math.min(H - outerH / 2 - 8, cy));
+
+  const cardRad = Math.round(Math.min(outerW, outerH) * 0.24);
+
+  if (backdrop === 'glass-rounded' || backdrop === 'glass-circle') {
+    drawFrostedGlassPanel(ctx, sourceCanvas, {
+      cx,
+      cy,
+      w: outerW,
+      h: outerH,
+      rotation: 0,
+      shape: backdrop === 'glass-circle' ? 'circle' : 'rect',
+      radiusPx: cardRad,
+      tintId: 'frost',
+      opacityPct: Math.round(opacity * 88),
+      blurPx: 14 * scaleFactor,
+      borderWidth: 1.8 * scaleFactor,
+    });
+  } else if (backdrop === 'solid-light' || backdrop === 'solid-dark') {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.shadowColor = 'rgba(15, 10, 20, 0.24)';
+    ctx.shadowBlur = 18 * scaleFactor;
+    ctx.shadowOffsetY = 5 * scaleFactor;
+    traceRoundedRect(ctx, cx - outerW / 2, cy - outerH / 2, outerW, outerH, cardRad);
+    ctx.fillStyle =
+      backdrop === 'solid-dark' ? 'rgba(18, 12, 20, 0.8)' : 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, 1.8 * scaleFactor);
+    ctx.strokeStyle =
+      backdrop === 'solid-dark' ? 'rgba(255, 255, 255, 0.24)' : 'rgba(225, 29, 72, 0.16)';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  if (backdrop === 'none' && watermark.shadow !== false) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+    ctx.shadowBlur = Math.max(6, 14 * scaleFactor);
+    ctx.shadowOffsetY = Math.max(2, 4 * scaleFactor);
+  }
+  ctx.drawImage(logoImg, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+// =============================================================================
+// 8. المحرك الرئيسي لرسم المشهد الكامل على Canvas
 // =============================================================================
 
 function hexToRgbaSafe(hex, alpha = 1) {
@@ -1395,7 +1691,16 @@ export async function renderStudioSceneToCanvas(canvas, scene, options = {}) {
   }
 
   // ---------------------------------------------------------------------------
-  // 3) خطوط المحاذاة المغناطيسية وإطار التحديد (في المعاينة الحية فقط — لا تُصدّر)
+  // 3) طبقة الشعار المتكيّف التلقائي (تظهر فوق التصميم وتُحفظ في التصدير)
+  // ---------------------------------------------------------------------------
+  await drawAdaptiveWatermarkLayer(ctx, canvas, {
+    W,
+    H,
+    watermark: scene.watermark,
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4) خطوط المحاذاة المغناطيسية وإطار التحديد (في المعاينة الحية فقط — لا تُصدّر)
   // ---------------------------------------------------------------------------
   if (!options.forExport) {
     const guides = options.snapGuides;
