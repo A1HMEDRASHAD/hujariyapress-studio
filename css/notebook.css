@@ -2,8 +2,8 @@
    تنسيقات استوديو الدفتر المطوّر — استوديو حجرية برس (Hujariya Press)
    الخطوة 1: الورقة البيضاء السريعة للكتابة الحرة
    الخطوة 2: تفاصيل النشر بقوائم زجاجية مخصّصة بالكامل (صفر قوائم متصفح)
-   الخطوة 3: محرر تصميم حر ثابت الشاشة بأسلوب PixelLab + Canva (بلا تمرير)
-   صفر إيموجي — هوية نهارية زجاجية قرمزية متناغمة مع tokens.css
+   الخطوة 3: محرر تصميم ثابت الشاشة بأسلوب PixelLab + Canva (تكيّف تلقائي لكل المقاسات)
+   إصلاح حصر اللمس في النوافذ المنبثقة + تكيّف كامل للستوري 9:16 + منع انضغاط الدرج
    ============================================================================= */
 
 .nb-app {
@@ -19,13 +19,26 @@
   background: linear-gradient(180deg, #ffffff 0%, var(--hp-rose-50, #fff1f2) 100%);
 }
 
-/* قفل الارتفاع بالكامل في الخطوة 3 لتبقى اللوحة والأدوات ثابتة أمام العين */
+/* قفل الارتفاع بالكامل في الخطوة 3 لتبقى اللوحة والأدوات ثابتة ومتكيّفة أمام العين */
 .nb-app.is-step-media {
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
   background: linear-gradient(180deg, #fcf8f9 0%, #fff1f2 100%);
-  padding-bottom: calc(var(--hp-dock-height, 76px) + var(--hp-safe-bottom, 0px));
+  padding-bottom: calc(var(--hp-dock-height, 76px) + var(--hp-safe-bottom, 0px) + 12px);
+}
+
+/* منع تداخل لمس الأيقونات الداخلية مع الأزرار وتحسين دقة اللمس على الجوال */
+.nb-app button,
+.nb-sheet-backdrop button {
+  touch-action: manipulation;
+}
+
+.nb-app button svg,
+.nb-app button .hp-icon,
+.nb-sheet-backdrop button svg,
+.nb-sheet-backdrop button .hp-icon {
+  pointer-events: none;
 }
 
 /* =============================================================================
@@ -69,9 +82,9 @@
 }
 
 .nb-top-icon-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--hp-ink, #1e161d);
@@ -112,8 +125,8 @@
 
 .nb-top-badge-count {
   position: absolute;
-  top: -3px;
-  inset-inline-start: -3px;
+  top: -2px;
+  inset-inline-start: -2px;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
@@ -126,6 +139,7 @@
   align-items: center;
   justify-content: center;
   border: 1.5px solid #ffffff;
+  pointer-events: none;
 }
 
 .nb-top-actions {
@@ -572,7 +586,6 @@
   gap: 10px;
 }
 
-/* زر اختيار زجاجي مخصّص بديل select المتصفح */
 .nb-picker-trigger {
   width: 100%;
   min-height: 46px;
@@ -649,17 +662,19 @@
 }
 
 .nb-chip-btn {
+  flex-shrink: 0;
   border: 1px solid rgba(225, 29, 72, 0.16);
   border-radius: 999px;
   background: var(--hp-rose-50, #fff1f2);
   color: var(--hp-ink-secondary, #4d3e49);
-  padding: 5px 11px;
-  font-size: 0.74rem;
+  padding: 6px 12px;
+  font-size: 0.75rem;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
@@ -847,35 +862,39 @@
 }
 
 /* =============================================================================
-   4. نوافذ الاختيار السفلية الزجاجية المخصّصة (بديل نوافذ المتصفح)
+   4. نوافذ الاختيار السفلية الزجاجية المخصّصة (إصلاح حصر اللمس بالكامل)
    ============================================================================= */
 
 .nb-sheet-backdrop {
   position: fixed;
   inset: 0;
   z-index: 95;
-  background: rgba(30, 22, 29, 0.42);
+  pointer-events: auto;
+  touch-action: manipulation;
+  background: rgba(30, 22, 29, 0.44);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 12px 10px calc(10px + var(--hp-safe-bottom, 0px));
+  padding: 12px 10px calc(12px + var(--hp-safe-bottom, 0px));
   animation: nbFadeIn 160ms ease;
 }
 
 .nb-sheet-panel {
+  pointer-events: auto;
+  touch-action: pan-y;
   width: 100%;
   max-width: 560px;
-  max-height: min(82dvh, 660px);
+  max-height: min(84dvh, 660px);
   border-radius: 26px;
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.98);
   border: 1px solid rgba(225, 29, 72, 0.18);
-  box-shadow: 0 24px 60px rgba(30, 22, 29, 0.24);
+  box-shadow: 0 24px 60px rgba(30, 22, 29, 0.26);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: nbSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nbSlideUp 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nb-sheet-handle {
@@ -895,6 +914,14 @@
   justify-content: space-between;
   gap: 10px;
   flex-shrink: 0;
+}
+
+.nb-sheet-head .nb-top-icon-btn {
+  width: 42px;
+  height: 42px;
+  background: var(--hp-rose-50, #fff1f2);
+  border-color: rgba(225, 29, 72, 0.16);
+  color: var(--hp-crimson, #e11d48);
 }
 
 .nb-sheet-title {
@@ -920,6 +947,7 @@
   position: relative;
   display: flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .nb-sheet-search-ico {
@@ -960,18 +988,29 @@
   -webkit-overflow-scrolling: touch;
 }
 
+.nb-sheet-body > * {
+  flex-shrink: 0;
+}
+
 .nb-sheet-foot {
-  padding: 10px 14px 14px;
+  padding: 12px 14px 14px;
   border-top: 1px solid rgba(30, 22, 29, 0.08);
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
+  background: #ffffff;
+}
+
+.nb-sheet-foot .hp-btn {
+  min-height: 44px;
+  padding: 0 18px;
 }
 
 .nb-sheet-option {
   width: 100%;
+  min-height: 48px;
   border-radius: 15px;
   border: 1px solid rgba(30, 22, 29, 0.08);
   background: #ffffff;
@@ -1037,7 +1076,7 @@
 }
 
 /* =============================================================================
-   5. الخطوة 3 — شاشة التصميم الثابتة (روح Canva داخل جسد PixelLab)
+   5. الخطوة 3 — شاشة التصميم الثابتة المتكيّفة مع كافة المقاسات (1:1 / 9:16 / 16:9)
    ============================================================================= */
 
 .nb-studio-shell {
@@ -1051,10 +1090,9 @@
   margin: 0 auto;
 }
 
-/* شريط أدوات علوي مضغوط خاص بالمحرر */
 .nb-studio-toolbar {
   padding: calc(6px + var(--hp-safe-top, 0px)) 10px 6px;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid rgba(225, 29, 72, 0.11);
@@ -1063,19 +1101,20 @@
   justify-content: space-between;
   gap: 6px;
   flex-shrink: 0;
+  z-index: 20;
 }
 
 .nb-studio-tb-group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
 .nb-studio-pill-btn {
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 10px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 11px;
   border: 1px solid rgba(225, 29, 72, 0.18);
   background: var(--hp-rose-50, #fff1f2);
   color: var(--hp-crimson, #e11d48);
@@ -1084,6 +1123,7 @@
   font-weight: 800;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   cursor: pointer;
   white-space: nowrap;
@@ -1107,31 +1147,32 @@
   color: var(--hp-success, #059669);
 }
 
-/* منطقة اللوحة الثابتة في المنتصف العلوي (لا تتحرك أبداً أثناء التعديل) */
+/* مساحة اللوحة الثابتة: container-type: size تضمن ظهور الستوري 9:16 كاملاً بلا أي قص */
 .nb-studio-stage-wrap {
-  flex: 1 1 auto;
-  min-height: 180px;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  container-type: size;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 12px 8px;
+  padding: 10px 12px;
   overflow: hidden;
   background:
-    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.85), rgba(255, 241, 242, 0.65));
+    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.88), rgba(255, 241, 242, 0.65));
 }
 
 .nb-canvas-frame {
   position: relative;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   max-width: 100%;
   max-height: 100%;
-  border-radius: 16px;
+  border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 12px 34px rgba(30, 22, 29, 0.16), 0 0 0 1px rgba(225, 29, 72, 0.16);
-  /* شبكة شفافة خفيفة تظهر عند تفريغ الخلفية */
+  box-shadow: 0 12px 32px rgba(30, 22, 29, 0.16), 0 0 0 1px rgba(225, 29, 72, 0.18);
   background-color: #f4f1f3;
   background-image:
     linear-gradient(45deg, rgba(30, 22, 29, 0.06) 25%, transparent 25%),
@@ -1144,10 +1185,12 @@
 
 .nb-canvas-frame canvas {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
   width: auto;
   height: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 380px);
+  max-width: calc(100cqw - 4px);
+  max-height: calc(100cqh - 4px);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1158,8 +1201,14 @@
   cursor: grabbing;
 }
 
-/* شريط مصغّر عائم فوق اللوحة عند تحديد طبقة (تعديل سريع / قفل / نسخ / حذف) */
+/* عزل حوامل الأدوات العائمة فوق اللوحة لمنع حجب اللمس */
+[data-nb-stage-hud-host],
+[data-nb-nudge-host] {
+  pointer-events: none;
+}
+
 .nb-stage-hud {
+  pointer-events: auto;
   position: absolute;
   top: 8px;
   inset-inline-start: 50%;
@@ -1167,20 +1216,20 @@
   z-index: 12;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding: 4px 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(225, 29, 72, 0.18);
-  box-shadow: 0 6px 18px rgba(30, 22, 29, 0.12);
+  border: 1px solid rgba(225, 29, 72, 0.2);
+  box-shadow: 0 6px 18px rgba(30, 22, 29, 0.14);
   max-width: calc(100% - 20px);
 }
 
 .nb-hud-btn {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: 0;
   background: transparent;
@@ -1213,15 +1262,15 @@
   margin: 0 2px;
 }
 
-/* شارة حالة الغلاف المعتمد */
 .nb-stage-status-chip {
   position: absolute;
   bottom: 8px;
   inset-inline-start: 10px;
   z-index: 10;
+  pointer-events: none;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(236, 253, 245, 0.94);
+  background: rgba(236, 253, 245, 0.95);
   border: 1px solid rgba(5, 150, 105, 0.28);
   color: #065f46;
   font-size: 0.7rem;
@@ -1232,26 +1281,26 @@
   box-shadow: 0 4px 12px rgba(5, 150, 105, 0.12);
 }
 
-/* لوحة التحريك الدقيق بالأسهم (Nudge) */
 .nb-nudge-pad {
+  pointer-events: auto;
   position: absolute;
   bottom: 8px;
   inset-inline-end: 10px;
   z-index: 12;
   display: grid;
-  grid-template-columns: repeat(3, 28px);
-  grid-template-rows: repeat(3, 28px);
+  grid-template-columns: repeat(3, 30px);
+  grid-template-rows: repeat(3, 30px);
   gap: 2px;
   padding: 5px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid rgba(225, 29, 72, 0.2);
   box-shadow: 0 8px 20px rgba(30, 22, 29, 0.14);
 }
 
 .nb-nudge-btn {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
   border: 0;
   background: var(--hp-rose-50, #fff1f2);
@@ -1273,8 +1322,8 @@
 
 .nb-studio-tray {
   flex: 0 0 auto;
-  height: 178px;
-  background: rgba(255, 255, 255, 0.96);
+  height: clamp(180px, 27dvh, 224px);
+  background: rgba(255, 255, 255, 0.97);
   border-top: 1px solid rgba(225, 29, 72, 0.14);
   display: flex;
   flex-direction: column;
@@ -1299,7 +1348,7 @@
 
 .nb-subtab-btn {
   flex-shrink: 0;
-  height: 30px;
+  height: 32px;
   padding: 0 11px;
   border-radius: 999px;
   border: 1px solid rgba(225, 29, 72, 0.14);
@@ -1321,18 +1370,22 @@
 }
 
 .nb-tray-body {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 8px 12px 10px;
+  padding: 10px 12px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   -webkit-overflow-scrolling: touch;
 }
 
-/* صفوف أدوات سريعة أفقية */
+/* منع انضغاط أو قص أي صف داخل الدرج عند التمرير */
+.nb-tray-body > * {
+  flex-shrink: 0;
+}
+
 .nb-h-strip {
   display: flex;
   align-items: center;
@@ -1340,6 +1393,7 @@
   overflow-x: auto;
   padding-bottom: 2px;
   scrollbar-width: none;
+  flex-shrink: 0;
 }
 
 .nb-h-strip::-webkit-scrollbar {
@@ -1348,8 +1402,8 @@
 
 .nb-tool-tile {
   flex: 0 0 auto;
-  min-width: 68px;
-  height: 56px;
+  min-width: 72px;
+  height: 58px;
   padding: 6px 10px;
   border-radius: 13px;
   border: 1px solid rgba(225, 29, 72, 0.14);
@@ -1385,7 +1439,6 @@
   color: #ffffff;
 }
 
-/* منزلقات مضغوطة */
 .nb-slider-row {
   display: flex;
   align-items: center;
@@ -1415,7 +1468,7 @@
   flex: 1;
   min-width: 0;
   accent-color: var(--hp-crimson, #e11d48);
-  height: 24px;
+  height: 26px;
   margin: 0;
 }
 
@@ -1431,7 +1484,6 @@
   flex-shrink: 0;
 }
 
-/* بطاقات التدرجات والأقنعة والموارد */
 .nb-grad-chip {
   flex: 0 0 42px;
   height: 42px;
@@ -1448,8 +1500,8 @@
 
 .nb-resource-btn {
   flex: 0 0 auto;
-  min-width: 58px;
-  height: 54px;
+  min-width: 60px;
+  height: 56px;
   padding: 6px 8px;
   border-radius: 13px;
   border: 1px solid rgba(30, 22, 29, 0.1);
@@ -1475,7 +1527,6 @@
   height: 20px;
 }
 
-/* شريط التبويبات الرئيسية السفلية للاستوديو */
 .nb-studio-nav {
   flex: 0 0 auto;
   display: grid;
@@ -1593,8 +1644,8 @@
 }
 
 .nb-layer-btn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   border: 1px solid rgba(30, 22, 29, 0.08);
   background: #ffffff;
@@ -1615,7 +1666,6 @@
   color: var(--hp-danger, #dc2626);
 }
 
-/* شبكة القوالب التشاركية داخل نافذة القوالب */
 .nb-tpl-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1668,6 +1718,7 @@
   font-size: 0.66rem;
   font-weight: 800;
   backdrop-filter: blur(6px);
+  pointer-events: none;
 }
 
 .nb-tpl-tile-foot {
@@ -1703,7 +1754,7 @@
 }
 
 .nb-tpl-empty {
-  padding: 26px 16px;
+  padding: 20px 14px;
   text-align: center;
   border-radius: 18px;
   border: 1.5px dashed rgba(225, 29, 72, 0.24);
@@ -1713,10 +1764,9 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
 }
 
-/* حركات سلسة */
 @keyframes nbFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -1744,8 +1794,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .nb-studio-tray {
-    height: 170px;
+  .nb-studio-pill-btn {
+    padding: 0 10px;
   }
 
   .nb-studio-pill-btn span {
@@ -1782,7 +1832,7 @@
   }
 
   .nb-studio-tray {
-    height: 192px;
+    height: clamp(190px, 28dvh, 240px);
   }
 }
 
