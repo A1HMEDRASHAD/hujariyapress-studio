@@ -4,6 +4,7 @@
 // الخطوة 2: تفاصيل مرتّبة بأولوية النشر + قوائم زجاجية مخصّصة (صفر قوائم متصفح)
 // الخطوة 3: محرر تصميم ثابت الشاشة بأسلوب PixelLab + Canva بلا قوالب مفروضة
 //           طبقات حرة + إطار زجاجي + أقنعة هندسية + موارد SVG عصرية + قوالب تشاركية
+//           تجاهل صامت للطبقات المقفلة عند اللمس + تحديث مباشر للقوالب
 // صفر إيموجي — أيقونات هندسية عبر Lucide والمتجهات النظيفة فقط
 // =============================================================================
 
@@ -666,16 +667,23 @@ function openStudioTextEditSheet({
 }
 
 /**
- * نافذة نشر التصميم الحالي كقالب تشاركي للفريق بأسلوب Canva.
+ * نافذة نشر أو تحديث القالب التشاركي للفريق بأسلوب Canva.
  */
-function openPublishTemplateSheet({ defaultName = '', isAdminUser = false } = {}) {
+function openPublishTemplateSheet({
+  defaultName = '',
+  defaultCategory = 'قالب تشاركي',
+  defaultTags = '',
+  defaultPinned = false,
+  canUpdateExisting = false,
+  isAdminUser = false,
+} = {}) {
   return new Promise((resolve) => {
     const categories = ['عاجل', 'بطاقة تصريح', 'تقرير خاص', 'ميداني', 'بيان', 'قالب تشاركي'];
-    let pickedCat = 'قالب تشاركي';
-    let pinForAll = false;
+    let pickedCat = categories.includes(defaultCategory) ? defaultCategory : 'قالب تشاركي';
+    let pinForAll = Boolean(defaultPinned);
 
     const { backdrop, close } = mountGlassSheet({
-      title: 'اعتماد ونشر قالب للفريق',
+      title: canUpdateExisting ? 'تحديث أو نشر القالب' : 'اعتماد ونشر قالب للفريق',
       icon: 'layout-template',
       bodyHtml: `
         <div class="nb-sheet-body">
@@ -720,6 +728,7 @@ function openPublishTemplateSheet({ defaultName = '', isAdminUser = false } = {}
               type="text"
               class="nb-input"
               maxlength="120"
+              value="${escapeAttr(defaultTags)}"
               placeholder="مثال: عاجل، تعز، خبر، ميداني"
             >
           </div>
@@ -727,7 +736,7 @@ function openPublishTemplateSheet({ defaultName = '', isAdminUser = false } = {}
           ${
             isAdminUser
               ? `
-                <div class="nb-switch-row" data-pub-pin-row>
+                <div class="nb-switch-row ${pinForAll ? 'is-highlighted' : ''}" data-pub-pin-row>
                   <div>
                     <div class="nb-switch-title">
                       ${iconHtml('pin', 'hp-icon hp-icon-sm')}
@@ -740,7 +749,7 @@ function openPublishTemplateSheet({ defaultName = '', isAdminUser = false } = {}
                     role="switch"
                     class="nb-switch"
                     data-pub-pin-switch
-                    aria-checked="false"
+                    aria-checked="${pinForAll ? 'true' : 'false'}"
                   ></button>
                 </div>
               `
@@ -748,13 +757,25 @@ function openPublishTemplateSheet({ defaultName = '', isAdminUser = false } = {}
           }
         </div>
       `,
-      footHtml: `
-        <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-sheet-close>إلغاء</button>
-        <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-pub-submit>
-          ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
-          <span>نشر القالب للجميع</span>
-        </button>
-      `,
+      footHtml: canUpdateExisting
+        ? `
+            <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-sheet-close>إلغاء</button>
+            <button type="button" class="hp-btn hp-btn-soft hp-btn-sm" data-pub-submit="new">
+              ${iconHtml('copy-plus', 'hp-icon hp-icon-sm')}
+              <span>نسخة جديدة</span>
+            </button>
+            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-pub-submit="update">
+              ${iconHtml('refresh-cw', 'hp-icon hp-icon-sm')}
+              <span>تحديث القالب</span>
+            </button>
+          `
+        : `
+            <button type="button" class="hp-btn hp-btn-ghost hp-btn-sm" data-sheet-close>إلغاء</button>
+            <button type="button" class="hp-btn hp-btn-primary hp-btn-sm" data-pub-submit="new">
+              ${iconHtml('cloud-upload', 'hp-icon hp-icon-sm')}
+              <span>نشر القالب للجميع</span>
+            </button>
+          `,
     });
 
     const nameInput = backdrop.querySelector('#nb-pub-tpl-name');
@@ -795,11 +816,13 @@ function openPublishTemplateSheet({ defaultName = '', isAdminUser = false } = {}
           if (nameInput instanceof HTMLInputElement) nameInput.focus();
           return;
         }
+        const mode = submitBtn.getAttribute('data-pub-submit') || 'new';
         finish({
           name: cleanName,
           category: pickedCat,
           tags: tagsInput instanceof HTMLInputElement ? tagsInput.value.trim() : '',
           isPinned: pinForAll,
+          updateExisting: mode === 'update',
         });
       }
     });
@@ -1872,11 +1895,7 @@ export async function renderNotebookView(container, params = {}) {
 
   const editSelectedTextLayerFlow = async () => {
     const layer = getSelectedLayer();
-    if (!layer || layer.type !== 'text') return;
-    if (layer.locked) {
-      showToast('هذه الطبقة مقفلة؛ افتح قفلها أولاً لتعديل نصها.', { type: 'warning' });
-      return;
-    }
+    if (!layer || layer.type !== 'text' || layer.locked) return;
     const updated = await openStudioTextEditSheet({
       title: 'تعديل النص',
       initialText: layer.text,
@@ -2008,7 +2027,7 @@ export async function renderNotebookView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 9. التصدير، التحميل المباشر، المشاركة، نشر القالب، وحفظ المنشور
+  // 9. التصدير، التحميل المباشر، المشاركة، نشر/تحديث القالب، وحفظ المنشور
   // ===========================================================================
 
   const handleExportStudioToCover = async (triggerBtn = null, { silent = false } = {}) => {
@@ -2125,20 +2144,34 @@ export async function renderNotebookView(container, params = {}) {
       return;
     }
 
+    const activeTpl = activeTemplateId
+      ? cloudTemplates.find((t) => t.id === activeTemplateId)
+      : null;
+    const canUpdateExisting = Boolean(activeTpl && activeTpl.canDeletePermanently);
+
     const meta = await openPublishTemplateSheet({
-      defaultName: activeTemplateName || form.title.slice(0, 42),
+      defaultName: activeTpl?.name || activeTemplateName || form.title.slice(0, 42),
+      defaultCategory: activeTpl?.category || 'قالب تشاركي',
+      defaultTags: Array.isArray(activeTpl?.tags) ? activeTpl.tags.join('، ') : '',
+      defaultPinned: Boolean(activeTpl?.adminPinned),
+      canUpdateExisting,
       isAdminUser,
     });
     if (!meta || disposed) return;
 
+    const shouldUpdate = Boolean(meta.updateExisting && canUpdateExisting);
+
     isPublishingTemplate = true;
-    if (triggerBtn instanceof HTMLButtonElement) setButtonBusy(triggerBtn, true, 'نشر...');
+    if (triggerBtn instanceof HTMLButtonElement) {
+      setButtonBusy(triggerBtn, true, shouldUpdate ? 'تحديث...' : 'نشر...');
+    }
     syncAdaptiveDockForStep();
 
     let exportCanvas = null;
     try {
       exportCanvas = await renderCleanExportCanvas();
       const saved = await saveNotebookStudioTemplate({
+        templateId: shouldUpdate ? activeTemplateId : '',
         name: meta.name,
         category: meta.category,
         tags: meta.tags,
@@ -2152,13 +2185,18 @@ export async function renderNotebookView(container, params = {}) {
       activeTemplateId = saved.id;
       activeTemplateName = saved.name;
       await refreshCloudTemplates();
-      showToast(`تم نشر القالب «${saved.name}» للجميع بنجاح.`, {
-        type: 'success',
-        duration: 4200,
-      });
+      showToast(
+        shouldUpdate
+          ? `تم تحديث القالب «${saved.name}» بنجاح.`
+          : `تم نشر القالب «${saved.name}» للجميع بنجاح.`,
+        {
+          type: 'success',
+          duration: 4000,
+        }
+      );
     } catch (err) {
       if (!disposed) {
-        showToast(err?.message || 'تعذّر نشر القالب سحابياً.', { type: 'error', duration: 5500 });
+        showToast(err?.message || 'تعذّر حفظ القالب سحابياً.', { type: 'error', duration: 5500 });
       }
     } finally {
       if (exportCanvas) {
@@ -3740,7 +3778,7 @@ export async function renderNotebookView(container, params = {}) {
   };
 
   // ===========================================================================
-  // 12. التفاعل المباشر باللمس والسحب على لوحة Canvas (الخطوة 3)
+  // 12. التفاعل المباشر باللمس والسحب على لوحة Canvas (الخطوة 3 — صامت مع المقفلة)
   // ===========================================================================
 
   let dragSession = null;
@@ -3762,7 +3800,13 @@ export async function renderNotebookView(container, params = {}) {
     canvas.addEventListener('pointerdown', (ev) => {
       if (ev.button !== undefined && ev.button !== 0) return;
       const pt = clientToCanvasCoords(canvas, ev.clientX, ev.clientY);
-      const hit = hitTestStudioHitBoxes(lastHitBoxes, pt.x, pt.y);
+
+      // تجاهل الطبقات المقفلة بصمت تام وتمرير اللمس تلقائياً إلى الطبقات المفتوحة
+      const hit = hitTestStudioHitBoxes(
+        lastHitBoxes.filter((b) => !b.locked),
+        pt.x,
+        pt.y
+      );
 
       if (!hit) {
         if (selectedLayerId) {
@@ -3776,7 +3820,7 @@ export async function renderNotebookView(container, params = {}) {
       lastTapMeta = { id: hit.id, time: now };
 
       const targetLayer = studioScene.layers.find((l) => l.id === hit.id);
-      if (!targetLayer) return;
+      if (!targetLayer || targetLayer.locked) return;
 
       if (selectedLayerId !== hit.id) {
         selectStudioLayer(hit.id, { autoSwitchTab: true });
@@ -3784,14 +3828,6 @@ export async function renderNotebookView(container, params = {}) {
 
       if (isDoubleTap && targetLayer.type === 'text') {
         editSelectedTextLayerFlow();
-        return;
-      }
-
-      if (targetLayer.locked) {
-        showToast('الطبقة مقفلة — اضغط أيقونة القفل لفتحها وتعديلها.', {
-          type: 'info',
-          duration: 2100,
-        });
         return;
       }
 
