@@ -3,7 +3,7 @@
 // استوديو حجرية برس (Hujariya Press) — متوافقة تماماً مع قواعد Firestore
 // system_settings/* + staff/{uid} + staff/{uid}/notes + support_tickets + analytics_daily
 // تشفير رمز PIN عبر Web Crypto (SHA-256 + Salt) + رفع الشعارات والصور والخطوط إلى R2
-// + توحيد الأقسام والتصنيفات الفرعية وتحميل فوري للخطوط العربية على Canvas
+// + حوكمة مرنة للأقسام والفروع (إنشاء وتعديل للإدارة / حذف محصور بالمطور فقط)
 // =============================================================================
 
 import * as constants from '../config/constants.js';
@@ -65,6 +65,28 @@ function getActorInfo(state = appState.getState()) {
       'عضو كادر',
     role: staff.role || 'correspondent',
   };
+}
+
+/**
+ * هل يملك العضو الحالي صلاحية إنشاء وتعديل الأقسام والتصنيفات الفرعية؟
+ * (محصورة بالحسابات الإدارية: المطور، مدير التحرير، أو من مُنح صلاحية canManageSections).
+ */
+export function canCurrentUserManageSections(state = appState.getState()) {
+  if (!appState.isActiveStaff(state)) return false;
+  return (
+    appState.isDeveloper(state) ||
+    appState.isAdmin(state) ||
+    appState.hasPermission('canManageSections', state)
+  );
+}
+
+/**
+ * هل يملك العضو الحالي صلاحية حذف الأقسام أو التصنيفات الفرعية؟
+ * (محصورة بحساب مطور المنصة فقط).
+ */
+export function canCurrentUserDeleteSections(state = appState.getState()) {
+  if (!appState.isActiveStaff(state)) return false;
+  return appState.isDeveloper(state);
 }
 
 function normalizeSectionItem(item, index = 0) {
@@ -426,13 +448,21 @@ export async function saveBrandingSettings(input = {}) {
   return { ok: true, branding: clean };
 }
 
+/**
+ * حفظ إعدادات الأقسام والفروع بشكل مستقل ومباشر:
+ * - الإدارة (المطور / مدير التحرير / صاحب صلاحية canManageSections): إنشاء وتعديل.
+ * - الحذف (حذف قسم قائم أو تقليص فروع قائمة): محصور بمطور المنصة فقط.
+ */
 export async function saveSectionsSettings(sectionsList = []) {
   const st = appState.getState();
-  if (!appState.isDeveloper(st) && !appState.isAdmin(st) && !appState.hasPermission('canManageSections', st)) {
-    throw new Error('لا تملك صلاحية تعديل أقسام الموقع.');
+  if (!canCurrentUserManageSections(st)) {
+    throw new Error('إدارة الأقسام والفروع محصورة بالإدارة المخوّلة ومطور المنصة.');
   }
 
-  const existingSections = Array.isArray(st.settings?.sections) ? st.settings.sections : [];
+  const canDelete = canCurrentUserDeleteSections(st);
+  const existingSections = Array.isArray(st.settings?.sections)
+    ? st.settings.sections
+    : [];
   const existingById = new Map(existingSections.map((s) => [s.id, s]));
 
   const cleaned = [];
@@ -457,10 +487,32 @@ export async function saveSectionsSettings(sectionsList = []) {
   }
 
   if (cleaned.length === 0) {
-    throw new Error('يجب الإبقاء على قسم واحد نشط على الأقل.');
+    throw new Error('يجب الإبقاء على قسم واحد على الأقل داخل قائمة الأقسام.');
   }
 
-  // الحفظ في الحقلين (items + sections) لضمان التوافق التام بين auth.js والموقع العام
+  // حماية صارمة: منع حذف أي قسم أو تصنيف فرعي إلا من حساب المطور فقط
+  if (!canDelete && existingSections.length > 0) {
+    const nextIds = new Set(cleaned.map((s) => s.id));
+    const removedSection = existingSections.find((s) => s.id && !nextIds.has(s.id));
+    if (removedSection) {
+      throw new Error(
+        `حذف الأقسام محصور بمطور المنصة فقط؛ لا يمكن حذف القسم «${removedSection.name}».`
+      );
+    }
+
+    for (const nextSec of cleaned) {
+      const prevSec = existingById.get(nextSec.id);
+      if (!prevSec) continue;
+      const prevSubs = Array.isArray(prevSec.subcategories) ? prevSec.subcategories : [];
+      if (nextSec.subcategories.length < prevSubs.length) {
+        throw new Error(
+          `حذف التصنيفات الفرعية محصور بمطور المنصة فقط؛ يمكنك إضافة أو تعديل فروع «${nextSec.name}».`
+        );
+      }
+    }
+  }
+
+  // الحفظ في الحقلين (items + sections) لضمان التوافق التام بين auth.js ومركز المطور والموقع العام
   await writeSettingDoc('sections', { items: cleaned, sections: cleaned });
   mergeSettingsIntoState({ sections: cleaned });
   return { ok: true, sections: cleaned };
@@ -1234,7 +1286,7 @@ export async function loadEditorialAnalytics() {
       summary.last7DaysPublished += 1;
     }
 
-    const secName = String(p.sectionName || p.sectionId || 'أخبار عامة').trim();
+    const secName = String(p.sectionName || p.sectionId || 'عام').trim();
     bySectionMap.set(secName, (bySectionMap.get(secName) || 0) + 1);
 
     const authorName = String(p.authorName || p.createdByName || 'محرر').trim();
