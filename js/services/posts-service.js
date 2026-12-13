@@ -1,7 +1,7 @@
 // =============================================================================
 // خدمة المنشورات وغرفة المراجعة التحريرية — استوديو حجرية برس
 // حفظ ونشر وجدولة + مزامنة لحظية + عزل صامت + تثبيت وتمييز ومفضلة + إحصاءات
-// متوافقة بالكامل مع مصفوفة الصلاحيات الـ 14 والدفتر المطوّر
+// جميع بيانات التصنيف والميدان (القسم، الفرع، المحافظة، المصدر، الوسوم) اختيارية بالكامل
 // =============================================================================
 
 import {
@@ -275,7 +275,6 @@ export function canCurrentUserEditPost(post, state = getState()) {
   const uid = state.auth?.user?.uid || state.auth?.staff?.uid || '';
   if (!uid || post.authorUid !== uid) return false;
 
-  // الصحفي يعدّل مسوداته والمواد المعادة أو قيد المراجعة دائماً
   if (post.status !== POST_STATUSES.PUBLISHED) return true;
   return canCurrentUserPublishDirectly(state);
 }
@@ -345,21 +344,25 @@ export function toggleFavoritePost(postId, state = getState()) {
 }
 
 function resolveSectionName(sectionId, state = getState()) {
+  const cleanId = String(sectionId || '').trim();
+  if (!cleanId) return 'عام';
   const sections =
     Array.isArray(state.settings?.sections) && state.settings.sections.length > 0
       ? state.settings.sections
       : DEFAULT_SECTIONS;
-  const found = sections.find((s) => s.id === sectionId);
-  return found ? found.name : sectionId || 'أخبار محلية';
+  const found = sections.find((s) => s.id === cleanId);
+  return found ? found.name : cleanId;
 }
 
 function resolveGovernorateName(governorateId) {
-  const found = YEMEN_GOVERNORATES.find((g) => g.id === governorateId);
-  return found ? found.name : governorateId || '';
+  const cleanId = String(governorateId || '').trim();
+  if (!cleanId) return '';
+  const found = YEMEN_GOVERNORATES.find((g) => g.id === cleanId);
+  return found ? found.name : cleanId;
 }
 
 /**
- * تطبيع وثيقة منشور قادمة من Firestore لضمان حقول متسقة (بما فيها الإحصاءات والتثبيت والتمييز).
+ * تطبيع وثيقة منشور قادمة من Firestore لضمان حقول متسقة (مع مرونة كاملة للحقول الاختيارية).
  */
 export function normalizePostRecord(id, raw = {}) {
   const data = raw && typeof raw === 'object' ? raw : {};
@@ -393,6 +396,9 @@ export function normalizePostRecord(id, raw = {}) {
         }
       : calculateReadingStats(data.title, data.lead, data.body);
 
+  const sectionId = String(data.sectionId || '').trim();
+  const governorateId = String(data.governorateId || '').trim();
+
   return {
     id: String(id || data.id || ''),
     title: String(data.title || '').trim(),
@@ -401,11 +407,11 @@ export function normalizePostRecord(id, raw = {}) {
     excerpt: String(data.excerpt || buildPostExcerpt(data.lead, data.body)).trim(),
     body: String(data.body || ''),
     bodyHtml: String(data.bodyHtml || ''),
-    sectionId: String(data.sectionId || 'local'),
-    sectionName: String(data.sectionName || resolveSectionName(data.sectionId)),
-    subcategory: String(data.subcategory || ''),
-    governorateId: String(data.governorateId || ''),
-    governorateName: String(data.governorateName || resolveGovernorateName(data.governorateId)),
+    sectionId,
+    sectionName: String(data.sectionName || resolveSectionName(sectionId)).trim() || 'عام',
+    subcategory: String(data.subcategory || '').trim(),
+    governorateId,
+    governorateName: String(data.governorateName || resolveGovernorateName(governorateId)).trim(),
     sourceLabel: String(data.sourceLabel || '').trim(),
     tags: normalizeTags(data.tags),
     coverImageUrl: String(data.coverImageUrl || '').trim(),
@@ -444,7 +450,7 @@ export function normalizePostRecord(id, raw = {}) {
 }
 
 // =============================================================================
-// 3. القراءة الفردية والحفظ والنشر (مستخدمة في الدفتر المطوّر وغرفة المراجعة)
+// 3. القراءة الفردية والحفظ والنشر (القسم والفرع والمحافظة والمصدر كلها اختيارية)
 // =============================================================================
 
 export async function getPostById(postId) {
@@ -457,7 +463,7 @@ export async function getPostById(postId) {
 }
 
 /**
- * حفظ أو تحديث منشور مع تطبيق كامل قواعد الحوكمة وحماية حقول التثبيت والتمييز والإحصاءات.
+ * حفظ أو تحديث منشور مع تطبيق كامل قواعد الحوكمة وإبقاء كافة حقول التصنيف اختيارية.
  */
 export async function savePost(
   input = {},
@@ -476,18 +482,19 @@ export async function savePost(
   const title = String(input.title || '').trim();
   const lead = String(input.lead || '').trim();
   const body = String(input.body || '').trim();
+  const coverImageUrl = String(input.coverImageUrl || '').trim();
   const isDraft = requestedStatus === POST_STATUSES.DRAFT;
 
   if (isDraft) {
-    if (!title && !body) {
-      throw new Error('اكتب عنواناً أو سطراً واحداً على الأقل قبل حفظ المسودة.');
+    if (!title && !body && !coverImageUrl) {
+      throw new Error('اكتب عنواناً أو سطراً أو أضف صورة قبل حفظ المسودة.');
     }
   } else {
-    if (title.length < 4) {
+    if (title.length < 3) {
       throw new Error('العنوان الصحفي قصير جداً؛ اكتب عنواناً واضحاً أولاً.');
     }
-    if (stripMarkdownToPlainText(body).length < 10) {
-      throw new Error('متن الخبر فارغ أو قصير جداً؛ أكمل تفاصيل الخبر قبل النشر أو الإرسال.');
+    if (!coverImageUrl && stripMarkdownToPlainText(body).length < 10) {
+      throw new Error('أكمل تفاصيل المتن أو اعتمد صورة للخبر قبل النشر أو الإرسال.');
     }
   }
 
@@ -535,11 +542,11 @@ export async function savePost(
   const canBreaking = canCurrentUserToggleBreaking(state);
   const isBreaking = canBreaking ? Boolean(input.isBreaking) : Boolean(existingPost?.isBreaking);
 
-  const sectionId = String(input.sectionId || 'local').trim();
+  // جميع حقول التصنيف والميدان اختيارية بالكامل — لا يُفرض قسم ولا محافظة
+  const sectionId = String(input.sectionId || '').trim();
   const governorateId = String(input.governorateId || '').trim();
   const stats = calculateReadingStats(title, lead, body);
 
-  // الحفاظ على رابط المادة المنشورة سابقاً لحماية الأرشفة، وتحديثه للمسودات فقط
   const shouldKeepExistingSlug = Boolean(
     existingPost?.slug &&
       existingPost.status !== POST_STATUSES.DRAFT &&
@@ -563,7 +570,7 @@ export async function savePost(
     governorateName: resolveGovernorateName(governorateId),
     sourceLabel: String(input.sourceLabel || '').trim(),
     tags: normalizeTags(input.tags),
-    coverImageUrl: String(input.coverImageUrl || '').trim(),
+    coverImageUrl,
     coverImageKey: String(input.coverImageKey || '').trim(),
     coverImageSha256: String(input.coverImageSha256 || '').trim(),
     coverImageCaption: String(input.coverImageCaption || '').trim(),
@@ -640,7 +647,6 @@ function filterAndSortPostsForCurrentUser(docs, state = getState()) {
     list.push(post);
   }
 
-  // المنشورات المثبّتة تظهر في الصدارة دائماً، يليها الأحدث تحديثاً
   list.sort((a, b) => {
     if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
     return b.updatedAtMs - a.updatedAtMs;
@@ -857,9 +863,6 @@ export async function togglePostBreaking(postId, nextBreaking) {
   return { ok: true, id, isBreaking: Boolean(nextBreaking) };
 }
 
-/**
- * تثبيت أو إلغاء تثبيت منشور في صدارة القائمة والموقع العام.
- */
 export async function togglePostPinned(postId, nextPinned) {
   if (!canCurrentUserPinOrFeature()) {
     throw new Error('لا تملك صلاحية تثبيت المنشورات.');
@@ -878,9 +881,6 @@ export async function togglePostPinned(postId, nextPinned) {
   return { ok: true, id, isPinned: Boolean(nextPinned) };
 }
 
-/**
- * تمييز أو إلغاء تمييز منشور (مختارات التحرير والواجهة البارزة).
- */
 export async function togglePostFeatured(postId, nextFeatured) {
   if (!canCurrentUserPinOrFeature()) {
     throw new Error('لا تملك صلاحية تمييز المنشورات.');
