@@ -3,7 +3,7 @@
 // استوديو حجرية برس (Hujariya Press) — متوافقة تماماً مع قواعد Firestore
 // system_settings/* + staff/{uid} + staff/{uid}/notes + support_tickets + analytics_daily
 // تشفير رمز PIN عبر Web Crypto (SHA-256 + Salt) + رفع الشعارات والصور والخطوط إلى R2
-// + حوكمة مرنة للأقسام والفروع (إنشاء وتعديل للإدارة / حذف محصور بالمطور فقط)
+// + حوكمة مرنة للأقسام والفروع + مكتبة الشعارات السحابية المتعددة بالاسم (studioLogos)
 // =============================================================================
 
 import * as constants from '../config/constants.js';
@@ -87,6 +87,39 @@ export function canCurrentUserManageSections(state = appState.getState()) {
 export function canCurrentUserDeleteSections(state = appState.getState()) {
   if (!appState.isActiveStaff(state)) return false;
   return appState.isDeveloper(state);
+}
+
+/**
+ * هل يملك العضو الحالي صلاحية إضافة أو حذف الشعارات السحابية المسماة؟
+ * (للمطور والإدارة العليا؛ بينما يحق لجميع الكادر اختيار أي شعار محفوظ باسمه).
+ */
+export function canCurrentUserManageLogos(state = appState.getState()) {
+  if (!appState.isActiveStaff(state)) return false;
+  return appState.isDeveloper(state) || appState.isAdmin(state);
+}
+
+function normalizeCloudLogosList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const cleaned = [];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object') continue;
+    const name = String(item.name || '').trim().slice(0, 60);
+    const url = String(item.url || '').trim();
+    if (!name || !url) continue;
+    const id = String(item.id || `logo_${i}_${Date.now().toString(36)}`).trim();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    cleaned.push({
+      id,
+      name,
+      url,
+      key: String(item.key || '').trim(),
+      createdAtMs: Number(item.createdAtMs) || 0,
+    });
+  }
+  return cleaned;
 }
 
 function normalizeSectionItem(item, index = 0) {
@@ -283,7 +316,7 @@ export async function deleteUploadedFontAsset(key = '') {
 }
 
 // =============================================================================
-// 3. إدارة إعدادات المنظومة (system_settings/*) ومزامنتها مع الحالة العامة
+// 3. إدارة إعدادات المنظومة (system_settings/*) ومكتبة الشعارات السحابية
 // =============================================================================
 
 function mergeSettingsIntoState(partial = {}) {
@@ -344,6 +377,7 @@ export async function loadAllSystemSettings() {
       : constants.DEFAULT_SUGGESTED_SOURCES || [];
 
   const fonts = Array.isArray(fontsDoc.items) ? fontsDoc.items : [];
+  const studioLogos = normalizeCloudLogosList(branding.studioLogos);
 
   const templatesPolicy = {
     cloudOnly: Boolean(publicSite.templatesPolicy?.cloudOnly),
@@ -363,6 +397,7 @@ export async function loadAllSystemSettings() {
         branding.publicBrandName || constants.ORG_INFO?.defaultAuthorName || 'حجرية برس'
       ),
       templateBrandTagline: String(branding.templateBrandTagline || ''),
+      studioLogos,
     },
     sections: sections.length > 0 ? sections : constants.DEFAULT_SECTIONS || [],
     suggestedSources,
@@ -424,6 +459,123 @@ async function writeSettingDoc(docId, data) {
     },
     { merge: true }
   );
+}
+
+/**
+ * قراءة مكتبة الشعارات السحابية المسماة (متاحة لجميع الكادر للاختيار بالاسم).
+ */
+export async function loadCloudLogos({ forceRefresh = false } = {}) {
+  const cached = appState.getState().settings?.branding?.studioLogos;
+  if (!forceRefresh && Array.isArray(cached) && cached.length > 0) {
+    return cached;
+  }
+
+  const brandingDoc = await readSettingDocSafe('branding');
+  const logos = normalizeCloudLogosList(brandingDoc.studioLogos);
+  mergeSettingsIntoState({ branding: { studioLogos: logos } });
+  return logos;
+}
+
+/**
+ * إضافة شعار جديد وتسميته وحفظه سحابياً (برفع ملف PNG شفاف إلى R2 أو برابط مباشر).
+ */
+export async function addCloudLogo({ name = '', file = null, url = '' } = {}) {
+  const st = appState.getState();
+  if (!canCurrentUserManageLogos(st)) {
+    throw new Error('إضافة الشعارات السحابية محصورة بالمطور والإدارة العليا.');
+  }
+
+  const cleanName = String(name || '').trim().slice(0, 60);
+  if (cleanName.length < 2) {
+    throw new Error('اكتب اسماً واضحاً للشعار (حرفين على الأقل).');
+  }
+
+  const brandingDoc = await readSettingDocSafe('branding');
+  const currentLogos = normalizeCloudLogosList(brandingDoc.studioLogos);
+  if (currentLogos.some((l) => l.name.toLowerCase() === cleanName.toLowerCase())) {
+    throw new Error('يوجد شعار محفوظ بنفس هذا الاسم مسبقاً؛ اختر اسماً مختلفاً.');
+  }
+
+  let finalUrl = String(url || '').trim();
+  let finalKey = '';
+
+  if (file instanceof Blob) {
+    const uploaded = await uploadSystemImageFile(file, {
+      folder: 'branding/logos',
+      preserveAlpha: true,
+      maxSide: 1024,
+    });
+    finalUrl = String(uploaded?.url || '').trim();
+    finalKey = String(uploaded?.key || '').trim();
+  } else if (!/^https?:\/\//i.test(finalUrl)) {
+    throw new Error('اختر ملف شعار من جهازك أو الصق رابطاً يبدأ بـ https://.');
+  }
+
+  if (!finalUrl) {
+    throw new Error('تعذّر الحصول على رابط دائم للشعار المرفوع.');
+  }
+
+  const newLogo = {
+    id: `logo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    name: cleanName,
+    url: finalUrl,
+    key: finalKey,
+    createdAtMs: Date.now(),
+  };
+
+  const nextLogos = [newLogo, ...currentLogos];
+
+  try {
+    await writeSettingDoc('branding', { studioLogos: nextLogos });
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code.includes('permission-denied')) {
+      throw new Error('حفظ الشعارات السحابية يتطلب صلاحية مطور المنصة في قواعد Firestore.');
+    }
+    throw err;
+  }
+
+  mergeSettingsIntoState({ branding: { studioLogos: nextLogos } });
+  return { ok: true, logo: newLogo, logos: nextLogos };
+}
+
+/**
+ * حذف شعار من المكتبة السحابية مع تنظيف ملفه في R2 إن وُجد.
+ */
+export async function deleteCloudLogo(logoId) {
+  const st = appState.getState();
+  if (!canCurrentUserManageLogos(st)) {
+    throw new Error('حذف الشعارات السحابية محصور بالمطور والإدارة العليا.');
+  }
+
+  const cleanId = String(logoId || '').trim();
+  if (!cleanId) throw new Error('معرّف الشعار غير صالح.');
+
+  const brandingDoc = await readSettingDocSafe('branding');
+  const currentLogos = normalizeCloudLogosList(brandingDoc.studioLogos);
+  const target = currentLogos.find((l) => l.id === cleanId);
+  const nextLogos = currentLogos.filter((l) => l.id !== cleanId);
+
+  try {
+    await writeSettingDoc('branding', { studioLogos: nextLogos });
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code.includes('permission-denied')) {
+      throw new Error('حذف الشعارات السحابية يتطلب صلاحية مطور المنصة في قواعد Firestore.');
+    }
+    throw err;
+  }
+
+  if (target?.key && typeof mediaService.deleteMediaAsset === 'function') {
+    try {
+      await mediaService.deleteMediaAsset({ key: target.key });
+    } catch {
+      // لا يعطل الحذف من القائمة السحابية
+    }
+  }
+
+  mergeSettingsIntoState({ branding: { studioLogos: nextLogos } });
+  return { ok: true, logos: nextLogos };
 }
 
 export async function saveBrandingSettings(input = {}) {
