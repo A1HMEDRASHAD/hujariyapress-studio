@@ -61,6 +61,43 @@ export function normalizeTags(rawTags) {
   return clean;
 }
 
+/**
+ * تحويل رابط يوتيوب اختياري إلى رابطه القانوني، أو '' إن كان غير صالح.
+ * يقبل watch/shorts/embed/live/v وyoutu.be، ولا يكسر الحفظ أبداً.
+ */
+export function normalizeYouTubeUrl(raw = '') {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return '';
+  }
+  if (!/^https?:$/i.test(url.protocol)) return '';
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const idPattern = /^[A-Za-z0-9_-]{6,20}$/;
+  let id = '';
+  let isShorts = false;
+  if (host === 'youtu.be') {
+    id = url.pathname.split('/').filter(Boolean)[0] || '';
+  } else if (['youtube.com', 'm.youtube.com', 'youtube-nocookie.com'].includes(host)) {
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts[0] === 'watch') {
+      id = url.searchParams.get('v') || '';
+    } else if (['shorts', 'embed', 'live', 'v'].includes(parts[0])) {
+      id = parts[1] || '';
+      isShorts = parts[0] === 'shorts';
+    }
+  } else {
+    return '';
+  }
+  if (!idPattern.test(id)) return '';
+  return isShorts
+    ? `https://www.youtube.com/shorts/${id}`
+    : `https://www.youtube.com/watch?v=${id}`;
+}
+
 export function buildArabicSlug(title = '', fallbackId = '') {
   const base = String(title || '')
     .trim()
@@ -418,6 +455,7 @@ export function normalizePostRecord(id, raw = {}) {
     coverImageKey: String(data.coverImageKey || '').trim(),
     coverImageSha256: String(data.coverImageSha256 || '').trim(),
     coverImageCaption: String(data.coverImageCaption || '').trim(),
+    youtubeUrl: normalizeYouTubeUrl(data.youtubeUrl),
     authorUid: String(data.authorUid || ''),
     authorName: String(data.authorName || ORG_INFO.defaultAuthorName),
     authorRole: String(data.authorRole || ''),
@@ -574,6 +612,7 @@ export async function savePost(
     coverImageKey: String(input.coverImageKey || '').trim(),
     coverImageSha256: String(input.coverImageSha256 || '').trim(),
     coverImageCaption: String(input.coverImageCaption || '').trim(),
+    youtubeUrl: normalizeYouTubeUrl(input.youtubeUrl),
     authorUid,
     authorName,
     authorRole,

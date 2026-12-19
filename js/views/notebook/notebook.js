@@ -244,6 +244,7 @@ function createEmptyFormState() {
     coverImageKey: '',
     coverImageSha256: '',
     coverImageCaption: '',
+    youtubeUrl: '',
     coverImageMetaText: '',
     authorVisibility: AUTHOR_VISIBILITY.INSTITUTION,
     isBreaking: false,
@@ -2110,6 +2111,7 @@ export async function renderNotebookView(container, params = {}) {
         form.coverImageKey = existing.coverImageKey || '';
         form.coverImageSha256 = existing.coverImageSha256 || '';
         form.coverImageCaption = existing.coverImageCaption || '';
+        form.youtubeUrl = existing.youtubeUrl || '';
         form.authorVisibility =
           existing.authorVisibility === AUTHOR_VISIBILITY.PERSONAL
             ? AUTHOR_VISIBILITY.PERSONAL
@@ -2191,6 +2193,8 @@ export async function renderNotebookView(container, params = {}) {
       coverImageKey: recoveredDraft.coverImageKey || form.coverImageKey,
       coverImageSha256: recoveredDraft.coverImageSha256 || form.coverImageSha256,
       coverImageCaption: recoveredDraft.coverImageCaption || form.coverImageCaption,
+      youtubeUrl:
+        typeof recoveredDraft.youtubeUrl === 'string' ? recoveredDraft.youtubeUrl : form.youtubeUrl,
       authorVisibility:
         recoveredDraft.authorVisibility === AUTHOR_VISIBILITY.PERSONAL
           ? AUTHOR_VISIBILITY.PERSONAL
@@ -3816,6 +3820,7 @@ export async function renderNotebookView(container, params = {}) {
           coverImageKey: form.coverImageKey,
           coverImageSha256: form.coverImageSha256,
           coverImageCaption: form.coverImageCaption,
+          youtubeUrl: form.youtubeUrl,
           authorVisibility: form.authorVisibility,
           isBreaking: form.isBreaking,
           isSponsored: false,
@@ -5334,9 +5339,9 @@ export async function renderNotebookView(container, params = {}) {
               <div class="nb-chips-wrap" data-nb-tags-list></div>
             </div>
 
-            <details class="nb-details-fold" ${form.lead || form.reviewNote || form.coverImageCaption ? 'open' : ''}>
+            <details class="nb-details-fold" ${form.lead || form.reviewNote || form.coverImageCaption || form.youtubeUrl ? 'open' : ''}>
               <summary>
-                <span>خيارات إضافية (مقدمة / تعليق صورة / ملاحظة المراجعة)</span>
+                <span>خيارات إضافية (مقدمة / تعليق صورة / فيديو يوتيوب / ملاحظة المراجعة)</span>
                 ${iconHtml('chevron-down', 'hp-icon hp-icon-sm')}
               </summary>
               <div class="nb-details-fold-body">
@@ -5359,6 +5364,19 @@ export async function renderNotebookView(container, params = {}) {
                     maxlength="220"
                     value="${escapeAttr(form.coverImageCaption)}"
                     placeholder="تعليق يظهر أسفل غلاف الخبر"
+                  >
+                </div>
+
+                <div class="nb-field">
+                  <label class="nb-label" for="nb-youtube-url">رابط فيديو يوتيوب (اختياري)</label>
+                  <input
+                    id="nb-youtube-url"
+                    type="url"
+                    dir="ltr"
+                    class="nb-input"
+                    maxlength="300"
+                    value="${escapeAttr(form.youtubeUrl)}"
+                    placeholder="https://www.youtube.com/shorts/..."
                   >
                 </div>
 
@@ -5674,6 +5692,11 @@ export async function renderNotebookView(container, params = {}) {
     }
     if (target.id === 'nb-cover-caption' && target instanceof HTMLInputElement) {
       form.coverImageCaption = target.value;
+      scheduleLocalAutosave();
+      return;
+    }
+    if (target.id === 'nb-youtube-url' && target instanceof HTMLInputElement) {
+      form.youtubeUrl = target.value;
       scheduleLocalAutosave();
       return;
     }
